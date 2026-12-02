@@ -57,9 +57,9 @@ def matching_phrases(text, matched):
     return list(dict.fromkeys(phrases))
 
 
-def rank_chunks(rows, query, vectors):
+def rank_chunks(rows, query, vectors, *, context_terms=(), vector_threshold=.5):
     original = query_terms(query)
-    expansion = ' '.join(value for key, value in CONCEPTS.items() if key in query)
+    expansion = ' '.join([*(value for key, value in CONCEPTS.items() if key in query), *context_terms])
     expanded = terms(expansion)
     documents = [terms(document.title + ' ' + chunk.content) for chunk, _, document in rows]
     frequency = Counter(term for document in documents for term in document)
@@ -73,6 +73,7 @@ def rank_chunks(rows, query, vectors):
         # A short exact term or a recognized concept alias remains searchable.
         enough = bool(direct) and (len(original) == 1 or len(direct) >= 2 or bool(aliases))
         enough = enough or (not direct and bool(aliases) and any(key in query and len(query.strip('？?。 ')) <= len(key) + 2 for key in CONCEPTS))
+        enough = enough or bool(context_terms and aliases)
         score = 0.
         if enough:
             for term in set(original) | set(expanded):
@@ -87,13 +88,14 @@ def rank_chunks(rows, query, vectors):
             if operational and document.category == 'platform_guide':
                 score *= 1.35
         vector_score = vectors.get(chunk.id, 0)
-        if score > 0 or vector_score > .5:
-            match = {'method': 'hybrid' if score > 0 and vector_score > .5 else 'semantic' if vector_score > .5 else 'keyword',
+        if score > 0 or vector_score > vector_threshold:
+            match = {'method': 'hybrid' if score > 0 and vector_score > vector_threshold else 'semantic' if vector_score > vector_threshold else 'keyword',
                      'terms': matching_phrases(canonical_query(query), set(direct))[:8],
-                     'expanded_terms': matching_phrases(expansion, set(aliases))[:6], 'ranking_revision': RANKING_REVISION}
+                     'expanded_terms': matching_phrases(expansion, set(aliases))[:6], 'ranking_revision': RANKING_REVISION,
+                     **({'context_terms': list(context_terms)} if context_terms else {})}
             ranked.append((score, vector_score, chunk, version, document, match))
     keyword_rank = {item[2].id: index + 1 for index, item in enumerate(sorted(ranked, key=lambda item: -item[0])) if item[0] > 0}
-    vector_rank = {item[2].id: index + 1 for index, item in enumerate(sorted(ranked, key=lambda item: -item[1])) if item[1] > .5}
+    vector_rank = {item[2].id: index + 1 for index, item in enumerate(sorted(ranked, key=lambda item: -item[1])) if item[1] > vector_threshold}
     ranked.sort(key=lambda item: -(1 / (60 + keyword_rank[item[2].id]) if item[2].id in keyword_rank else 0)
                 - (1 / (60 + vector_rank[item[2].id]) if item[2].id in vector_rank else 0))
     return ranked

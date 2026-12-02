@@ -3,6 +3,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 class GoalCreate(BaseModel):
+    goal_review_fingerprint: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    semantic_retrieval: bool = False
     pause_for_review: bool = False
     include_case_tasks: bool = False
     model_config = ConfigDict(extra="forbid")
@@ -37,12 +39,13 @@ class PlanAction(BaseModel):
     candidate_id: str | None = Field(default=None, max_length=40)
     action: Literal["approve", "stop", "replan", "review"]
     use_model: bool = False
+    semantic_retrieval: bool = False
     objective: Literal['balanced', 'low_exposure', 'fast_arrival'] | None = None
     forbidden_exits: list[Literal['north', 'south']] | None = Field(default=None, max_length=2)
 
     @model_validator(mode='after')
     def revision_only(self):
-        if self.action != 'replan' and (self.use_model or self.objective is not None or self.forbidden_exits is not None):
+        if self.action != 'replan' and (self.use_model or self.semantic_retrieval or self.objective is not None or self.forbidden_exits is not None):
             raise ValueError('修订约束和模型授权仅能用于重新比较，不能随批准请求修改方案。')
         if self.forbidden_exits is not None and len(set(self.forbidden_exits)) == 2:
             raise ValueError('两个出口不能同时禁止使用，请先处理通道。')

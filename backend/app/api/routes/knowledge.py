@@ -115,7 +115,9 @@ def parse_content(payload):
 @router.get('/status')
 def status(identity: AuthenticatedIdentity = Depends(get_current_identity)):
     from app.services.knowledge_vectors import configured
-    return {'embedding_configured': configured(), 'max_file_bytes': 3 * 1024 * 1024,
+    from app.core.config import get_settings
+    return {'embedding_configured': configured(), 'embedding_provider':get_settings().knowledge_embedding_provider,
+            'max_file_bytes': 3 * 1024 * 1024,
             'formats': ['txt', 'md', 'docx', 'pdf'], 'default_method': 'keyword'}
 
 
@@ -265,6 +267,11 @@ def index(document_id: str, identity: AuthenticatedIdentity = Depends(get_curren
     chunk_data = [(c.id, c.content) for c in session.scalars(select(KnowledgeChunk).where(KnowledgeChunk.version_id == version.id)
                                                            .order_by(KnowledgeChunk.ordinal))]
     version_id = version.id
+    model_identity=index_identity()
+    from app.core.config import get_settings
+    if get_settings().knowledge_embedding_provider=='local':
+        from app.services.local_knowledge_vectors import passage_text
+        chunk_data=[(chunk_id,passage_text(document.title,text))for chunk_id,text in chunk_data]
     session.rollback()  # Remote computation does not hold a document transaction.
     try:
         vectors = []
@@ -275,11 +282,14 @@ def index(document_id: str, identity: AuthenticatedIdentity = Depends(get_curren
             vectors.extend(embed([text for _, text in chunk_data[offset:offset + 16]]))
     except Exception:
         raise HTTPException(502, 'Embedding 索引未完成；旧索引保持可用，请检查服务后重试。') from None
-    version = session.get(KnowledgeVersion, version_id)
+    version = session.scalar(select(KnowledgeVersion).where(KnowledgeVersion.id==version_id)
+        .execution_options(populate_existing=True).with_for_update())
     if not version or version.status != 'published':
         raise HTTPException(409, '资料版本已经变化，请重新索引。')
+    if index_identity()!=model_identity:
+        raise HTTPException(409,'向量模型已变化，未覆盖原索引，请重新建立。')
     for (chunk_id, _), vector in zip(chunk_data, vectors):
         session.get(KnowledgeChunk, chunk_id).vector = vector
-    version.embedding_model = index_identity()
+    version.embedding_model = model_identity
     session.commit()
     return {'indexed_chunks': len(vectors), 'model': version.embedding_model}

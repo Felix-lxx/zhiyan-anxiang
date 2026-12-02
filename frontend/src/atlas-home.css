@@ -16,4 +16,5 @@ html .atlas-case__visual.atlas-case__visual--kitchen{display:grid;grid-template-
 html .atlas-case__visual--kitchen>.twin-stage,html .atlas-case__visual--kitchen>.community-plan{grid-row:2;position:relative;min-height:200px;height:100%;width:100%;overflow:hidden}
 html .atlas-case__visual--kitchen>.atlas-case__location{grid-row:1;position:static;min-width:0;font-size:14px;line-height:1.5}
 html .atlas-case__visual--kitchen>.atlas-case__views{grid-row:3;position:static;justify-self:start;display:flex;flex-wrap:wrap;max-width:100%;box-sizing:border-box}
+html .atlas-case__visual:not(.atlas-case__visual--kitchen)>.community-plan{padding-bottom:64px}
 @media(max-width:540px){html .atlas-case__visual.atlas-case__visual--kitchen{height:420px;min-height:400px}html .atlas-case__visual--kitchen>.atlas-case__views{justify-self:stretch;justify-content:center}}

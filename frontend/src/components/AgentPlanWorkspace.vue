@@ -11,12 +11,19 @@ import AgentRevisionView from './AgentRevisionView.vue'
 import ReleaseWaveList from './ReleaseWaveList.vue'
 import NotificationPrerequisites from './NotificationPrerequisites.vue'
 import SpeechPlayback from './SpeechPlayback.vue'
+import ResponsibilityOverview from './ResponsibilityOverview.vue'
+import TaskDraftReview from './TaskDraftReview.vue'
+import type {TaskDraftNode} from '../domain/agent'
+import type {ResponsibilityIssue, ResponsibilityView} from '../domain/agent'
+import type {GoalReview} from '../domain/goal-review'
 
-const props = defineProps<{ apiBaseUrl:string;accessToken:string;drillId:string;active:boolean;historical:boolean;modelAvailable:boolean;focusId?:string;liveFeed?:AgentLiveState|null;connection?:'connecting'|'live'|'stale';goalDraft?:{id:number;text:string}|null;planFocus?:{id:string;request:number}|null }>()
+const props = defineProps<{ apiBaseUrl:string;accessToken:string;drillId:string;active:boolean;historical:boolean;modelAvailable:boolean;embeddingAvailable?:boolean;focusId?:string;liveFeed?:AgentLiveState|null;connection?:'connecting'|'live'|'stale';goalDraft?:{id:number;text:string}|null;planFocus?:{id:string;request:number}|null }>()
 const emit = defineEmits<{ household:[id:string];preview:[people:AgentAssignment[]];passage:[id:string];residentFocus:[id:string];buildingFocus:[id:string];robot:[];vehicle:[];rollcall:[];missions:[];task:[id:string];indoor:[doorId?:string];replay:[at:number];knowledge:[id:string,version?:string,chunk?:string] }>()
 const api = createApiClient(props.apiBaseUrl, () => props.accessToken)
 const goal = ref('将目标居民分流疏散，重点人员安排护送'), building = ref(''), assist = ref(true), useModel = ref(false)
 const robotBroadcast = ref(false)
+const goalReview=ref<GoalReview|null>(null), sceneResponsibilities=ref<ResponsibilityView|null>(null)
+const semanticRetrieval=ref(false), revisionSemantic=ref(false)
 const floorInput=ref(''), objective=ref('balanced'), forbiddenExits=ref<string[]>([]), voiceBusy=ref(false)
 const revisionObjective=ref('balanced'), revisionExits=ref<string[]>([]), revisionModel=ref(false)
 const expandedStep = ref('')
@@ -43,6 +50,20 @@ const laneLabels:Record<string,string> = { observing:'持续核对',paused:'现�
 const candidate = computed(() => run.value?.candidates.find(p => p.id===chosen.value) ?? run.value?.candidates[0])
 const live = computed(() => !props.historical && ['running','paused'].includes(drillStatus.value))
 const canCreate = computed(() => composing.value || !run.value)
+const responsibilities=computed(()=>canCreate.value?sceneResponsibilities.value:run.value?.responsibilities??sceneResponsibilities.value)
+function openResponsibility(issue:ResponsibilityIssue) {
+  if(issue.kind==='household')emit('household',issue.target_id)
+  else if(issue.kind==='resident')emit('residentFocus',issue.target_id)
+  else if(issue.kind==='task')emit('task',issue.target_id)
+  else emit('rollcall')
+}
+function locateDraftNode(node:TaskDraftNode){
+  if(node.kind==='community.notice'&&node.target_id)emit('household',node.target_id)
+  else if(node.kind==='robot.command')emit('robot')
+  else if(node.kind==='vehicle.command')emit('vehicle')
+  else if(node.kind==='indoor.door.set')emit('indoor',node.target_id??undefined)
+  else if(node.resident_ids[0])emit('residentFocus',node.resident_ids[0])
+}
 const labels:Record<string,string> = { awaiting_approval:'待确认方案',executing:'执行中',waiting:'等待条件',needs_review:'现场变化，待调整',paused:'演练已暂停',awaiting_rollcall:'到场，待人工清点',completed:'目标完成',stopped:'已停止自动下令',taken_over:'已让出控制',unfinished:'本场已结束',pending:'等待条件',accepted:'已受理',queued:'排队',blocked:'受阻',superseded:'已被替代',cancelled:'已取消',failed:'执行失败' }
 const stepSummary = computed(() => {
   const steps = run.value?.steps ?? []
@@ -92,7 +113,7 @@ function applyStream() {
   // An in-flight pre-creation frame cannot erase an HTTP-confirmed new plan.
   if(!incoming && run.value)return
   generation++;readController?.abort();loading.value=false;syncError.value=''
-  buildings.value=value.buildings;drillStatus.value=value.drill_status
+  buildings.value=value.buildings;drillStatus.value=value.drill_status;sceneResponsibilities.value=value.responsibilities??null
   if(incoming)setRun(incoming)
   runs.value=value.runs
 }
@@ -103,9 +124,9 @@ async function read(initial=false, reconcile=false) {
   readController?.abort(); const controller=new AbortController();readController=controller
   if (initial) loading.value=true
   try {
-    const value=await api.get<{buildings:Array<{id:string;name:string}>;runs:AgentRun[];drill_status:string}>(`/drills/${scope}/agent/runs`,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])})
+    const value=await api.get<{buildings:Array<{id:string;name:string}>;runs:AgentRun[];drill_status:string;responsibilities?:ResponsibilityView}>(`/drills/${scope}/agent/runs`,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])})
     if (version!==generation || scope!==props.drillId || disposed) return
-    buildings.value=value.buildings;drillStatus.value=value.drill_status;syncError.value=''
+    buildings.value=value.buildings;drillStatus.value=value.drill_status;sceneResponsibilities.value=value.responsibilities??null;syncError.value=''
     const incoming=value.runs.find(r=>r.id===run.value?.id)??value.runs[0]
     if(incoming)setRun(incoming)
     runs.value=value.runs
@@ -125,10 +146,20 @@ async function create() {
   busy.value=true;error.value='';generation++;readController?.abort();const version=generation,scope=props.drillId
   requestId ||= globalThis.crypto?.randomUUID?.() ?? `goal-${Date.now()}-${Math.random().toString(36).slice(2)}`
   try {
-    const value=await api.post<AgentRun>(`/drills/${scope}/agent/runs`,{request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,include_case_tasks:true,use_model:useModel.value&&props.modelAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value},{signal:AbortSignal.timeout(60000)})
+    const body={request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,include_case_tasks:true,use_model:useModel.value&&props.modelAvailable,semantic_retrieval:semanticRetrieval.value&&!!props.embeddingAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value}
+    if(!goalReview.value){
+      const review=await api.post<GoalReview>(`/drills/${scope}/agent/goal-review`,body,{signal:AbortSignal.timeout(15000)})
+      if(version===generation&&!disposed){
+        goalReview.value=review
+        await nextTick()
+        workspace.value?.querySelector('.goal-review')?.scrollIntoView({block:'start'})
+      }
+      return
+    }
+    const value=await api.post<AgentRun>(`/drills/${scope}/agent/runs`,{...body,goal_review_fingerprint:goalReview.value.fingerprint},{signal:AbortSignal.timeout(60000)})
     if(version!==generation||disposed)return
-    setRun(value);detail.value='plan';requestId='';composing.value=false
-  } catch(cause){if(version===generation)error.value=cause instanceof Error?cause.message:'方案生成失败，请重试。'}
+    setRun(value);detail.value='plan';requestId='';composing.value=false;goalReview.value=null
+  } catch(cause){if(version===generation){goalReview.value=null;error.value=cause instanceof Error?cause.message:'目标核对或方案生成失败，请重试。'}}
   finally{if(version===generation)busy.value=false}
 }
 async function act(action:'approve'|'stop'|'replan'|'review') {
@@ -136,7 +167,7 @@ async function act(action:'approve'|'stop'|'replan'|'review') {
   if(action==='replan'&&new Set(revisionExits.value).size===2){error.value='两个出口均被禁止，请先调整约束或处理通道。';return}
   generation++;readController?.abort();const current=run.value,version=generation;busy.value=true;error.value=''
   try{
-    const value=await api.post<AgentRun>(`/drills/${props.drillId}/agent/runs/${current.id}/actions`,{action,revision:current.revision,candidate_id:action==='approve'?candidate.value?.id:null,...(action==='replan'?{objective:revisionObjective.value,forbidden_exits:revisionExits.value,use_model:revisionModel.value&&props.modelAvailable}:{})},{signal:AbortSignal.timeout(action==='replan'?60000:30000)})
+    const value=await api.post<AgentRun>(`/drills/${props.drillId}/agent/runs/${current.id}/actions`,{action,revision:current.revision,candidate_id:action==='approve'?candidate.value?.id:null,...(action==='replan'?{objective:revisionObjective.value,forbidden_exits:revisionExits.value,use_model:revisionModel.value&&props.modelAvailable,semantic_retrieval:revisionSemantic.value&&!!props.embeddingAvailable}:{})},{signal:AbortSignal.timeout(action==='replan'?60000:30000)})
     if(version!==generation||disposed)return
     setRun(value);detail.value=action==='approve'?'execution':'plan';emit('preview',[])
   }catch(cause){if(version===generation){error.value=cause instanceof Error?cause.message:'计划操作失败';await read(false,true)}}
@@ -156,9 +187,9 @@ function showRoute(value:AgentCandidate){
   }
   emit('preview',sample)
 }
-watch([goal,building,assist,useModel,robotBroadcast,floorInput,objective,forbiddenExits,()=>props.focusId],()=>{requestId=''},{deep:true})
+watch([goal,building,assist,useModel,robotBroadcast,floorInput,objective,forbiddenExits,semanticRetrieval,()=>props.focusId],()=>{requestId='';goalReview.value=null},{deep:true,flush:'sync'})
 watch([()=>run.value?.id,()=>run.value?.revision],()=>{
-  revisionObjective.value=run.value?.scope.objective||'balanced';revisionExits.value=[...(run.value?.scope.forbidden_exits||[])];revisionModel.value=false
+  revisionObjective.value=run.value?.scope.objective||'balanced';revisionExits.value=[...(run.value?.scope.forbidden_exits||[])];revisionModel.value=false;revisionSemantic.value=false
 },{immediate:true})
 watch([()=>props.planFocus,runs],([focus])=>{
   if(!focus||focus.request===appliedFocus||!runs.value.some(item=>item.id===focus.id))return
@@ -174,6 +205,9 @@ watch(chosen,()=>emit('preview',[]),{flush:'sync'})
 watch(()=>props.drillId,()=>{runs.value=[];buildings.value=[];chosen.value='';expandedStep.value='';building.value='';floorInput.value='';objective.value='balanced';forbiddenExits.value=[];requestId='';error.value='';syncError.value='';drillStatus.value=''})
 watch(selectedRunId,()=>{chosen.value=run.value?.planning?.recommended_candidate_id??run.value?.candidates[0]?.id??'';expandedStep.value='';emit('preview',[]);detail.value=run.value?.steps.length?'execution':'plan'})
 watch([()=>props.active,()=>props.historical,()=>props.drillId],()=>{
+  goalReview.value=null
+  if(!props.active||props.historical){semanticRetrieval.value=false;revisionSemantic.value=false;useModel.value=false}
+  if(props.drillId!==props.liveFeed?.id)sceneResponsibilities.value=null
   generation++;pollEpoch++;busy.value=false;loading.value=false;readController?.abort();clearTimeout(timer)
   if(props.historical)emit('preview',[])
   if(props.active&&!props.historical){const epoch=pollEpoch;void read(true).then(()=>{if(epoch===pollEpoch&&!disposed)timer=setTimeout(()=>poll(epoch),3000)})}
@@ -185,10 +219,11 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
   <section ref="workspace" class="agent-workspace" aria-label="疏散目标计划" :aria-busy="busy||loading">
     <p v-if="historical" class="agent-workspace__notice">正在查看历史现场。返回实时现场后可制定或执行目标计划，历史解读仍在对话中查看。</p>
     <template v-else>
-      <div class="agent-workspace__intro"><h3>{{run?'本场目标与执行':'建立疏散目标'}}</h3><p>方案由你确认，执行进展以现场回执为准。</p><details><summary>协同方式与人工确认规则</summary><p>目标解析 → 仿真比较 → 人工确认 → 工具执行 → 结果核对。生成与重算方案会暂停现场，确认执行后继续。燃气、电源和证据核验由责任人操作。</p></details></div>
+      <div class="agent-workspace__intro"><h3>{{run?'本场目标与执行':'建立疏散目标'}}</h3><p>先核对责任缺口与目标，再比较方案；执行进展以现场回执为准。</p><details><summary>协同方式与人工确认规则</summary><p>目标核对 → 仿真比较 → 人工批准 → 工具执行 → 结果核对。核对目标不暂停现场；生成与重算方案会暂停，确认执行后继续。燃气、电源和证据核验由责任人操作。</p></details></div>
       <p v-if="connection" class="agent-workspace__sync" role="status"><AppIcon :name="drillStatus==='ended'?'tasks':streamReady?'pulse':'refresh'" :size="17" />{{syncLabel}}</p>
       <p v-if="syncError" class="agent-workspace__error" role="alert">{{syncError}} <button type="button" @click="read(true)">重新连接</button></p>
       <p v-if="loading&&!run" role="status">正在恢复本场目标计划…</p>
+      <ResponsibilityOverview v-if="responsibilities&&!loading" :value="responsibilities" @select="openResponsibility"/>
       <button v-if="!canCreate && !loading && drillStatus!=='ended'" type="button" :disabled="busy" @click="composing=true">另建独立范围目标</button>
       <p v-if="!run&&!loading&&drillStatus==='ended'" class="agent-workspace__meta">本场没有目标计划记录。可查看事件与评分；新开训练后再建立目标。</p>
       <button v-if="composing" type="button" @click="composing=false">返回当前计划</button>
@@ -221,8 +256,17 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <p class="agent-workspace__meta">选择单栋时直达该楼门；选择全部居民时按涉及楼栋拆成顺序任务。居民撤离并行，机器人每次真实到位后才广播。</p>
         </div>
         <label v-if="modelAvailable" class="agent-workspace__check"><input type="checkbox" v-model="useModel" :disabled="busy" />授权模型读取目标、精简现场、知识片段与工具结果并推荐方案</label>
-        <p class="agent-workspace__meta">{{useModel&&modelAvailable?'模型解析目标，本地校验和仿真规划。':'本地目标解析与仿真规划，不调用大模型。'}} 生成方案不会下达指令。</p>
-        <button type="submit" class="agent-workspace__primary" :disabled="busy||voiceBusy||!goal.trim()||drillStatus==='ended'"><AppIcon name="route" :size="18" />{{busy?'正在核对依据与比较方案…':voiceBusy?'等待语音识别完成':'生成并比较方案'}}</button>
+        <label v-if="embeddingAvailable" class="agent-workspace__check"><input type="checkbox" v-model="semanticRetrieval" :disabled="busy"/>授权语义检索本次目标与已发布资料</label>
+        <p class="agent-workspace__meta">先核对范围和动作，再暂停现场比较方案。{{useModel&&modelAvailable?'模型仅在已确认范围内读取工具结果并推荐。':'使用本地解析与领域仿真。'}}</p>
+        <section v-if="goalReview" class="goal-review" aria-label="目标确认单" aria-live="polite">
+          <h4>确认本次训练目标</h4>
+          <p>{{goalReview.summary.building_name}} · {{goalReview.summary.total}} 人，其中 {{goalReview.summary.priority}} 人需要重点保障</p>
+          <dl><dt>优化取向</dt><dd>{{goalReview.summary.objective_label}}</dd><dt>楼层</dt><dd>{{goalReview.scope.floors.length?goalReview.scope.floors.join('、')+'层':'目标范围内全部楼层'}}</dd><dt>禁用出口</dt><dd>{{goalReview.scope.forbidden_exits.map(item=>item==='north'?'北侧出口':'南侧出口').join('、')||'无额外限制'}}</dd><dt>动作范围</dt><dd>居民撤离{{goalReview.scope.priority_assist?'、重点护送':''}}{{goalReview.scope.robot_broadcast?'、机器人到位广播':''}}{{goalReview.contract.vehicle_suppression?'、供水压制后放行':''}}；{{goalReview.contract.task_ids.length}} 项案例任务保留人工报告与核验</dd></dl>
+          <ul v-if="goalReview.warnings.length"><li v-for="warning in goalReview.warnings" :key="warning">{{warning}}</li></ul>
+          <p class="agent-workspace__meta">{{goalReview.notice}}</p>
+          <button type="button" :disabled="busy" @click="goalReview=null">返回修改目标</button>
+        </section>
+        <button type="submit" class="agent-workspace__primary" :disabled="busy||voiceBusy||!goal.trim()||drillStatus==='ended'"><AppIcon name="route" :size="18" />{{busy?(goalReview?'正在检索与比较方案…':'正在核对目标范围…'):voiceBusy?'等待语音识别完成':goalReview?'确认目标并比较方案':'核对目标范围'}}</button>
       </form>
       <p v-if="error" class="agent-workspace__error" role="alert">{{error}}</p>
       <article v-if="run" class="agent-workspace__run">
@@ -266,6 +310,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
             <label>修订优化取向<select v-model="revisionObjective" aria-label="修订优化取向" :disabled="busy"><option value="balanced">风险与效率均衡</option><option value="low_exposure">优先降低暴露</option><option value="fast_arrival">优先尽快到场</option></select></label>
             <fieldset :disabled="busy"><legend>本次禁止使用的出口</legend><label class="agent-workspace__check"><input v-model="revisionExits" type="checkbox" value="north"/>禁止北侧出口</label><label class="agent-workspace__check"><input v-model="revisionExits" type="checkbox" value="south"/>禁止南侧出口</label></fieldset>
             <label v-if="modelAvailable" class="agent-workspace__check"><input v-model="revisionModel" type="checkbox" :disabled="busy"/>授权模型读取本次异常、知识与候选结果，核对修订建议</label>
+            <label v-if="embeddingAvailable" class="agent-workspace__check"><input v-model="revisionSemantic" type="checkbox" :disabled="busy"/>授权语义检索本次修订依据</label>
             <p class="agent-workspace__meta">修改后点击“按当前现场重新比较”生成新版本。原目标人员不变，已受理的行动保留；本次约束不会随批准请求临时修改。</p>
           </details>
           <p v-if="run.status==='needs_review'" class="agent-workspace__notice">后续自动下令已暂停；下面保留的是原方案。请先“按当前现场重新比较”，不会取消已经受理的行动。</p>
@@ -323,6 +368,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
               </template>
             </article>
           </div>
+          <TaskDraftReview v-if="candidate?.draft_validation" :report="candidate.draft_validation" @focus="locateDraftNode"/>
           <p v-if="candidate" class="agent-workspace__meta">预演起点 {{clock(candidate.forecast_at)}} · {{candidate.coverage}}</p>
           <button v-if="run.candidates.length" type="button" @click="emit('preview',[])">清除现场方案路线</button>
           <p v-if="run.candidates.length===1" class="agent-workspace__meta">当前只有一个不同的可比较方案；等价的分流结果已合并，不重复展示。</p>
@@ -516,6 +562,9 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
 .agent-workspace__constraints fieldset{margin:12px 0;padding:12px;border:1px solid var(--border-default);border-radius:8px;}
 .agent-workspace__constraints legend{font-size:14px;}.agent-workspace__constraints input:not([type=checkbox]){width:100%;box-sizing:border-box;min-height:44px;padding:10px;font:inherit;background:var(--surface-panel);color:var(--text-primary);border:1px solid var(--border-default);border-radius:6px;}
 @media(max-width:540px){.agent-workspace__constraint-fields{grid-template-columns:minmax(0,1fr);}}
+.goal-review{padding-block:16px;border-block:1px solid var(--border-default);font-size:16px;line-height:1.65;min-width:0;}
+.goal-review h4{margin:0 0 12px;font-size:18px;}.goal-review dl{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px 12px;margin:12px 0;}
+.goal-review dt{font-size:14px;color:var(--text-secondary);}.goal-review dd{margin:0;text-align:left;overflow-wrap:anywhere;}.goal-review ul{padding-inline-start:20px;}.goal-review li{margin-block:8px;font-size:14px;}
 </style>
 <style scoped>
 .agent-workspace__building-actions{display:flex!important;flex-wrap:wrap;gap:8px;}

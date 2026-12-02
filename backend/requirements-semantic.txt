@@ -1,0 +1,2 @@
+# Optional CPU Chinese semantic retrieval; no cloud API credentials required.
+fastembed==0.9.1

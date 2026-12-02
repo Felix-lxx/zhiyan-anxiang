@@ -61,7 +61,10 @@ export function createPerson(id: string, vulnerable = false, helper = false, com
 export function posePerson(group: THREE.Group, moving: boolean, seconds: number, exposed: boolean, crowded: boolean) {
   const limbs=group.userData.limbs as THREE.Group[] | undefined
   if(!limbs)return
-  const swing=moving?Math.sin(seconds*(group.userData.vulnerable?5:7)+group.userData.phase)*(crowded?.16:.42):0
+  const travelled=group.userData.walkedDistance
+  const phase=Number.isFinite(travelled)?travelled*Math.PI*2/(group.userData.vulnerable?.95:1.3):seconds*(group.userData.vulnerable?5:7)
+  const weight=group.userData.locomotionBlend??(moving?1:0)
+  const swing=Math.sin(phase+group.userData.phase)*(crowded?.16:.42)*weight
   limbs[0]!.rotation.x=swing;limbs[2]!.rotation.x=-swing
   limbs[1]!.rotation.x=-swing;limbs[3]!.rotation.x=swing
   // Pose is presentation only: it cannot move the authoritative root away

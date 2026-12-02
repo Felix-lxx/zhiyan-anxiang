@@ -115,4 +115,5 @@ section.atlas-replay .atlas-replay__events > header > button {
 }
 /* Event numbers remain secondary, but must stay legible during long reviews. */
 .atlas-replay__number { min-width:28px; height:28px; font-size:14px; }
+.atlas-replay__world footer small { font-size:14px; line-height:1.6; }
 </style>

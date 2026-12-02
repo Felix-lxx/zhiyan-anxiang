@@ -5,8 +5,8 @@ from fastapi import HTTPException
 
 
 OBJECTIVES = {'balanced': '风险与效率均衡', 'low_exposure': '优先降低暴露', 'fast_arrival': '优先尽快到场'}
-RANKING_METHODS = {'balanced': '按预演状态分、暴露人数、到场人数、排队时间依次排序。',
-    'low_exposure': '按暴露人数、到场人数、排队时间依次排序。',
+RANKING_METHODS = {'balanced': '按预演状态分、暴露人数、累计暴露、到场人数、排队时间依次排序。',
+    'low_exposure': '按暴露人数、累计暴露、到场人数、排队时间依次排序。',
     'fast_arrival': '按预演时刻到场人数、暴露人数、排队时间依次排序；不表示全程最终耗时。'}
 
 
@@ -103,15 +103,21 @@ def rank_candidate(candidate, objective='balanced'):
     if objective == 'fast_arrival':
         return (not candidate['can_apply'], -metrics['arrived'], metrics['exposed'], metrics['queue_seconds'])
     if objective == 'balanced':
-        return (not candidate['can_apply'], -metrics['score'], metrics['exposed'], -metrics['arrived'], metrics['queue_seconds'])
-    return (not candidate['can_apply'], metrics['exposed'], -metrics['arrived'], metrics['queue_seconds'])
+        return (not candidate['can_apply'], -metrics['score'], metrics['exposed'], metrics.get('cumulative_exposure', float('inf')),
+                -metrics['arrived'], metrics['queue_seconds'])
+    return (not candidate['can_apply'], metrics['exposed'], metrics.get('cumulative_exposure', float('inf')),
+            -metrics['arrived'], metrics['queue_seconds'])
 
 
 def tool_report(data, scope, candidates):
     """Public summaries of actual domain outputs, never a model's hidden reasoning."""
+    from app.services.agent_draft import check_draft
     checks = []
     for candidate in candidates:
         failures = []
+        draft = check_draft(candidate, data, scope)
+        candidate['draft_validation'] = draft
+        failures.extend(error['message'] for error in draft['errors'])
         if candidate['metrics']['unreachable']:
             failures.append(f"{candidate['metrics']['unreachable']} 名居民路线不可达")
         support = candidate.get('robot_support')
@@ -133,7 +139,8 @@ def tool_report(data, scope, candidates):
         if failures:
             candidate['can_apply'] = False
             candidate['reason'] = '；'.join(failures)
-        checks.append({'candidate_id': candidate['id'], 'valid': bool(candidate['can_apply']), 'blockers': failures})
+        checks.append({'candidate_id': candidate['id'], 'valid': bool(candidate['can_apply']), 'blockers': failures,
+                       'error_codes': [error['code'] for error in draft['errors']]})
     usable = [c for c in candidates if c['can_apply']]
     recommended = min(usable, key=lambda c: rank_candidate(c, scope.get('objective', 'balanced'))) if usable else None
     return {'version': 1, 'at_seconds': data['elapsed_seconds'], 'event_sequence': data['latest_event_sequence'],
@@ -145,8 +152,8 @@ def tool_report(data, scope, candidates):
             'trace': [
                 {'tool': 'observe_scene', 'label': '读取现场', 'status': 'completed',
                  'summary': f"事件 {data['latest_event_sequence']}，目标 {len(scope['resident_ids'])} 人"},
-                {'tool': 'check_routes_resources', 'label': '路线与资源校验', 'status': 'completed',
-                 'summary': f"{len(usable)}/{len(candidates)} 个方案满足当前通行与资源条件"},
+                {'tool': 'check_routes_resources', 'label': '动作、依赖与资源校验', 'status': 'completed',
+                 'summary': f"{len(usable)}/{len(candidates)} 个方案满足动作、对象、依赖、通行与岗位条件"},
                 {'tool': 'compare_candidates', 'label': '同起点仿真比较', 'status': 'completed',
                  'summary': f"预演 {candidates[0]['forecast_seconds'] if candidates else 0} 秒，按{OBJECTIVES[scope.get('objective', 'balanced')]}推荐"}
             ]}

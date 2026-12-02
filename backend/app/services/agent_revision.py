@@ -38,7 +38,10 @@ def replan(session, drill, run, data, request, identity):
         session.commit()
         return
     original_scope = deepcopy(run.scope)
-    scope = {**run.scope, 'resident_ids': remaining}
+    scope = {**run.scope, 'resident_ids': remaining, 'semantic_retrieval': request.semantic_retrieval}
+    # The original confirmation stays in revision evidence; it must not override
+    # the new remaining population, objective or exit restrictions shown now.
+    scope.pop('goal_contract', None)
     if request.objective is not None:
         scope['objective'] = request.objective
     if request.forbidden_exits is not None:
@@ -55,7 +58,7 @@ def replan(session, drill, run, data, request, identity):
     terms = run.goal + (' 道路封锁 改道 任务接续' if changes['impact']['changes_count'] else ' 目标约束 执行核验')
     knowledge = retrieve(session, identity.username, terms[:2000], community_id=scene.community_id,
         scenario='kitchen_fire' if params.get('fire_source_type') == 'kitchen' else 'charging_shed', drill_id=drill.id,
-        situation=situation(data, scope))
+        situation=situation(data, scope), semantic=request.semantic_retrieval)
     planning = tool_report(data, scope, candidates)
     planning['knowledge_assessment'] = knowledge['assessment']
     planning['trace'].insert(1, {'tool': 'search_knowledge', 'label': '重新检索修订依据', 'status': 'completed',

@@ -13,6 +13,7 @@ from app.services.navigation_geometry import building_obstacles, clear_segment
 from app.services.response_staff import roster as staff_roster, projection as staff_projection
 from app.services.indoor_fire import zone_density
 from app.services.motion_trace import record_motion
+from app.services.water_resources import vehicle_obstacles
 from app.services.exposure import accumulate_exposure
 
 
@@ -599,6 +600,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         runtime_edges[live_edge["id"]] = live_edge
     roads = {**world["road_network"], "edges": [dict(edge) for edge in world["road_network"]["edges"]]}
     roads["obstacles"] = obstacles
+    roads['vehicle_obstacles'] = vehicle_obstacles(world)
     for e in roads["edges"]:
         metrics = runtime_edges[e["id"]]
         e.update({key: metrics[key] for key in ("status", "lane_count", "capacity_persons", "live_occupancy", "waiting_count", "density_percent", "flow_capacity_per_second", "smoke_risk", "risk_score")})

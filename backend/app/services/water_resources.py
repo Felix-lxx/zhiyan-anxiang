@@ -17,9 +17,15 @@ def freeze_resources(world):
 def vehicle_obstacles(world):
     # Physical hydrant body/couplings in the existing .65-scale model. The
     # warning ring is an annotation and does not occupy the carriageway.
-    return [*building_obstacles(world), *(
+    structures = building_obstacles(world)
+    # Static visual models are fitted inside these same frozen footprints.
+    for item in world.get('objects', []):
+        if item['type'] in {'charging_shed', 'micro_fire_station'}:
+            structures.append({'x': item['x'], 'y': item['y'],
+                               'width': item['width'], 'depth': item['depth'], 'kind': item['type']})
+    return [*structures, *(
         {'x': item['x'], 'y': item['y'], 'width': 1.3, 'depth': .95, 'kind':'fire_hydrant'}
-        for item in world['objects'] if item['type'] == 'fire_hydrant')]
+        for item in world.get('objects', []) if item['type'] == 'fire_hydrant')]
 
 
 def source_available(environment, source=None):

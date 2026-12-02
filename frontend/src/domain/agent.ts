@@ -14,6 +14,7 @@ export interface AgentVehicleSupport {
   route_points?:Array<{x:number;y:number;height?:number}>
 }
 export interface AgentCandidate {
+  draft_validation?:TaskDraftValidation
   notification_prerequisites?:{waiting:number;notice:string}
   equivalent_rules?:string[]
   allocation?:{rule:'path'|'risk_capacity'|'containment'|'suppression_staged';description:string;changed_residents:number;same_allocation:boolean;peak_risk:number;bottlenecks:Array<{edge_id:string;name:string;assigned:number;waiting:number;flow_capacity:number;risk_score:number;resident_id:string}>}
@@ -61,6 +62,7 @@ export interface AgentCoordination {
 }
 export interface AgentCaseTask { id:string;kind?:string;label:string;state:string;responsible_role:string;remaining_seconds:number|null;overdue:boolean;completed_on_time?:boolean|null;blockers:string[];verification_ready:boolean;operation_phase?:string|null;can_report?:boolean;action_reported_at?:number|null;depends_on:string[];next_required_action:string;completion_rule:string;automation:'human_verified' }
 export interface AgentRun {
+  responsibilities?:ResponsibilityView
   impact?:AgentImpact
   revision_context?:{from_revision:number;baseline:'approved'|'draft';at_seconds:number;impact:AgentImpact;previous_objective:string;previous_forbidden_exits:string[];new_objective?:string;new_forbidden_exits?:string[];candidates:Array<{candidate_id:string;changed_count:number;residents:Array<{resident_id:string;label:string;old_exit:string;new_exit:string;exit_changed:boolean;route_changed:boolean}>}>}|null
   planning?:AgentPlanningReport|null
@@ -88,6 +90,23 @@ export interface AgentImpact {
   residents:Array<{id:string;label:string;blocked:boolean;location:string;reason:string}>
   steps:Array<{id:string;label:string;kind:string;direct:boolean}>
 }
+export interface ResponsibilityIssue {id:string;kind:'task'|'resident'|'household'|'rollcall';target_id:string;label:string;reason:string}
+export interface ResponsibilityView {
+  version:number;at_seconds:number;scope_label?:string
+  counts:{households:number;unconfirmed:number;direct_contact:number;assistance:number;blocked:number;uncounted:number;pending_tasks:number;staff_total:number;staff_available:number}
+  issues:ResponsibilityIssue[];remaining_issues:number;notice:string
+}
+export interface TaskDraftNode {
+  id:string;label:string;kind:string;depends_on:string[];release_after:string[]
+  resources:Array<{key:string;label:string;units:number}>;conditions:string[];completion:string
+  resident_ids:string[];target_id?:string|null
+}
+export interface TaskDraftValidation {
+  revision:string;valid:boolean;at_seconds:number;source_sequence:number;contract_hash:string
+  error_count:number;errors:Array<{code:string;message:string;node_id?:string|null;target_id?:string|null}>
+  waits:string[];node_count:number;nodes:TaskDraftNode[];remaining_nodes:number;notice:string
+  resources:Array<{key:string;label:string;total:number;available:number;max_batch:number;assignments:number;minimum_batches?:number|null}>
+}
 export interface AgentPlanningReport {
   knowledge_assessment?:import('./knowledge').KnowledgeAssessment
   version:number;at_seconds:number;event_sequence:number;objective:string;objective_label:string
@@ -100,15 +119,18 @@ export interface AgentOutcome {
   revision:number;status:'pending'|'observed';due_seconds:number;title:string
   forecast_at:number;approved_at:number;population:number
   predicted:{arrived:number;exposed:number;queue_seconds:number}
+  execution_forecast?:null|{at_seconds:number;event_sequence:number;due_seconds:number;predicted:AgentOutcome['predicted'];coverage:string}
   result:null|{
     observed_at:number;matched:number;early_ended:boolean;approval_delay_seconds:number
     comparable:boolean;actual:AgentOutcome['predicted'];delta:AgentOutcome['predicted']|null
+    execution_delta?:AgentOutcome['predicted']|null
     interventions:Array<{id:string;sequence:number;at_seconds:number;kind:string;message:string}>
     intervention_count:number;last_event_sequence:number;notice:string
   }
 }
 
 export interface AgentLiveState {
+  responsibilities?:ResponsibilityView
   id:string;state_version:string;source_version:string;drill_status:string
   buildings:Array<{id:string;name:string}>;runs:AgentRun[]
 }

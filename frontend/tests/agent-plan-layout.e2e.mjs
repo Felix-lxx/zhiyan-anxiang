@@ -10,6 +10,8 @@ try {
   page.on('pageerror',error=>errors.push(error.message))
   let run=null
   let planReads=0
+  const responsibilities={version:1,at_seconds:0,counts:{households:3,unconfirmed:2,direct_contact:1,assistance:1,blocked:0,uncounted:0,pending_tasks:2,staff_total:2,staff_available:1},issues:[
+    {id:'h',kind:'household',target_id:'house-long',label:'三号楼二单元三层东侧住户 · 需要直接联系',reason:'需直接联系，广播覆盖不能代替收到回执'}],remaining_issues:0,notice:'依据当前回执。'}
   const candidate=id=>({id,title:id==='one'?'路径优先分流':'风险与容量分流',can_apply:true,reason:'确认后执行，护送按资源分批。',coverage:'30 秒居民与首批护送预演。',forecast_at:0,forecast_seconds:30,
     baseline_metrics:{arrived:0,exposed:1,queue_seconds:20},
     allocation:{rule:id==='one'?'path':'risk_capacity',description:'综合实际行程、烟气风险与共享通道需求；最终结果由30秒仿真核对。',changed_residents:1,same_allocation:false,peak_risk:40,
@@ -21,6 +23,10 @@ try {
   await page.route('**/__layout_api__/**',async route=>{
     const request=route.request(), path=new URL(request.url()).pathname
     if(path.endsWith('/assistant/status'))return route.fulfill({json:{configured:false,model:null}})
+    if(path.endsWith('/agent/goal-review'))return route.fulfill({json:{version:1,fingerprint:'a'.repeat(64),at_seconds:0,event_sequence:0,
+      scope:{floors:[],forbidden_exits:[],priority_assist:true,robot_broadcast:true,completion:'实际到场与清点'},
+      contract:{include_case_tasks:true,task_ids:['t1'],vehicle_suppression:false},
+      summary:{total:1,priority:0,building_name:'示例楼栋',objective_label:'风险与效率均衡'},warnings:[],notice:'仅核对目标，尚未派遣。'}})
     if(path.endsWith('/actions')){
       const body=request.postDataJSON()
       if(body.action==='review'){
@@ -62,7 +68,7 @@ try {
       return route.fulfill({json:run})
     }
     planReads++
-    return route.fulfill({json:{buildings:[{id:'home',name:'示例楼栋'}],runs:run?[run]:[],drill_status:'running'}})
+    return route.fulfill({json:{buildings:[{id:'home',name:'示例楼栋'}],runs:run?[run]:[],drill_status:'running',responsibilities}})
   })
   await page.goto((process.env.QA_BASE_URL||'http://127.0.0.1:5173')+'/tests/arena-recovery.html?rescue=1')
   await page.locator('canvas').first().waitFor({timeout:30000})
@@ -76,7 +82,14 @@ try {
     await assistant.getByRole('button',{name:'目标计划',exact:true}).click()
     await assistant.getByRole('combobox').selectOption('home')
     await assistant.getByLabel('机器人到楼门广播',{exact:true}).check()
-    await assistant.getByRole('button',{name:'生成并比较方案',exact:true}).click()
+    await assistant.getByLabel('当前责任缺口',{exact:true}).scrollIntoViewIfNeeded()
+    await page.screenshot({path:resolve(output,`responsibility-${width}.png`)})
+    await assistant.getByRole('button',{name:'核对目标范围',exact:true}).click()
+    const review=assistant.getByLabel('目标确认单',{exact:true})
+    await review.waitFor()
+    assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    await page.screenshot({path:resolve(output,`goal-review-${width}.png`)})
+    await assistant.getByRole('button',{name:'确认目标并比较方案',exact:true}).click()
     const approve=assistant.getByRole('button',{name:'确认方案并执行',exact:true})
     await approve.waitFor()
     assert.equal(await assistant.evaluate(el=>el.scrollWidth>el.clientWidth+1),false)

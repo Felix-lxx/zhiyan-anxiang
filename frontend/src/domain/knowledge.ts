@@ -7,6 +7,7 @@ export interface KnowledgeHit {
   publisher: string; category: string; scenario: string
 }
 export interface KnowledgeMatch {
+  context_terms?:string[]
   method:'keyword'|'semantic'|'hybrid';terms:string[];expanded_terms:string[];ranking_revision:string
 }
 export interface KnowledgeResult { retrieval_id: string; retrieved_at?:string; method: string; notice: string; hits: KnowledgeHit[];assessment?:KnowledgeAssessment }

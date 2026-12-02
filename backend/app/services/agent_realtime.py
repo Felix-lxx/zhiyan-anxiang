@@ -18,6 +18,7 @@ class AgentProjection:
 
     def read(self, session, drill, username: str, data: dict):
         from app.services.agent_workflow import ACTIVE, buildings_for, run_payload
+        from app.services.community_priorities import responsibility_view
 
         runs = list(session.scalars(select(AgentRun).where(
             AgentRun.drill_session_id == drill.id, AgentRun.actor == username,
@@ -28,6 +29,7 @@ class AgentProjection:
             return self._value
         value = {"id": drill.id, "state_version": "agent:" + sha256(repr(key).encode()).hexdigest(),
                  "source_version": data["state_version"], "drill_status": data["status"],
-                 "buildings": buildings_for(data), "runs": [run_payload(session, run, data) for run in runs]}
+                 "buildings": buildings_for(data), "runs": [run_payload(session, run, data) for run in runs],
+                 "responsibilities": responsibility_view(data)}
         self._key, self._value = key, value
         return value

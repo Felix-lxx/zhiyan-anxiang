@@ -10,3 +10,7 @@
 @media(max-width:760px){.atlas-participant .participant-view-nav{display:none}.atlas-participant .participant-header{padding-block:12px}.atlas-participant .participant-hero{padding-top:12px}.atlas-participant .participant-hero h1{font-size:20px;margin-block:4px}.atlas-participant .participant-hero p{margin-block:4px;font-size:14px}.atlas-participant .participant-tasks{padding-top:16px}.atlas-participant .atlas-task-title{padding-block:12px}.atlas-participant .atlas-task-title h2{font-size:23px;margin-bottom:4px}.atlas-participant .task-workflow{padding:12px}.atlas-participant .task-workflow__actions{margin-top:8px}}
 
 .atlas-participant .participant-alert{margin-top:8px;color:#b2cbbd;font-size:14px}.atlas-participant .participant-alert summary{cursor:pointer;min-height:28px}.atlas-participant .participant-alert p{overflow-wrap:anywhere}
+
+/* Keep the map key and its location disclaimer in document flow. */
+.atlas-participant .atlas-task-map{display:grid;grid-template-rows:minmax(0,1fr) auto;height:320px}
+.atlas-participant .atlas-task-map>span{position:static;display:block;margin:0;font-size:14px;line-height:1.6;padding:8px 14px;border-radius:0}

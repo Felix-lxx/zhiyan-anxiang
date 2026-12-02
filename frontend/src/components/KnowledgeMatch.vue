@@ -7,6 +7,7 @@ const methods = { keyword:'关键词命中', semantic:'语义召回', hybrid:'�
   <div class="knowledge-match" aria-label="资料匹配线索">
     <p><strong>{{methods[value.method]}}</strong><template v-if="value.terms.length"> · {{value.terms.join('、')}}</template></p>
     <p v-if="value.expanded_terms.length">扩展线索：{{value.expanded_terms.join('、')}}</p>
+    <p v-if="value.context_terms?.length">结合已核实对象：{{value.context_terms.join('、')}}</p>
     <p v-if="value.method==='semantic'&&!value.terms.length">此片段由语义相似检索召回，请核对原文是否回答当前问题。</p>
   </div>
 </template>

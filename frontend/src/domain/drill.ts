@@ -79,6 +79,7 @@ export interface SpatialPreview {
 }
 
 export interface Vehicle {
+  motion_trace?: Array<{x:number;y:number;height:number;at_seconds:number}>
   id: string; name: string; kind: 'firetruck' | 'ambulance'; x: number; y: number
   heading_radians?: number
   state: 'idle' | 'moving' | 'blocked' | 'arrived' | 'yielding'; reason: string

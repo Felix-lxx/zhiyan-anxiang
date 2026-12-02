@@ -55,14 +55,16 @@ export class CrowdRenderer {
     }
     const detailed = new Set(this.detailSlots.filter(s => s.actor).map(s => s.actor))
     for (const slot of this.detailSlots) if (slot.actor) {
-      for (const key of ['exposed', 'crowded', 'behaviorState', 'vulnerable', 'assisted', 'groundSlope']) slot.model.userData[key] = slot.actor.userData[key]
+      for (const key of ['exposed', 'crowded', 'behaviorState', 'vulnerable', 'assisted', 'groundSlope','walkedDistance','locomotionBlend']) slot.model.userData[key] = slot.actor.userData[key]
       animate(slot.model, slot.actor)
     }
     for (let i = 0; i < this.actors.length; i++) {
       const actor = this.actors[i]!
       const selectedActor = selected.has(actor.name)
       const danger = actor.userData.exposed, crowded = actor.userData.crowded
-      const phase = moving && actor.userData.moved ? Math.sin(time * 7 + i * .63) * .34 : 0
+      const distance=actor.userData.walkedDistance
+      const phase=Math.sin((Number.isFinite(distance)?distance*Math.PI*2/(actor.userData.vulnerable?.95:1.3):time*7)+i*.63)*.34*
+        (moving?(actor.userData.locomotionBlend??(actor.userData.moved?1:0)):0)
       this.parts.forEach((part, index) => {
         const t = this.transform
         t.position.copy(actor.position); t.quaternion.copy(actor.quaternion)

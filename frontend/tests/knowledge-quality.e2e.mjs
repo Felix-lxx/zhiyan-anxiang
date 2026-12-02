@@ -33,7 +33,7 @@ try{
     await page.screenshot({path:`${output}/no-match-${width}.png`,fullPage:true})
     await page.goto(`${base}/communities/${demo.community.id}/operations?scene=${demo.scene_id}&drill=${demo.drill_id}`)
     let automaticallySent=0
-    const detectSend=request=>{if(request.url().endsWith('/assistant/chat'))automaticallySent++}
+    const detectSend=request=>{if(/\/assistant\/(chat|stream)$/.test(request.url()))automaticallySent++}
     page.on('request',detectSend)
     await page.getByRole('button',{name:'询问当前任务与依据',exact:true}).click()
     await page.locator('#scene-assistant-question').waitFor()
@@ -42,14 +42,21 @@ try{
     page.off('request',detectSend)
     for(const checkbox of await page.locator('.scene-assistant__connection input[type=checkbox]').all())await checkbox.uncheck()
     await page.locator('#scene-assistant-question').fill('充电棚通道堵了怎么改道？')
-    const answered=page.waitForResponse(response=>response.url().endsWith('/assistant/chat')&&response.request().method()==='POST')
+    const answered=page.waitForResponse(response=>response.url().endsWith('/assistant/stream')&&response.request().method()==='POST')
     await page.locator('.scene-assistant__compose button[type=submit]').click()
     const answerResponse=await answered
     assert.equal(answerResponse.request().postDataJSON().use_model,false)
     assert.equal(answerResponse.request().postDataJSON().semantic_retrieval,false)
-    const answer=await answerResponse.json()
-    assert.ok(answer.sources.some(source=>source.id==='K1'&&source.match?.ranking_revision==='lexical-v2'))
+    assert.equal(answerResponse.status(),200)
     const reply=page.locator('.scene-assistant__message[data-role="assistant"]').last()
+    await reply.getByRole('button',{name:'查看依据 K1',exact:true}).waitFor()
+    // Streaming fetch bodies are not exposed by every browser's CDP backend.
+    // Verify the actual final record that production UI received and persisted.
+    const stored=await context.request.get(api+`/drills/${demo.drill_id}/assistant/conversation`,{headers})
+    assert.ok(stored.ok())
+    const items=(await stored.json()).items
+    const answer=items.reduce((latest,item)=>!latest||item.sequence>latest.sequence?item:latest,null)?.reply
+    assert.ok(answer?.sources.some(source=>source.id==='K1'&&source.match?.ranking_revision==='lexical-v2'))
     await reply.getByRole('button',{name:'查看依据 K1',exact:true}).click()
     const citation=reply.locator('.scene-assistant__sources [data-source="K1"]')
     await citation.locator('.knowledge-match').waitFor()

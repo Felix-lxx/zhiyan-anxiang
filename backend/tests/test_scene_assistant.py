@@ -32,15 +32,17 @@ def test_context_is_real_and_chat_does_not_write(exercise):
 
 def test_selected_scene_object_becomes_grounded_assistant_context(exercise):
     client, headers, _, root, *_ = exercise
-    focus = {"kind": "road", "id": "edge-north", "label": "北门主通道", "type": "真实道路路段", "detail": "当前受限"}
+    edge = client.get(root, headers=headers).json()['simulation']['road_network']['edges'][0]
+    focus = {"kind": "road", "id": edge['id'], "label": "伪造道路名称", "type": "真实道路路段", "detail": "伪造现场描述"}
     response = client.post(root + '/assistant/chat', headers=headers, json={
         'message': '北门主通道会影响哪些人员和任务？', 'selection_context': focus,
     })
     assert response.status_code == 200
     data = response.json()
-    assert data['context']['selection'] == focus
-    assert '当前关注：北门主通道' in data['answer']
-    assert any(source['id'] == 'S6' and '北门主通道' in source['detail'] for source in data['sources'])
+    assert data['context']['selection']['id'] == edge['id']
+    assert data['context']['selection']['label'] == edge['name']
+    assert '伪造现场描述' not in json.dumps(data, ensure_ascii=False)
+    assert any(source['id'] == 'S6' and edge['name'] in source['detail'] for source in data['sources'])
     assert any(action['kind'] == 'command' for action in data['actions'])
     assert client.post(root + '/assistant/chat', headers=headers, json={
         'message': '这个对象怎么处理？', 'selection_context': {**focus, 'kind': 'unsupported'},

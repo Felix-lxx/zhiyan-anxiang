@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     speech_api_key: SecretStr = SecretStr('')
     speech_api_secret: SecretStr = SecretStr('')
     knowledge_embedding_url: str = ''
+    knowledge_embedding_provider: Literal['remote', 'local'] = 'remote'
+    knowledge_embedding_cache_dir: Path = Path(__file__).resolve().parents[3] / 'tmp' / 'embedding-models'
+    knowledge_embedding_threads: int = Field(default=2, ge=1, le=8)
+    knowledge_embedding_local_min_similarity: float = Field(default=.52, ge=0, le=1)
     knowledge_embedding_model: str = ''
     knowledge_embedding_key: SecretStr = SecretStr('')
     participant_invite_hours: int = Field(default=8, ge=1, le=72)

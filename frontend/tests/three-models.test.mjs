@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import * as THREE from 'three'
+import {OBB} from 'three/examples/jsm/math/OBB.js'
 
 // Compile pure rendering factories without a browser or generated source files.
 const require = createRequire(import.meta.url)
@@ -263,6 +264,9 @@ test('indoor floors leave a stair opening and reject furnishings intersecting wa
   assert.equal(furnitureFits({x:8,y:8,width:1,depth:1},.18,[stair]),true)
   for(let height=.3;height<=3.38;height+=.2)assert.equal(floorContainsHeight(height,3.38,.24),true)
   assert.equal(floorContainsHeight(6.58,3.38,.24),false)
+  assert.deepEqual(stairOpenings([stair],.18),[],'An ascending flight does not remove the floor beneath its lower landing')
+  assert.ok(Math.abs(holes[0].depth-4)<1e-8,'Do not extend the shaft beyond the actual flight run')
+  assert.ok(Math.abs(holes[0].y+holes[0].depth/2-(stair.end.y-.12))<1e-8,'The upper landing keeps its floor support')
 })
 
 test('route arrows retain confirmed corners and stair height with a bounded mesh count', () => {
@@ -628,6 +632,200 @@ const {createStretcher,poseStretcher}=await load('stretcherModel')
 const {routeHeading}=await load('routeHeading')
 const {RescueVisuals}=await load('rescueVisuals')
 const {roadJunctions,createJunctionPatch,alignRoadTexture}=await load('roadJunctions')
+const {createRoadPavement}=await load('roadPavement')
+const {createExitMarker}=await load('exitMarker')
+const {fitStaticFootprint}=await load('staticFootprint')
+
+test('static roof and facade overhangs fit inside the frozen footprint without changing height',()=>{
+  const root=new THREE.Group(),body=new THREE.Mesh(new THREE.BoxGeometry(10,9.6,12)),roof=new THREE.Mesh(new THREE.BoxGeometry(10.8,.2,14))
+  body.position.y=4.8;roof.position.set(0,9.7,.3);root.add(body,roof)
+  const before=new THREE.Box3().setFromObject(root)
+  fitStaticFootprint(root,10,12)
+  const after=new THREE.Box3().setFromObject(root)
+  assert.ok(after.min.x>=-5-1e-6&&after.max.x<=5+1e-6&&after.min.z>=-6-1e-6&&after.max.z<=6+1e-6)
+  assert.equal(after.max.y,before.max.y);assert.equal(root.position.length(),0)
+})
+
+test('exit structures align to the road and clear a turning fire engine at its actual node',()=>{
+  for(const angle of [0,Math.PI/4,Math.PI/2])for(const width of [4,7,10]){
+    const anchor={x:50,y:50},road={start:anchor,end:{x:50+Math.sin(angle)*20,y:50+Math.cos(angle)*20},width_meters:width}
+    const marker=createExitMarker(anchor,[road]);marker.group.updateMatrixWorld(true)
+    assert.equal(marker.group.userData.portal,true)
+    const truck=new THREE.Mesh(new THREE.BoxGeometry(2.45,3.8,6.2));truck.position.y=1.914
+    for(const heading of [0,.5,1,1.5,2,2.5,3]){
+      truck.rotation.y=heading;truck.updateMatrixWorld(true)
+      truck.geometry.computeBoundingBox()
+      const body=new OBB().fromBox3(truck.geometry.boundingBox).applyMatrix4(truck.matrixWorld)
+      marker.group.traverse(object=>{
+        if(object.name==='exit-roadside-post'||object.name==='exit-overhead-beam'){
+          object.geometry.computeBoundingBox()
+          assert.equal(new OBB().fromBox3(object.geometry.boundingBox).applyMatrix4(object.matrixWorld).intersectsOBB(body),false)
+        }
+      })
+    }
+  }
+})
+
+test('an exit at a branching road omits unsafe pillars instead of occupying another carriageway',()=>{
+  const anchor={x:50,y:50},roads=[{start:{x:50,y:30},end:anchor,width_meters:7},{start:{x:30,y:50},end:{x:70,y:50},width_meters:7}]
+  const marker=createExitMarker(anchor,roads)
+  assert.equal(marker.group.userData.portal,false)
+  assert.equal(marker.group.getObjectByName('exit-roadside-post'),undefined)
+  assert.ok(marker.group.getObjectByName('exit-painted-threshold'))
+})
+const {floorConnectionPolygons,createFloorConnections,sideEntryClearance}=await load('floorConnections')
+const {declaredDoorways}=await load('interiorDoorways')
+const {createFloorArchitecture,createCorridorFinish}=await load('floorArchitecture')
+
+test('residential cutaway finishes and seating stay clear of every frozen passage',()=>{
+  const rect={x:50,y:50,width:15.36,depth:11.04},height=.18
+  const paths=[{kind:'room',start:{x:52,y:46.2,height},end:{x:50,y:50,height},width_meters:.9},
+    {kind:'corridor',start:{x:50,y:50,height},end:{x:45.2,y:47.6,height},width_meters:1.5},
+    {kind:'door',start:{x:50,y:55,height:0},end:{x:50,y:57,height:0},width_meters:1.5}]
+  const fitout=createFloorArchitecture(rect,height,paths,{surface:()=>new THREE.MeshStandardMaterial()},1)
+  fitout.updateMatrixWorld(true)
+  assert.ok(fitout.getObjectByName('cutaway-dado'));assert.ok(fitout.getObjectByName('waiting-bench-slat'))
+  fitout.traverse(object=>{
+    const footprint=object.userData.clearanceRect;if(!footprint)return
+    assert.ok(furnitureFits(footprint,height,paths),`${object.name} cannot occupy an entrance or walking lane`)
+    const bounds=new THREE.Box3().setFromObject(object)
+    assert.ok(bounds.min.x+50>=rect.x-rect.width/2-1e-5&&bounds.max.x+50<=rect.x+rect.width/2+1e-5)
+    assert.ok(bounds.min.z+50>=rect.y-rect.depth/2-1e-5&&bounds.max.z+50<=rect.y+rect.depth/2+1e-5)
+  })
+})
+
+test('corridor colour is a thin floor finish with unchanged widths and no fill over descending treads',()=>{
+  const height=3.38,hall={x:-3,y:0,height},landing={x:0,y:0,height}
+  const paths=[{kind:'corridor',start:hall,end:landing,width_meters:1.5,start_node_id:'h',end_node_id:'s'},
+    {kind:'stairs',start:landing,end:{x:0,y:-4,height:.18},width_meters:1.2,start_node_id:'s',end_node_id:'low'}]
+  const before=JSON.stringify(paths),finish=createCorridorFinish(paths,height,new THREE.MeshStandardMaterial())
+  finish.updateMatrixWorld(true)
+  const bounds=new THREE.Box3().setFromObject(finish)
+  assert.ok(Math.abs(bounds.max.y-bounds.min.y)<1e-6,'The finish is not an additional raised slab')
+  assert.equal(new THREE.Raycaster(new THREE.Vector3(0,height+1,-.4),new THREE.Vector3(0,-1,0)).intersectObject(finish).length,0)
+  assert.equal(JSON.stringify(paths),before,'Finishes cannot move the authoritative path')
+})
+
+test('floor corners have one continuous surface on every level without extending beyond the landing',()=>{
+  for(const height of [.18,3.38,6.58]){
+    const a={x:-3,y:0,height},b={x:0,y:0,height},c={x:0,y:3,height}
+    const edges=[{id:'ab',kind:'corridor',start_node_id:'a',end_node_id:'b',start:a,end:b,width_meters:1.2},
+      {id:'bc',kind:'corridor',start_node_id:'b',end_node_id:'c',start:b,end:c,width_meters:1.2}]
+    const mesh=createFloorConnections(floorConnectionPolygons(edges,height,[]),height,new THREE.MeshBasicMaterial())
+    mesh.updateMatrixWorld(true)
+    const cast=(x,z)=>new THREE.Raycaster(new THREE.Vector3(x,height+1,z),new THREE.Vector3(0,-1,0)).intersectObject(mesh)
+    assert.equal(cast(.19,-.23).length,1,'The outside elbow cannot have a triangular hole or duplicate top faces')
+    assert.ok(Math.abs(cast(.19,-.23)[0].point.y-height)<1e-5)
+    assert.equal(cast(.7,-.7).length,0,'A landing must not widen into unrelated floor space')
+    const separate=edges.map(e=>({...e,start_node_id:e.id+'-start',end_node_id:e.id+'-end'}))
+    const plain=createFloorConnections(floorConnectionPolygons(separate,height,[]),height,new THREE.MeshBasicMaterial())
+    plain.updateMatrixWorld(true)
+    assert.equal(new THREE.Raycaster(new THREE.Vector3(.19,height+1,-.23),new THREE.Vector3(0,-1,0)).intersectObject(plain).length,0,'Coincident but distinct nodes do not prove a connected landing')
+    for(const object of [mesh,plain]){object.geometry.dispose();object.material.dispose()}
+  }
+})
+
+test('floor connections leave owned finishes uncovered and never bridge a descending stair flight',()=>{
+  const height=3.38,hall={x:-3,y:0,height},landing={x:0,y:0,height},low={x:0,y:-4,height:.18}
+  const edges=[{id:'hall',kind:'corridor',start:hall,end:landing,width_meters:1.5,start_node_id:'h',end_node_id:'s'},
+    {id:'stair',kind:'stairs',start:landing,end:low,width_meters:1.2,start_node_id:'s',end_node_id:'low'}]
+  const polygons=floorConnectionPolygons(edges,height,[{x:-2,y:0,width:2,depth:2}])
+  const mesh=createFloorConnections(polygons,height,new THREE.MeshBasicMaterial());mesh.updateMatrixWorld(true)
+  const cast=(x,z)=>new THREE.Raycaster(new THREE.Vector3(x,height+1,z),new THREE.Vector3(0,-1,0)).intersectObject(mesh)
+  assert.equal(cast(-2,.17).length,0,'The main finish already supplies this floor')
+  assert.equal(cast(0,-.4).length,0,'Upper-floor infill must not hide the lower stair treads')
+  assert.equal(cast(0,-2).length,0,'The stairwell remains open')
+  assert.ok(cast(-.16,.09).length>0,'The doorway/landing approach must remain supported')
+  mesh.geometry.dispose();mesh.material.dispose()
+})
+
+test('stair side-entry clearances keep the landing approach free while guarding the flight',()=>{
+  const surface=stairSurface(new THREE.Vector3(0,.18,0),new THREE.Vector3(0,3.38,4),1.2)
+  const edge={kind:'stairs',width_meters:1.2,start_node_id:'a',end_node_id:'b',start:{x:0,y:0,height:.18},end:{x:0,y:4,height:3.38}}
+  const paths=[edge,...[edge.start,edge.end].map((p,i)=>({kind:'corridor',width_meters:1.5,start_node_id:i?'b':'a',end_node_id:'h'+i,start:p,end:{...p,x:3}}))]
+  surface.startLandingClearance=sideEntryClearance(edge,true,paths);surface.endLandingClearance=sideEntryClearance(edge,false,paths)
+  assert.equal(sideEntryClearance(edge,true,[edge]),0,'Do not shorten a rail without a connected lateral entrance')
+  const flight=createStairFlight(surface);flight.group.updateMatrixWorld(true)
+  const guards=[];flight.group.traverse(object=>{if(object.name==='stair-handrail'||object.name==='stair-guard-post')guards.push(object)})
+  for(const [height,z] of [[.18,0],[3.38,4]]){
+    const ray=new THREE.Raycaster(new THREE.Vector3(2,height+.9,z),new THREE.Vector3(-1,0,0),0,2)
+    assert.equal(ray.intersectObjects(guards).length,0,'A lateral corridor must not run through a guard post or rail end')
+  }
+  const middle=new THREE.Raycaster(new THREE.Vector3(2,1.78+.95,2),new THREE.Vector3(-1,0,0),0,2)
+  assert.ok(middle.intersectObjects(guards).length>0,'The stair flight retains its actual side protection')
+})
+
+test('physical door counts come from declared kitchen and apartment entrances, never occupant nodes',()=>{
+  const base={building_id:'home',floor:1,height:.18}
+  const nodes=[{...base,id:'k',kind:'room',x:0,y:-3,width:3,depth:2},
+    {...base,id:'v',kind:'entry_hall',x:0,y:-1,width:3,depth:2},{...base,id:'h',kind:'corridor',x:0,y:1}]
+  const edges=[{id:'kitchen-door',start_node_id:'k',end_node_id:'v',width_meters:.9},
+    {id:'entry-door',start_node_id:'v',end_node_id:'h',width_meters:.9}]
+  const dwelling={id:'d',label:'101户',building_id:'home',floor:1,kitchen_door_id:'kitchen-door',door_id:'entry-door'}
+  assert.equal(declaredDoorways(nodes,edges,[],new Set()).length,0)
+  const portals=declaredDoorways(nodes,edges,[dwelling,dwelling],new Set())
+  assert.equal(portals.length,2)
+  assert.deepEqual(portals.map(p=>p.kind),['kitchen','apartment_entry'])
+  assert.equal(portals[0].y,-2);assert.equal(portals[1].y,0)
+  assert.equal(declaredDoorways([...nodes,...Array.from({length:6},(_,i)=>({...base,id:'resident-room-'+i,kind:'room',x:i*.1,y:-3}))],edges,[dwelling],new Set()).length,2)
+  assert.deepEqual(declaredDoorways(nodes,edges,[dwelling],new Set(['kitchen-door'])).map(p=>p.id),['entry-door'])
+  assert.equal(declaredDoorways(nodes,edges,[dwelling],new Set(['kitchen-door','entry-door'])).length,0,'Interactive doors already own their frames')
+  const reversed=[...edges,{id:'kitchen-back',start_node_id:'v',end_node_id:'k',width_meters:.9}]
+  assert.equal(declaredDoorways(nodes,reversed,[dwelling,{...dwelling,kitchen_door_id:'kitchen-back'}],new Set()).length,2,'An opposite-side alias is still one physical doorway')
+})
+
+test('community overview includes tall buildings and road ends on desktop and phone',()=>{
+  const objects=[{x:-18,y:-20,width:14,depth:16,height:24},{x:20,y:20,width:14,depth:16,height:12},
+    {x:0,y:0,width:66,depth:6,height:2},{x:0,y:0,width:6,depth:66,height:2}]
+  for(const aspect of [2.3,.46]){
+    const frame=fireSourceCamera(objects,aspect),camera=new THREE.PerspectiveCamera(48,aspect,.1,1000)
+    camera.position.copy(frame.position);camera.lookAt(frame.target);camera.updateMatrixWorld(true)
+    for(const object of objects)for(const x of [-1,1])for(const z of [-1,1])for(const height of [0,object.height]){
+      const point=new THREE.Vector3(object.x+x*object.width/2,height,object.y+z*object.depth/2).project(camera)
+      assert.ok(Math.abs(point.x)<1&&Math.abs(point.y)<1,'Overview must include the roof and the full road footprint')
+    }
+  }
+})
+
+test('continuous pavement covers junctions once and preserves disconnected gaps',()=>{
+  const road=(id,a,b,width)=>({id,name:id,start:a,end:b,width_meters:width,status:'open',risk_score:0})
+  const edges=[road('a',{x:40,y:50},{x:60,y:50},4),road('b',{x:50,y:40},{x:50,y:60},4),
+    road('c',{x:65,y:50},{x:75,y:50},2)]
+  const pavement=createRoadPavement(edges,roadJunctions(edges).patches,new THREE.MeshBasicMaterial())
+  pavement.updateMatrixWorld(true)
+  const positions=pavement.geometry.attributes.position
+  let area=0
+  for(let i=0;i<positions.count;i+=3){
+    const a=new THREE.Vector3().fromBufferAttribute(positions,i),b=new THREE.Vector3().fromBufferAttribute(positions,i+1),c=new THREE.Vector3().fromBufferAttribute(positions,i+2)
+    const normal=b.sub(a).cross(c.sub(a));assert.ok(normal.y>=-1e-7);area+=normal.length()/2
+  }
+  assert.ok(Math.abs(area-164)<1e-4,'Overlapping strips must not produce double asphalt faces')
+  for(const [x,y] of [[40.2,50.3],[49.1,50.4],[50.3,49.2],[59.8,50.1],[67.1,50.2]]){
+    const hits=new THREE.Raycaster(new THREE.Vector3(x-50,2,y-50),new THREE.Vector3(0,-1,0)).intersectObject(pavement)
+    assert.equal(hits.length,1,`Exactly one visible surface at ${x},${y}`)
+  }
+  assert.equal(new THREE.Raycaster(new THREE.Vector3(12,2,.3),new THREE.Vector3(0,-1,0)).intersectObject(pavement).length,0)
+  pavement.geometry.dispose();pavement.material.dispose()
+})
+
+test('dense turn vertices cannot amplify heading damping and walking phase follows distance',()=>{
+  const sparse=new ActorMotion(),dense=new ActorMotion(),a=new THREE.Group(),b=new THREE.Group()
+  const start=new THREE.Vector3(),target=new THREE.Vector3(1,0,0)
+  sparse.accept(a,start,[start,target],0,true,0)
+  dense.accept(b,start,[start,target],0,true,0)
+  sparse.accept(a,target,[start,target],1,true,1000)
+  dense.accept(b,target,[start,target],1,true,1000,Array.from({length:21},(_,i)=>new THREE.Vector3(i/20,0,0)))
+  sparse.step(a,.5,true);dense.step(b,.5,true)
+  assert.ok(a.position.distanceTo(b.position)<1e-6)
+  assert.ok(Math.abs(a.rotation.y-b.rotation.y)<1e-6,'Heading damping must be independent of path sample count')
+  const person=createPerson('distance-gait')
+  Object.assign(person.userData,{walkedDistance:a.userData.walkedDistance,locomotionBlend:1})
+  posePerson(person,true,3,false,false);const angle=person.userData.limbs[1].rotation.x
+  posePerson(person,true,300,false,false);assert.equal(person.userData.limbs[1].rotation.x,angle)
+  const vehicle=new ActorMotion(true),root=new THREE.Group()
+  vehicle.accept(root,start,[start,target],0,true,0);vehicle.accept(root,target,[start,target],1,true,1000)
+  vehicle.step(root,.1,true);assert.ok(Math.abs(root.rotation.y+Math.PI/2)<1e-8,'Vehicle body must follow the validated segment heading')
+})
 
 test('shared road endpoints fill outer turn gaps without inventing crossing nodes',()=>{
   const road=(id,start,end)=>({id,start,end,width_meters:4,status:'open',risk_score:0,name:id})

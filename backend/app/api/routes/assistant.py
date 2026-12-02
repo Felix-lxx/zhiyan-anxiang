@@ -4,8 +4,10 @@ from threading import BoundedSemaphore, Lock
 from typing import Any, Literal
 from uuid import uuid4
 import logging
+import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,8 @@ from app.core.database import get_db
 from app.models.domain import Scene
 from app.services.command_lock import serialized_command
 from app.services.scene_assistant import build_context, offline_reply, provider_status, call_model, DISCLAIMER
+from app.services.assistant_focus import resolve_focus, retrieval_terms
+from app.services.assistant_stream import start_stream, stream_model, StreamCancelled
 
 router = APIRouter(tags=["scene assistant"])
 _slots = BoundedSemaphore(4)
@@ -82,17 +86,49 @@ class ChatRequest(BaseModel):
 
 @router.get("/assistant/status")
 def assistant_status(identity: AuthenticatedIdentity = Depends(get_current_identity)):
-    return provider_status(get_settings())
+    return {**provider_status(get_settings()), 'streaming': True}
 
 
 @router.post("/drills/{drill_id}/assistant/chat")
 def chat(drill_id: str, payload: ChatRequest, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    return answer_chat(drill_id, payload, identity, session)
+
+
+@router.post('/drills/{drill_id}/assistant/stream')
+def chat_stream(drill_id: str, payload: ChatRequest, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    from app.services.assistant_conversations import prepare_request
+    operations.require_drill(session, drill_id, identity.username)
+    _, cached = prepare_request(session, drill_id, identity.username, payload)
+    if cached:
+        session.rollback()
+        async def cached_events():
+            yield 'event: done\ndata: ' + json.dumps(cached, ensure_ascii=False) + '\n\n'
+        events = cached_events()
+    else:
+        admit_question(session, identity.username)
+        session.commit()
+        def execute(job):
+            with operations.SessionLocal() as worker_session:
+                return answer_chat(drill_id, payload, identity, worker_session, job=job, admitted=True)
+        events = start_stream(identity.username, execute).events()
+    return StreamingResponse(events, media_type='text/event-stream', headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+
+
+def answer_chat(drill_id, payload, identity, session, *, job=None, admitted=False):
+    def stage(key, label):
+        if job:
+            if job.cancelled.is_set():
+                raise StreamCancelled()
+            job.stage(key, label)
+
+    stage('facts', '正在核对本时刻现场与关注对象')
     drill = operations.require_drill(session, drill_id, identity.username)
     from app.services.assistant_conversations import prepare_request, save_exchange
     conversation_generation, cached = prepare_request(session, drill_id, identity.username, payload)
     if cached:
         return cached
-    admit_question(session, identity.username)
+    if not admitted:
+        admit_question(session, identity.username)
     request_id = payload.request_id or str(uuid4())
     scene = session.get(Scene, drill.scene_id)
     historical = payload.at_seconds is not None
@@ -102,7 +138,7 @@ def chat(drill_id: str, payload: ChatRequest, identity: AuthenticatedIdentity = 
         data = {**state, "id": drill.id, "name": drill.name, "status": "replay", "elapsed_seconds": state["at_seconds"]}
     else:
         data = operations.snapshot(session, drill)
-    selection_context: dict[str, Any] | None = payload.selection_context.model_dump(exclude_none=True) if payload.selection_context else None
+    selection_context = resolve_focus(data, payload.selection_context.model_dump(exclude_none=True) if payload.selection_context else None)
     context = build_context(data, scene.name, historical, payload.message, selection_context)
     question = payload.message
     if len(question) < 10 and any(w in question for w in ("为什么", "怎么办", "然后呢", "继续")):
@@ -122,8 +158,10 @@ def chat(drill_id: str, payload: ChatRequest, identity: AuthenticatedIdentity = 
     from app.services.knowledge_applicability import situation
     parameters = data['simulation'].get('world', {}).get('parameters', {})
     scenario = 'kitchen_fire' if parameters.get('fire_source_type') == 'kitchen' else 'charging_shed'
+    stage('knowledge', '正在检索适用的已发布资料')
     knowledge = retrieve(session, identity.username, question, community_id=scene.community_id,
-                         scenario=scenario, drill_id=drill.id, semantic=payload.semantic_retrieval, situation=situation(data))
+                         scenario=scenario, drill_id=drill.id, semantic=payload.semantic_retrieval, situation=situation(data),
+                         context_terms=retrieval_terms(payload.message, selection_context, data))
     session.commit()
     context['knowledge'] = knowledge
     for hit in knowledge['hits']:
@@ -156,14 +194,22 @@ def chat(drill_id: str, payload: ChatRequest, identity: AuthenticatedIdentity = 
             if not acquired:
                 raise HTTPException(429, "模型服务繁忙，请稍后重试或使用离线解读。")
             try:
-                answer = call_model(settings, payload.message, [t.model_dump() for t in payload.history], context)
+                stage('model', '模型正在依据快照与检索资料生成，内容待核对')
+                history = [t.model_dump() for t in payload.history]
+                answer = (stream_model(settings, payload.message, history, context, job.emit, job.cancelled)
+                          if job else call_model(settings, payload.message, history, context))
+                stage('verify', '正在核对引用编号与回答完整性')
                 import re
                 cited = set(re.findall(r'\[[SK]\d+\]', answer))
                 known = {f"[{source['id']}]" for source in context['sources']}
                 if cited - known:
                     raise ValueError('模型引用了本轮不存在的依据')
                 mode, notice = "model", "模型基于本轮快照生成，可能有误；请核对下方数据依据。"
+            except StreamCancelled:
+                raise
             except Exception as error:
+                if job:
+                    job.emit('reset', {})
                 answer = offline_answer
                 # Never expose upstream request URLs, API keys or provider error bodies.
                 logger.warning("Scene assistant model request failed: %s", type(error).__name__)
@@ -175,13 +221,15 @@ def chat(drill_id: str, payload: ChatRequest, identity: AuthenticatedIdentity = 
                 _active.discard(identity.username)
     elif payload.use_model:
         notice = "尚未完成模型配置，已使用离线解读。"
+    stage('save', '正在保存通过核对的最终回答')
     reply = {"id": str(uuid4()), "mode": mode, "model": settings.assistant_model if mode == "model" else None,
             "answer": answer, "notice": notice, "disclaimer": DISCLAIMER,
             "context": {k: context[k] for k in ("drill_id", "scene_name", "drill_name", "at_seconds", "historical", "counts", "selection")},
             "sources": context["sources"], "actions": actions,
             'knowledge': knowledge,
             "suggestions": ["现在下一步应该做什么？", "谁还没有到集合点？", "机器人为什么没动？", "道路拥堵应该怎么处理？", "如何从关键决定前重做？"]}
-    return save_exchange(session, drill_id, identity.username, payload, conversation_generation, request_id, reply)
+    save = lambda: save_exchange(session, drill_id, identity.username, payload, conversation_generation, request_id, reply)
+    return job.save(save) if job else save()
 
 
 @router.get('/drills/{drill_id}/assistant/conversation')

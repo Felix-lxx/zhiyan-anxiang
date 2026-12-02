@@ -41,6 +41,8 @@ flowchart LR
 
 ## 三维资源与空间边界
 
+道路与楼层装配已分别提取到`roadPavement.ts`、`floorArchitecture.ts`、`floorConnections.ts`及`interiorDoorways.ts`：铺装合并、楼层接面和门框由冻结空间产生，`staticFootprint.ts`负责静态占地检查，`exitMarker.ts`按道路净空布置出口标识。车辆连续姿态读取后端`vehicle_motion.py`与运动轨迹，表现层不另算行程完成。
+
 表现层不另行产生物理障碍或行走状态。`three/communitySite.ts`从冻结建筑、道路、通行边和保护点生成完整占地预留；`siteAssetFit.ts`按变换后的包围盒等比适配本地glTF，`communitySiteVisuals.ts`负责加载、画质与释放。非法几何或空间不足时省略环境物件，不放到通行区内。
 
 `passageDeck.ts`裁去已经由房间、玄关和走廊完成面覆盖的路径甲板，保留未覆盖门槛及权威行走高度，避免通过偏移人物掩盖共面闪烁。实拍PBR与扫描资源使用本地依赖，资产清单保存官方来源、大小、MD5与SHA-256；程序化模型保留为失败回退。[资源获取与验收](../reports/model-assets.md)。
@@ -184,6 +186,12 @@ flowchart LR
 计划候选、人工确认、命令执行和结果观察具有不同职责。申请方案审阅会记录暂停事件并冻结现场时钟；暂停状态允许批准，批准后继续现场并执行动作。预演不派遣人员或资源，结果核对只读取服务端权威历史状态，不反向修改人员、任务或得分。
 
 ## 知识、语音与规划边界
+
+本轮新增职责保持在现有服务层：`agent_goal_review.py`处理目标确认，`community_priorities.py`投影责任缺口，`agent_draft.py`校验任务草案；`assistant_focus.py`核对所选对象，`assistant_stream.py`处理公开阶段、输出与最终保存。它们复用原批准、资源归属、命令及对话模型，不增加平行执行链。
+
+`local_knowledge_vectors.py`封装可选本地中文ONNX推理；`knowledge_vectors.py`统一本地／远程适配、索引身份与失败回退。模型通过`maintenance.prepare_semantic_model`显式下载并生成文件哈希清单；运行时只读已准备缓存。关键词检索和发布／权限过滤继续有效，可选依赖缺失不阻止基础服务启动。
+
+`agent_outcomes.py`分别保存原候选预估、一次受理后执行预报及实际观察。新预报只使用自身信息时刻之前的事件，观察点已过不补算，旧记录不回填；两种预测的信息时刻及误差分别展示。`outcome_comparison.py`在解释成效前核对冻结条件，条件不同仅提供数值差异，不推断改善。
 
 | 模块 | 职责及持久化 |
 | --- | --- |

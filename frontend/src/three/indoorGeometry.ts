@@ -34,20 +34,23 @@ export function indoorCameraOffset(width: number, depth: number, aspect: number)
   const direction = new THREE.Vector3(10, 13, 16).normalize()
   const horizontal = new THREE.Vector3(16, 0, -10).normalize()
   const vertical = new THREE.Vector3().crossVectors(direction, horizontal).normalize()
-  const halfWidth = (Math.abs(horizontal.x) * width + Math.abs(horizontal.z) * depth) / 2
-  const halfHeight = (Math.abs(vertical.x) * width + Math.abs(vertical.z) * depth + Math.abs(vertical.y) * 2.4) / 2
-  // Add the depth extent so near corners remain inside the perspective frustum.
-  const nearExtent = (direction.x * width + direction.z * depth) / 2
-  const distance = Math.max(halfHeight, halfWidth / Math.max(.3, aspect)) / Math.tan(24 * Math.PI / 180) + nearExtent * .5
-  return direction.multiplyScalar(Math.max(6, distance))
+  const tangent=Math.tan(24*Math.PI/180)
+  let distance=6
+  // The caller looks 1.4m above the floor. Fit near corners as well as roofs;
+  // an extent-only estimate used to crop the front slab in a wide viewport.
+  for(const x of [-width/2,width/2])for(const y of [-1.4,1.2])for(const z of [-depth/2,depth/2]){
+    const corner=new THREE.Vector3(x,y,z)
+    distance=Math.max(distance,corner.dot(direction)+1.18*Math.max(Math.abs(corner.dot(horizontal))/(tangent*Math.max(.3,aspect)),Math.abs(corner.dot(vertical))/tangent))
+  }
+  return direction.multiplyScalar(distance)
 }
 
 /** Fit all eligible ignition objects, including their visible height and footprint. */
-export function fireSourceCamera(objects: FloorRect[], aspect: number) {
+export function fireSourceCamera(objects: Array<FloorRect & {height?:number}>, aspect: number) {
   const bounds = new THREE.Box3()
   for (const object of objects) {
     bounds.expandByPoint(new THREE.Vector3(object.x-object.width/2, 0, object.y-object.depth/2))
-    bounds.expandByPoint(new THREE.Vector3(object.x+object.width/2, 4, object.y+object.depth/2))
+    bounds.expandByPoint(new THREE.Vector3(object.x+object.width/2, object.height??4, object.y+object.depth/2))
   }
   const target = bounds.getCenter(new THREE.Vector3())
   const direction = new THREE.Vector3(24,32,30).normalize()
@@ -65,12 +68,17 @@ export function fireSourceCamera(objects: FloorRect[], aspect: number) {
 /** Slab geometry and furnishings use the same frozen passages as the walkers. */
 export function stairOpenings(passages: Passage[], height: number): FloorRect[] {
   return passages.filter(edge => edge.kind === 'stairs' && Math.abs(edge.start.height - edge.end.height) > .05
-    && height >= Math.min(edge.start.height, edge.end.height) - .01
-    && height <= Math.max(edge.start.height, edge.end.height) + .01).map(edge => ({
-    x: (edge.start.x + edge.end.x) / 2, y: (edge.start.y + edge.end.y) / 2,
-    width: Math.abs(edge.end.x - edge.start.x) + edge.width_meters + .16,
-    depth: Math.abs(edge.end.y - edge.start.y) + edge.width_meters + .16,
-  }))
+    && height > Math.min(edge.start.height, edge.end.height) + .01
+    && height <= Math.max(edge.start.height, edge.end.height) + .01).flatMap(edge => {
+      const [low,high]=edge.start.height<edge.end.height?[edge.start,edge.end]:[edge.end,edge.start]
+      const dx=high.x-low.x,dy=high.y-low.y,run=Math.hypot(dx,dy)
+      if(run<.001)return []
+      const ux=dx/run,uy=dy/run,width=edge.width_meters+.08
+      // Match the actual flight and its 24cm end landings. Extending the hole
+      // by half a stair width used to remove sound floor beyond the landing.
+      return [{x:(low.x+high.x)/2-ux*.12,y:(low.y+high.y)/2-uy*.12,
+        width:Math.abs(dx)+Math.abs(uy)*width,depth:Math.abs(dy)+Math.abs(ux)*width}]
+    })
 }
 
 export function cutFloor(rect: FloorRect, holes: FloorRect[]): FloorRect[] {

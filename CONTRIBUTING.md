@@ -47,6 +47,8 @@ npm run build
 
 任务报告与双端场次回归使用`npm run test:e2e:tasks`，必须先配置指向可丢弃服务的`QA_BASE_URL`、`QA_API_URL`和`QA_PASSWORD`。该入口实际创建场景、场次和参演身份，验证刷新、返回、动作报告、岗位释放、核验与回放；不能对生产环境运行。
 
+道路与移动专项为`npm run test:e2e:motion`，使用实际后端Python车辆规划与本地三维组件，无需业务账号或数据库。要求安装后端依赖，默认选择本项目`.venv`，可用`QA_PYTHON`覆盖。行人样本用于表现层检查，不能将本专项记为完整演练或全部交通动力学验收。
+
 ## Pull Request 要求
 
 文档按职责存放：`docs/architecture/` 保存当前架构与 ADR，`docs/guides/` 保存功能说明，`docs/operations/` 保存部署维护，`docs/reports/` 只保留当前交付证据。被替代的阶段日志从工作树移除，历史通过 Git 查询，不持续增加同主题日期副本。

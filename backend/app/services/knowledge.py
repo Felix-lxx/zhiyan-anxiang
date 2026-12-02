@@ -107,7 +107,7 @@ def document_payload(session, document, detail=False):
 
 
 def retrieve(session: Session, owner: str, query: str, *, community_id=None, scenario='all',
-             drill_id=None, semantic=False, limit=5, situation=None):
+             drill_id=None, semantic=False, limit=5, situation=None, context_terms=()):
     require_community(session, community_id, owner)
     statement = select(KnowledgeChunk, KnowledgeVersion, KnowledgeDocument).join(
         KnowledgeVersion, KnowledgeChunk.version_id == KnowledgeVersion.id).join(
@@ -124,8 +124,11 @@ def retrieve(session: Session, owner: str, query: str, *, community_id=None, sce
     vectors, method, notice = {}, 'keyword', '关键词检索；本次未调用语义向量服务。'
     if semantic:
         from app.services.knowledge_vectors import query_vectors
-        vectors, method, notice = query_vectors(query, rows)
-    ranked = rank_chunks(rows, query, vectors)
+        vectors, method, notice = query_vectors(query + (' ' + ' '.join(context_terms) if context_terms else ''), rows)
+    from app.core.config import get_settings
+    settings=get_settings()
+    threshold=settings.knowledge_embedding_local_min_similarity if settings.knowledge_embedding_provider=='local' else .5
+    ranked = rank_chunks(rows, query, vectors, context_terms=context_terms,vector_threshold=threshold)
     # One bounded query for all source records, rather than one lookup per hit.
     experience_ids = {document.id for _, _, document in rows if document.category == 'experience'}
     from app.services.training_archive import experience_sources

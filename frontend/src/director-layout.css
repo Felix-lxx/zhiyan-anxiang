@@ -54,6 +54,20 @@ html .operations-center--immersive>.director-stage .spatial-tool-rack {
 }
 html .operations-center--immersive[data-mode=observe]>.director-stage .spatial-tool-rack { display:none; }
 html .operations-center--immersive[data-mode=observe]>.director-stage .scene-spatial-controls { top:auto; }
+/* Floor cutaways need an unobstructed centre. Reuse the existing controls in
+   one bottom dock; expanded forms remain inside its own scroll container. */
+html .operations-center--immersive>.director-stage .twin-stage--indoor .scene-spatial-controls {
+  inset:auto 16px 16px; width:auto; max-height:54%; flex-direction:row; align-items:flex-end;
+}
+html .operations-center--immersive>.director-stage .twin-stage--indoor .spatial-tool-rack {
+  flex:0 1 auto; width:max-content; max-width:100%; max-height:100%; margin-left:0; padding:6px;
+  grid-template-columns:repeat(4,minmax(44px,auto)); align-content:start; overflow:auto;
+}
+html .operations-center--immersive>.director-stage .twin-stage--indoor .spatial-tool-rack>header,
+html .operations-center--immersive>.director-stage .twin-stage--indoor .spatial-guidance { display:none; }
+html .operations-center--immersive>.director-stage .twin-stage--indoor .spatial-tool-rack>button { min-height:44px; }
+html .operations-center--immersive>.director-stage .twin-stage--indoor .spatial-tool-rack :is(.resident-command-inline,.spatial-event-group) { grid-column:1/-1; }
+html .operations-center--immersive>.director-stage .twin-stage--indoor .scene-spatial-footer { flex:0 1 auto; margin-left:auto; }
 html .operations-center--immersive>.director-stage .scene-spatial-footer { display:flex; align-items:flex-start; gap:12px; flex:0 0 auto; margin-top:auto; }
 html .operations-center--immersive>.director-stage .twin-stage__legend { position:relative; inset:auto; flex:1; min-width:0; width:auto; max-width:none; max-height:112px; overflow:auto; padding:8px; pointer-events:auto; }
 html .operations-center--immersive>.director-stage .indoor-toggle { position:relative; inset:auto; flex:0 0 auto; min-height:44px; pointer-events:auto; }

@@ -21,22 +21,18 @@ export function assemblyAttendance(residents: AssemblyResident[], nodeId: string
 export function createAssemblyPoint(name: string) {
   const group = new THREE.Group()
   const paint = new THREE.MeshStandardMaterial({ color:0x70b793, roughness:.9 })
-  const steel = new THREE.MeshStandardMaterial({ color:0x9bada1, metalness:.55, roughness:.4 })
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.2,.035,4.4),new THREE.MeshStandardMaterial({color:0x3b6254,roughness:.95}))
-  plinth.position.y=.028; plinth.receiveShadow=true; group.add(plinth)
+  const plinth = new THREE.Mesh(new THREE.PlaneGeometry(5.2,4.4),new THREE.MeshStandardMaterial({color:0x3b6254,roughness:.95,transparent:true,opacity:.7,depthWrite:false}))
+  plinth.rotation.x=-Math.PI/2;plinth.position.y=.011;plinth.receiveShadow=true;group.add(plinth)
   for(const side of [-1,1]) {
-    const border=new THREE.Mesh(new THREE.BoxGeometry(5.2,.02,.09),paint); border.position.set(0,.058,side*2.15); group.add(border)
-    const edge=new THREE.Mesh(new THREE.BoxGeometry(.09,.02,4.4),paint); edge.position.set(side*2.55,.058,0); group.add(edge)
-    const post=new THREE.Mesh(new THREE.CylinderGeometry(.045,.045,3.4,8),steel);post.position.set(side*1.3,1.7,-2.1);post.castShadow=true;group.add(post)
-    const foot=new THREE.Mesh(new THREE.BoxGeometry(.25,.07,.25),steel);foot.position.set(side*1.3,.05,-2.1);group.add(foot)
+    const border=new THREE.Mesh(new THREE.PlaneGeometry(5.2,.09),paint);border.rotation.x=-Math.PI/2;border.position.set(0,.013,side*2.15);group.add(border)
+    const edge=new THREE.Mesh(new THREE.PlaneGeometry(.09,4.4),paint);edge.rotation.x=-Math.PI/2;edge.position.set(side*2.55,.013,0);group.add(edge)
   }
   const canvas=document.createElement('canvas');canvas.width=768;canvas.height=256
   const context=canvas.getContext('2d')!
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace
-  const panel=new THREE.Mesh(new THREE.PlaneGeometry(3.9,1.3),new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide,toneMapped:false}))
-  panel.position.set(0,3,-2.08);group.add(panel)
-  const frame=new THREE.Mesh(new THREE.BoxGeometry(4.04,1.44,.08),steel);frame.position.set(0,3,-2.16);group.add(frame)
-  const back=panel.clone();back.position.z=-2.21;back.rotation.y=Math.PI;group.add(back)
+  // This is a wayfinding label, not a structure placed inside arrival berths.
+  const panel=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,toneMapped:false}))
+  panel.name='assembly-wayfinding-label';panel.position.set(0,6.1,-2.08);panel.scale.set(3.9,1.3,1);group.add(panel)
   let signature=''
   function update(counts: ReturnType<typeof assemblyAttendance> | null) {
     const next=counts ? `${counts.arrived}/${counts.counted}/${counts.inbound}` : 'untracked'

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { surfaceAssets, type PhotographicSurface } from './surfaceAssets'
 
-export type SurfaceKind = 'plaster' | 'asphalt' | 'paving' | 'tile' | 'stone' | 'wood' | 'grass' | 'brick'
+export type SurfaceKind = 'plaster' | 'asphalt' | 'paving' | 'tile' | 'interior_floor' | 'stone' | 'wood' | 'grass' | 'brick'
 
 /** Local PBR surfaces with deterministic fallback. Each arena owns its resources. */
 export class SceneMaterials {
@@ -69,7 +69,18 @@ export class SceneMaterials {
         context.fillStyle = `rgba(${tone},${tone},${tone},${kind === 'asphalt' ? .65 : .25})`
         context.fillRect(random() * 256, random() * 256, 1 + random() * 2, 1 + random() * 2)
       }
-      if (kind === 'tile') {
+      if(kind==='interior_floor'){
+        context.fillStyle='#d9ded8';context.fillRect(0,0,256,256)
+        for(let y=0;y<2;y++)for(let x=0;x<2;x++){
+          context.fillStyle=(x+y)%2?'#d2d9d2':'#dce0d9';context.fillRect(x*128,y*128,128,128)
+        }
+        for(let i=0;i<2600;i++){
+          context.fillStyle=i%2?'rgba(255,255,248,.15)':'rgba(61,79,67,.055)'
+          context.fillRect(random()*256,random()*256,.7+random(),.7+random())
+        }
+        context.strokeStyle='rgba(73,91,77,.23)';context.lineWidth=1.25
+        for(const n of [0,128,256]){context.beginPath();context.moveTo(n,0);context.lineTo(n,256);context.moveTo(0,n);context.lineTo(256,n);context.stroke()}
+      } else if (kind === 'tile') {
         context.fillStyle = '#ece9df'; context.fillRect(0, 0, 256, 256)
         context.strokeStyle = '#b8b7ae'; context.lineWidth = 3
         context.strokeRect(1.5, 1.5, 253, 253)
@@ -105,7 +116,7 @@ export class SceneMaterials {
     map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(repeatX, repeatY); map.anisotropy = 4
     // Data maps must stay in linear space, separate from the albedo texture.
     const bump = new THREE.CanvasTexture(canvas); bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.copy(map.repeat)
-    const material = new THREE.MeshStandardMaterial({ color, map, bumpMap: bump, bumpScale: kind === 'asphalt' ? .045 : kind === 'stone' ? .003 : kind === 'tile' ? .008 : .014, roughness: kind === 'asphalt' ? .96 : kind === 'stone' ? .36 : kind === 'tile' ? .48 : kind === 'wood' ? .66 : .88 })
+    const material = new THREE.MeshStandardMaterial({ color, map, bumpMap: bump, bumpScale: kind === 'interior_floor' ? .001 : kind === 'asphalt' ? .045 : kind === 'stone' ? .003 : kind === 'tile' ? .008 : .014, roughness: kind === 'interior_floor' ? .76 : kind === 'asphalt' ? .96 : kind === 'stone' ? .36 : kind === 'tile' ? .48 : kind === 'wood' ? .66 : .88 })
     if (kind in surfaceAssets) {
       const source = kind as PhotographicSurface
       material.map = this.photograph(source, 'diff', repeatX, repeatY, canvas)

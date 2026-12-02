@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { createApiClient } from '../api/client'
+import {readAssistantStream} from '../api/assistant-stream'
 import AgentPlanWorkspace from './AgentPlanWorkspace.vue'
 import SpeechInput from './SpeechInput.vue'
 import SpeechPlayback from './SpeechPlayback.vue'
@@ -38,6 +39,13 @@ function previewPlan(people: AgentAssignment[]) {
 }
 function showSettings() { activeView.value = 'chat'; void toggleHelp('settings') }
 const messages = ref<Message[]>([]), question = ref(''), error = ref(''), pending = ref(false)
+const pendingText=ref(''), pendingStage=ref('正在连接助手'), completedStages=ref<string[]>([])
+let streamScrollFrame=0
+function followStream(){
+  const view=log.value
+  if(!view||streamScrollFrame||view.scrollHeight-view.scrollTop-view.clientHeight>80)return
+  streamScrollFrame=requestAnimationFrame(async()=>{streamScrollFrame=0;await nextTick();if(pending.value)log.value?.scrollTo({top:log.value.scrollHeight,behavior:'instant'})})
+}
 const historyLoading=ref(false),historyError=ref(''),historyReady=ref(false),nextHistoryPage=ref<number|null>(null)
 const conversationGeneration=ref(0)
 let historyController:AbortController|null=null
@@ -75,9 +83,9 @@ function appendTranscript(text: string) {
   if (question.value.length > 2000) error.value = '提问超过 2000 字，请编辑缩短后再发送。'
   void nextTick(() => input.value?.focus({ preventScroll: true }))
 }
-const provider = ref<{ configured: boolean; model: string | null } | null>(null)
+const provider = ref<{ configured: boolean; model: string | null; streaming?:boolean } | null>(null)
 const statusError = ref(''), useModel = ref(false), log = ref<HTMLElement | null>(null), input = ref<HTMLTextAreaElement | null>(null)
-const embeddingAvailable=ref(false),useSemantic=ref(false),knowledgeStatusError=ref('')
+const embeddingAvailable=ref(false),embeddingLocal=ref(false),useSemantic=ref(false),knowledgeStatusError=ref('')
 const panel = ref<HTMLElement | null>(null), confirmClear = ref(false), questionsOpen = ref(false)
 const settingsOpen = ref(false)
 // A mobile sheet owns focus; desktop remains a non-modal scene companion.
@@ -97,7 +105,7 @@ function syncModalBackground() {
 const mobile = ref(window.matchMedia('(max-width: 760px)').matches)
 const lastQuestion = ref(''), configurationLoading = ref(false)
 const lastReply = computed(() => [...messages.value].reverse().find(m => m.reply)?.reply)
-const focusKey = (value?: AssistantFocusContext | null) => value ? `${value.kind}:${value.id ?? value.label}` : ''
+const focusKey = (value?: AssistantFocusContext | null) => value ? ['robot','score','replay'].includes(value.kind)?value.kind:`${value.kind}:${value.id ?? value.label}` : ''
 const focusChanged = computed(() => Boolean(lastReply.value && focusKey(lastReply.value.context.selection) !== focusKey(props.focusContext)))
 const contextChanged = computed(() => lastReply.value && (lastReply.value.context.historical !== (props.atSeconds !== null) || focusChanged.value || (props.atSeconds !== null ? lastReply.value.context.at_seconds !== props.atSeconds : props.liveSeconds - lastReply.value.context.at_seconds >= 15)))
 const viewportStyle = ref<Record<string, string>>({})
@@ -130,10 +138,11 @@ async function loadStatus() {
   try {
     const [model,knowledge]=await Promise.allSettled([
       api.get<NonNullable<typeof provider.value>>('/assistant/status',{signal:request.signal}),
-      api.get<{embedding_configured:boolean}>('/knowledge/status',{signal:request.signal}),
+      api.get<{embedding_configured:boolean;embedding_provider?:string}>('/knowledge/status',{signal:request.signal}),
     ])
     if(statusController!==request)return
     embeddingAvailable.value=knowledge.status==='fulfilled'&&knowledge.value.embedding_configured
+    embeddingLocal.value=knowledge.status==='fulfilled'&&knowledge.value.embedding_provider==='local'
     knowledgeStatusError.value=knowledge.status==='rejected'?'知识检索配置暂不可读，关键词检索仍可使用。':''
     if(!embeddingAvailable.value)useSemantic.value=false
     if(model.status==='rejected')throw model.reason
@@ -153,9 +162,18 @@ async function toggleHelp(kind: 'settings' | 'questions') {
 async function toggleClear() { confirmClear.value = !confirmClear.value; settingsOpen.value = false; await nextTick(); log.value?.querySelector('.scene-assistant__confirm')?.scrollIntoView({ block: 'nearest' }) }
 async function revealReply() { await nextTick(); const node = log.value?.querySelector<HTMLElement>('.scene-assistant__message:last-of-type'); if (node && log.value) log.value.scrollTop += node.getBoundingClientRect().top - log.value.getBoundingClientRect().top - 12 }
 function fragments(message: Message) { return message.content.split(/(\[[SK]\d+\])/g).map(text => ({ text, source: message.reply?.sources.some(s => `[${s.id}]` === text) ? text.slice(1, -1) : null })) }
-function revealSource(index: number, id: string) { const section = log.value?.querySelectorAll<HTMLElement>('.scene-assistant__message')[index]; const details = section?.querySelector('details'); if (details) details.open = true; const source = section?.querySelector<HTMLElement>(`[data-source="${id}"]`); source?.scrollIntoView({ block: 'nearest', behavior: 'instant' }); source?.focus({ preventScroll: true }) }
+async function revealSource(event: MouseEvent, id: string) {
+  const section = (event.currentTarget as HTMLElement).closest('.scene-assistant__message')
+  const source = section?.querySelector<HTMLElement>(`[data-source="${id}"]`)
+  const details = source?.closest<HTMLDetailsElement>('.scene-assistant__sources')
+  if (!details || !source) return
+  details.open = true
+  await nextTick()
+  source.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  source.focus({ preventScroll: true })
+}
 function trapFocus(event: KeyboardEvent) { if (!mobile.value || event.key !== 'Tab') return; const targets = [...(panel.value?.querySelectorAll<HTMLElement>('button:not(:disabled), textarea, input, summary, [tabindex="0"]') ?? [])].filter(e => e.getClientRects().length > 0); const first = targets[0], last = targets[targets.length - 1]; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() } }
-function cancel() { generation++; controller?.abort(); controller = null; pending.value = false }
+function cancel() { generation++; controller?.abort(); controller = null; pending.value = false;pendingText.value='';completedStages.value=[];cancelAnimationFrame(streamScrollFrame);streamScrollFrame=0 }
 async function clear() {
   if(historyLoading.value||!historyReady.value)return
   cancel();historyLoading.value=true;historyError.value=''
@@ -181,14 +199,35 @@ async function send(text = question.value) {
   const request = ++generation; const requestController = new AbortController(); controller = requestController
   const timeout = window.setTimeout(() => requestController.abort(), 100_000)
   try {
-    const reply = await api.post<Reply>(`/drills/${props.drillId}/assistant/chat`, requestBody, { signal: requestController.signal })
+    pendingText.value='';pendingStage.value='正在连接助手';completedStages.value=[]
+    let reply:Reply|undefined
+    if(provider.value?.streaming){
+      const response=await api.postStream(`/drills/${props.drillId}/assistant/stream`,requestBody,{signal:requestController.signal})
+      await readAssistantStream(response,({event,data})=>{
+        if(request!==generation)return
+        if(event==='stage'&&typeof data.label==='string'){
+          pendingStage.value=data.label
+          if(typeof data.stage==='string'&&!completedStages.value.includes(data.stage))completedStages.value.push(data.stage)
+        }else if(event==='delta'&&typeof data.text==='string'){
+          if(pendingText.value.length+data.text.length>8000)throw new Error('生成内容过长，请缩短问题。')
+          pendingText.value+=data.text
+          followStream()
+        }
+        else if(event==='reset')pendingText.value=''
+        else if(event==='done'){
+          if(typeof data.answer!=='string'||!data.context||!Array.isArray(data.sources)||!Array.isArray(data.actions))throw new Error('最终回答格式不完整，请重新读取对话。')
+          reply=data as unknown as Reply
+        }
+      },requestController.signal)
+      if(!reply)throw new Error('本次回答未取得最终回执，请重试或重新读取对话。')
+    }else reply=await api.post<Reply>(`/drills/${props.drillId}/assistant/chat`, requestBody, { signal: requestController.signal })
     if (request !== generation) return
     messages.value.push({ role: 'assistant', content: reply.answer, reply });retryRequest=null; await revealReply()
   } catch (cause) {
     if (request === generation) { question.value = content; error.value = cause instanceof DOMException && cause.name === 'AbortError' ? '等待已超时，请重试或切换离线解读。' : cause instanceof TypeError ? '暂时无法连接助手服务，请检查后端后重试。' : cause instanceof Error ? cause.message : '发送失败，请重试。' }
-  } finally { window.clearTimeout(timeout); if (request === generation) { pending.value = false; controller = null; if (!mobile.value && props.open) void nextTick(() => input.value?.focus({ preventScroll: true })) } }
+  } finally { window.clearTimeout(timeout); if (request === generation) { pending.value = false;pendingText.value='';controller = null; if (!mobile.value && props.open) void nextTick(() => input.value?.focus({ preventScroll: true })) } }
 }
-function stop() { const last = messages.value[messages.value.length - 1]; cancel(); if (last?.role === 'user') question.value = last.content; error.value = '已停止等待。模型端可能仍在处理，稍后可重试。' }
+function stop() { const last = messages.value[messages.value.length - 1]; cancel(); if (last?.role === 'user') question.value = last.content; error.value = '已停止接收，未完成文字不作为回答保存。若最终回答已经提交，可重新读取对话确认。' }
 function onKey(event: KeyboardEvent) { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void send() } }
 function actionLabel(action: AssistantAction) {
   if (props.atSeconds === null) return action.label
@@ -240,7 +279,7 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
       </div>
       <p v-if="provider?.configured" id="scene-assistant-consent-note">{{ useModel ? '已授权向模型发送本场摘要、当前对象、问题、最近对话及本次检索的资料片段。' : '勾选后将本场摘要、当前对象、问题、最近对话及本次检索的资料片段发送给模型。' }}</p>
       <p v-if="statusError && !settingsOpen" class="scene-assistant__connection-hint">{{ statusError }}</p>
-      <label v-if="embeddingAvailable" class="scene-assistant__consent"><input v-model="useSemantic" type="checkbox" :disabled="pending||configurationLoading"/>授权语义检索，将本次问题发送至已配置的 Embedding 服务</label>
+      <label v-if="embeddingAvailable" class="scene-assistant__consent"><input v-model="useSemantic" type="checkbox" :disabled="pending||configurationLoading"/>{{embeddingLocal?'启用本地中文语义检索，问题不发送到外部向量服务':'授权语义检索，将本次问题发送至已配置的 Embedding 服务'}}</label>
       <p v-else>知识检索：关键词{{knowledgeStatusError?' · 配置暂不可读':' · 语义服务未配置'}}。</p>
     </section>
     <div class="scene-assistant__history"><span role="status">{{historyLoading?'正在读取或更新对话…':pending?'本次问答完成后保存':historyReady?'对话已按本场与当前账号保存':'尚未读取已保存对话'}}</span><button type="button" :disabled="pending||historyLoading" @click="loadConversation()">重新读取对话</button><p v-if="historyError" role="alert">{{historyError}}</p></div>
@@ -263,7 +302,7 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
       <button v-if="nextHistoryPage!==null" type="button" :disabled="pending||historyLoading" @click="loadConversation(true)">加载更早对话</button>
       <article v-for="(message, index) in messages" :key="index" class="scene-assistant__message" :data-role="message.role">
         <div class="scene-assistant__speaker"><strong>{{ message.role === 'user' ? '你' : '安巷教练' }}</strong><span v-if="message.reply">{{ message.reply.mode === 'model' ? message.reply.model : '离线规则' }} · {{ clock(message.reply.context.at_seconds) }}{{ message.reply.context.historical ? ' 回放' : ' 快照' }}</span></div>
-        <p class="scene-assistant__text"><template v-for="(fragment, part) in fragments(message)" :key="part"><button v-if="fragment.source" type="button" class="scene-assistant__citation" :aria-label="'查看依据 ' + fragment.source" @click="revealSource(index, fragment.source)">{{ fragment.text }}</button><template v-else>{{ fragment.text }}</template></template></p>
+        <p class="scene-assistant__text"><template v-for="(fragment, part) in fragments(message)" :key="part"><button v-if="fragment.source" type="button" class="scene-assistant__citation" :aria-label="'查看依据 ' + fragment.source" @click="revealSource($event, fragment.source)">{{ fragment.text }}</button><template v-else>{{ fragment.text }}</template></template></p>
         <template v-if="message.reply">
           <p class="scene-assistant__notice">{{ message.reply.notice }}</p>
           <SpeechPlayback v-if="message.reply===lastReply" :text="message.content" :active="open&&activeView==='chat'&&!pending&&!voiceBusy" />
@@ -281,12 +320,16 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
           <div v-if="message.reply.actions.length" class="scene-assistant__actions"><button v-for="action in message.reply.actions" :key="action.kind + (action.resident_id || '')" type="button" @click="navigate(action,messages[index-1]?.content)">{{ actionLabel(action) }}<AppIcon name="arrowRight" :size="15" /></button></div>
         </template>
       </article>
-      <p v-if="pending" class="scene-assistant__pending" role="status">{{ useModel ? '正在请模型解读本场快照…' : '正在读取场景依据…' }}</p>
+      <section v-if="pending" class="scene-assistant__stream" aria-label="本次回答进度">
+        <p class="scene-assistant__pending" role="status">{{provider?.streaming?pendingStage:useModel?'正在请模型解读本场快照…':'正在读取场景依据…'}}</p>
+        <p v-if="provider?.streaming" class="scene-assistant__notice">已进入 {{completedStages.length}} 个处理阶段；最终回执前的文字为待核对草稿。</p>
+        <p v-if="pendingText" class="scene-assistant__text" aria-live="off">{{pendingText}}</p>
+      </section>
       </div>
       <div v-if="error" class="scene-assistant__error" role="alert"><p>{{ error }}</p><button type="button" :disabled="pending" @click="send(lastQuestion)">重试本次问题</button></div>
     </div>
     <div v-show="activeView==='plan'" class="scene-assistant__log" aria-label="目标计划工作区">
-      <AgentPlanWorkspace @household="id=>navigate({kind:'households',household_id:id,label:'核实住户通知'})" @building-focus="id=>emit('buildingFocus',id)" @passage="id=>navigate({kind:'focus',object_kind:'passage',edge_id:id,label:'定位放行通道'})"
+      <AgentPlanWorkspace :embedding-available="embeddingAvailable" @household="id=>navigate({kind:'households',household_id:id,label:'核实住户通知'})" @building-focus="id=>emit('buildingFocus',id)" @passage="id=>navigate({kind:'focus',object_kind:'passage',edge_id:id,label:'定位放行通道'})"
         :api-base-url="apiBaseUrl" :access-token="accessToken" :drill-id="drillId" :active="open&&activeView==='plan'" :historical="atSeconds!==null" :model-available="!!provider?.configured" :live-feed="agentFeed" :connection="connection" :goal-draft="goalDraft" :plan-focus="planFocus" :focus-id="focusContext?.kind==='resident'?focusContext.id:undefined" @preview="previewPlan" @resident-focus="id=>navigate({kind:'focus',label:'定位目标居民',resident_id:id})" @robot="navigate({kind:'focus',object_kind:'robot',label:'定位机器人'})" @vehicle="navigate({kind:'focus',object_kind:'vehicle',label:'查看消防车调度'})" @indoor="id=>navigate({kind:'indoor',door_id:id,label:'检查受阻房门'})" @missions="navigate({kind:'missions',label:'查看案例责任任务'})" @task="id=>navigate({kind:'missions',label:'查看任务核验依据',task_id:id})" @rollcall="navigate({kind:'rollcall',label:'前往集合清点'})" @knowledge="(id,version,chunk)=>navigate({kind:'knowledge',label:'核对知识资料',document_id:id,version_id:version,chunk_id:chunk})" @replay="at=>navigate({kind:'replay',label:'回看决策结果',at_seconds:at})" />
     </div>
     <div v-show="activeView==='chat'" class="scene-assistant__compose">
@@ -309,4 +352,5 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
 .scene-assistant__history{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding-block:12px;border-block:1px solid #41675b;font-size:14px;line-height:1.7;}
 .scene-assistant__history button{min-height:44px;white-space:normal;font-size:14px;}
 .scene-assistant__history p{flex-basis:100%;margin:0;color:#ffbe9c;overflow-wrap:anywhere;}
+.scene-assistant__stream{padding-block:12px;border-top:1px solid #41675b;min-width:0;overflow-wrap:anywhere;}
 </style>

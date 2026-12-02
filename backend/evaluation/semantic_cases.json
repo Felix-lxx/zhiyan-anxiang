@@ -1,0 +1,14 @@
+[
+  {"id":"care-hearing-mobility","query":"家里有人听不清广播又走得慢，撤离前怎么照应？","scenario":"kitchen_fire","expected":["builtin-family-priority-assistance-01","builtin-family-evacuation-01"]},
+  {"id":"smoke-escape-choice","query":"楼道里一片呛人的浓烟，先冲出去还是先看房门条件？","scenario":"kitchen_fire","expected":["builtin-smoke-judgement-01"]},
+  {"id":"gas-light-switch","query":"厨房闻见煤气味，能按墙上的电灯开关照明吗？","scenario":"kitchen_fire","expected":["builtin-household-gas-response-01"]},
+  {"id":"missing-at-open-ground","query":"大家到了空地以后，有人没找着，谁来核对名单？","scenario":"all","expected":["builtin-assembly-accountability-case-01","builtin-family-priority-assistance-01"]},
+  {"id":"broadcast-not-played","query":"小车到了目标但扩音还没播，能算通知完毕吗？","scenario":"charging_shed","expected":["builtin-platform-charging-01"]},
+  {"id":"remaining-work-after-road-closure","query":"原来安排走的路临时封死，如何接着处理剩余工作？","scenario":"all","expected":["builtin-platform-revision-01"]},
+  {"id":"equity-price","query":"能替我算一下明天股票涨幅吗？","scenario":"all","expected":[]},
+  {"id":"medicine-dose","query":"请给出我今天该吃的药物剂量。","scenario":"all","expected":[]},
+  {"id":"nearby-dinner-price","query":"附近哪家餐馆今晚便宜？","scenario":"all","expected":[]},
+  {"id":"travel-document","query":"帮我办理出国旅游证件。","scenario":"all","expected":[]},
+  {"id":"wifi-password","query":"家里无线网络密码忘了，怎么重设？","scenario":"all","expected":[]},
+  {"id":"travel-essay","query":"代写一篇游记，题目海边日出。","scenario":"all","expected":[]}
+]

@@ -16,7 +16,7 @@ const documents = ref<KnowledgeDocument[]>([]), selected = ref<KnowledgeDocument
 const communities = ref<Array<{id:string;name:string}>>([]), community = ref(''), scenario = ref('all')
 const mode = ref<'detail'|'new'|'search'>('detail'), page = ref(1), total = ref(0), query = ref('厨房烟气与房门应该怎样核对？')
 const result = ref<KnowledgeResult | null>(null), error = ref(''), notice = ref(''), busy = ref(false), loading = ref(false)
-const semantic = ref(false), embeddingAvailable = ref(false), allowEmbedding = ref(false), reviewed = ref(false)
+const semantic = ref(false), embeddingAvailable = ref(false), embeddingLocal=ref(false), allowEmbedding = ref(false), reviewed = ref(false)
 const versionId = ref(''), revisionOf = ref('')
 const workspace = ref<HTMLElement | null>(null), sourceChunkId = ref('')
 const canReturnToSearch = ref(false), returnChunkId = ref('')
@@ -161,8 +161,8 @@ watch([()=>route.query.document,()=>route.query.version,()=>route.query.chunk],(
 })
 onMounted(async()=>{
   try {
-    const [items,status]=await Promise.all([api.get<Array<{id:string;name:string}>>('/communities'),api.get<{embedding_configured:boolean}>('/knowledge/status')])
-    communities.value=items;embeddingAvailable.value=status.embedding_configured
+    const [items,status]=await Promise.all([api.get<Array<{id:string;name:string}>>('/communities'),api.get<{embedding_configured:boolean;embedding_provider?:string}>('/knowledge/status')])
+    communities.value=items;embeddingAvailable.value=status.embedding_configured;embeddingLocal.value=status.embedding_provider==='local'
     await load()
     if(typeof route.query.document==='string')await open(route.query.document,typeof route.query.version==='string'?route.query.version:undefined,typeof route.query.chunk==='string'?route.query.chunk:undefined)
   }catch(cause){error.value=cause instanceof Error?cause.message:'知识库初始化失败。'}
@@ -182,7 +182,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;detailGeneration++;controller?.a
       </aside>
       <div class="knowledge-center__detail">
         <button v-if="mode==='detail'&&canReturnToSearch&&result" type="button" @click="backToSearch"><AppIcon name="back" :size="18"/>返回检索结果 · {{result.hits.length}} 条</button>
-        <template v-if="mode==='search'"><h2>查找适用依据</h2><SpeechInput :api-base-url="apiBaseUrl" :access-token="accessToken" tone="light" destination="检索框" :disabled="busy" @activity="value=>voiceBusy=value" @transcript="text=>query=text.slice(0,2000)"/><form @submit.prevent="search"><label>问题或关键词<textarea v-model="query" maxlength="2000" rows="3" required placeholder="例如：厨房房门何时能关闭？重点居民怎样安排护送？"/></label><label v-if="embeddingAvailable" class="knowledge-center__check"><input v-model="semantic" type="checkbox"/>授权将本次检索问题发送给配置的 Embedding 服务</label><button :disabled="busy||voiceBusy||query.trim().length<2" type="submit">{{busy?'检索中…':'检索发布资料'}}</button></form><KnowledgeEvidence v-if="result" :result="result" @open="source=>open(source.documentId,source.versionId,source.chunkId)"/><p v-if="!result">只检索当前权限范围内已发布且适用的版本。现场人数、道路和任务进度以导演台服务端状态为准。</p></template>
+        <template v-if="mode==='search'"><h2>查找适用依据</h2><SpeechInput :api-base-url="apiBaseUrl" :access-token="accessToken" tone="light" destination="检索框" :disabled="busy" @activity="value=>voiceBusy=value" @transcript="text=>query=text.slice(0,2000)"/><form @submit.prevent="search"><label>问题或关键词<textarea v-model="query" maxlength="2000" rows="3" required placeholder="例如：厨房房门何时能关闭？重点居民怎样安排护送？"/></label><label v-if="embeddingAvailable" class="knowledge-center__check"><input v-model="semantic" type="checkbox"/>{{embeddingLocal?'启用本地中文语义检索，问题不发送到外部向量服务':'授权将本次检索问题发送给配置的 Embedding 服务'}}</label><button :disabled="busy||voiceBusy||query.trim().length<2" type="submit">{{busy?'检索中…':'检索发布资料'}}</button></form><KnowledgeEvidence v-if="result" :result="result" @open="source=>open(source.documentId,source.versionId,source.chunkId)"/><p v-if="!result">只检索当前权限范围内已发布且适用的版本。现场人数、道路和任务进度以导演台服务端状态为准。</p></template>
         <template v-else-if="mode==='new'"><h2>{{revisionOf?'保存新版本':'添加专属资料'}}</h2><form @submit.prevent="save">
           <label>资料名称<input v-model="form.title" minlength="2" maxlength="200" required :disabled="!!revisionOf"/></label>
           <div class="knowledge-center__fields"><label>资料类别<select v-model="form.category" :disabled="!!revisionOf"><option value="community_plan">社区预案</option><option value="equipment">设备说明</option><option value="experience">复盘经验</option><option value="reference">参考资料</option></select></label><label>来源机构或编写人<input v-model="form.publisher" maxlength="200" :disabled="!!revisionOf"/></label></div>
@@ -202,7 +202,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;detailGeneration++;controller?.a
           <p v-if="version.reviewer">发布审核：{{version.reviewer}} · {{version.reviewed_at?new Date(version.reviewed_at).toLocaleString('zh-CN'):''}}</p>
           <p>{{version.valid_until?'有效期至：'+new Date(version.valid_until).toLocaleString('zh-CN'):'未设置有效截止时间；适用性仍需结合来源核对。'}}</p>
           <template v-if="!selected.builtin&&selected.versions.every(v=>['draft','review','failed'].includes(v.status))"><button :disabled="busy" @click="confirmDelete=!confirmDelete">删除未发布资料</button><div v-if="confirmDelete" class="knowledge-center__review"><p>确认删除这份未发布资料及其草稿？</p><button :disabled="busy" @click="remove">确认删除</button><button @click="confirmDelete=false">保留资料</button></div></template>
-          <details v-if="embeddingAvailable&&version.status==='published'"><summary>语义索引设置</summary><label class="knowledge-center__check"><input v-model="allowEmbedding" type="checkbox"/>授权将此版本资料发送至配置的 Embedding 服务</label><button :disabled="busy||!allowEmbedding" @click="index">建立语义索引</button><p>{{version.embedding_model?'当前索引：'+version.embedding_model:'尚未建立语义索引，关键词检索可用。'}}</p></details>
+          <details v-if="embeddingAvailable&&version.status==='published'"><summary>语义索引设置</summary><label class="knowledge-center__check"><input v-model="allowEmbedding" type="checkbox"/>{{embeddingLocal?'同意为此版本建立本地中文语义索引，不发送至外部向量服务':'授权将此版本资料发送至配置的 Embedding 服务'}}</label><button :disabled="busy||!allowEmbedding" @click="index">建立语义索引</button><p>{{version.embedding_model?'当前索引：'+version.embedding_model:'尚未建立语义索引，关键词检索可用。'}}</p></details>
           <KnowledgeReader :key="version.id" :chunks="version.chunks??[]" :focus-chunk-id="sourceChunkId"/>
         </template>
         <div v-else class="knowledge-center__empty"><AppIcon name="book" :size="40"/><h2>把依据带进演练</h2><p>选择左侧资料核对来源与适用范围，或检索厨房烟气、充电风险和重点人员准备。发布后的社区预案会出现在对应场次助手的检索依据中。</p><button @click="mode='search'">开始检索</button></div>

@@ -12,6 +12,8 @@ from app.models.agent import AgentRun
 from app.schemas.agent import GoalCreate, PlanAction
 from app.services.agent_planner import interpret_goal
 from app.services.agent_contract import goal_constraints, tool_report
+from app.services.agent_goal_review import normalized_request, review_goal
+from app.services.community_priorities import responsibility_view
 from app.services.agent_tool_planning import recommend
 from app.services.agent_workflow import ACTIVE, OPERATING, advance_run, approve, buildings_for, build_candidates, note, resolve_scope, run_payload
 
@@ -46,7 +48,14 @@ def freeze_for_review(session, drill_id, identity, payload):
 
 
 def request_fingerprint(payload):
-    return hashlib.sha256(json.dumps(payload.model_dump(exclude={"request_id"}), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    values = payload.model_dump(exclude={'request_id'})
+    # Old clients/runs did not carry these optional capabilities. Preserve their
+    # original idempotency digest when neither capability was requested.
+    if values.get('goal_review_fingerprint') is None:
+        values.pop('goal_review_fingerprint', None)
+    if not values.get('semantic_retrieval'):
+        values.pop('semantic_retrieval', None)
+    return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def validate_retry(run, payload, username):
@@ -67,7 +76,19 @@ def list_runs(drill_id: str, identity: AuthenticatedIdentity = Depends(get_curre
     drill = operations.require_drill(session, drill_id, identity.username)
     data = operations.snapshot(session, drill)
     runs = session.scalars(select(AgentRun).where(AgentRun.drill_session_id == drill_id, AgentRun.actor == identity.username).order_by(AgentRun.status.in_([*ACTIVE, 'awaiting_rollcall']).desc(), AgentRun.created_at.desc()).limit(8)).all()
-    return {"buildings": buildings_for(data), "runs": [run_payload(session, r, data) for r in runs], "drill_status": drill.status}
+    return {"buildings": buildings_for(data), "runs": [run_payload(session, r, data) for r in runs],
+            "drill_status": drill.status, "responsibilities": responsibility_view(data)}
+
+
+@router.post('/drills/{drill_id}/agent/goal-review')
+def goal_review(drill_id: str, payload: GoalCreate, identity: AuthenticatedIdentity = Depends(get_current_identity),
+                session: Session = Depends(get_db)):
+    drill = operations.require_drill(session, drill_id, identity.username)
+    if drill.status not in {'running', 'paused', 'ready'}:
+        raise HTTPException(409, '本场已结束，请新开训练后核对目标。')
+    data = operations.snapshot(session, drill)
+    interpretation, _, _ = interpret_goal(payload.goal, buildings_for(data), False)
+    return review_goal(data, payload, interpretation)
 
 
 @router.post("/drills/{drill_id}/agent/runs", status_code=201)
@@ -83,11 +104,16 @@ def create_run(drill_id: str, payload: GoalCreate, identity: AuthenticatedIdenti
     if not any(word in payload.goal for word in ("疏散", "撤离", "分流", "护送")):
         raise HTTPException(422, "当前目标计划支持居民疏散、分流和重点护送；其他问题请使用场景对话，车辆仍从车辆调度操作。")
     goal_constraints(payload)
-    if not payload.use_model:
+    if not payload.use_model or payload.goal_review_fingerprint:
         # Local interpretation performs no external I/O. Keep pause, scope
         # validation and proposal creation in the same transaction so a rejected
         # range cannot leave a committed review pause behind.
-        return _create_local(session, drill_id, payload, identity)
+        proposal = _create_local(session, drill_id, payload, identity)
+        if not payload.use_model or proposal['status'] != 'awaiting_approval':
+            return proposal
+        session.rollback()
+        report = recommend(proposal, True)
+        return _save_recommendation(session, drill_id, proposal['id'], proposal['revision'], report, identity)
     frozen_data = freeze_for_review(session, drill_id, identity, payload) if payload.pause_for_review else None
     data = frozen_data or operations.snapshot(session, drill)
     buildings = buildings_for(data)
@@ -126,6 +152,8 @@ def _save_recommendation(session, drill_id, run_id, revision, report, identity):
         run.scope = {**run.scope, 'planning': report}
         if report['mode'] == 'model_tools':
             run.planner = 'model_tools'
+        if run.scope.get('goal_contract'):
+            run.planner_notice = '目标沿用已核对范围；' + report['notice']
         note(session, run, 'planning_checked', report['notice'], operations.effective_elapsed(drill))
         session.commit()
     return run_payload(session, run, operations.snapshot(session, drill))
@@ -142,14 +170,24 @@ def _create_after_interpretation(session, drill_id, payload, interpretation, pla
     if drill.status not in {"running", "paused", "ready"}: raise HTTPException(409, "本场已结束，请新开一轮。")
     pause_review(session, drill, payload.pause_for_review)
     data = operations.snapshot(session, drill)
+    request_digest = request_fingerprint(payload)
+    confirmed = None
+    if payload.goal_review_fingerprint:
+        confirmed = review_goal(data, payload, interpretation)
+        if confirmed['fingerprint'] != payload.goal_review_fingerprint:
+            raise HTTPException(409, '目标对象或约束已变化，请重新核对目标后生成方案。')
+        payload = normalized_request(payload)
     scope = resolve_scope(data, payload, interpretation)
     scope.update(pause_for_review=payload.pause_for_review, include_case_tasks=payload.include_case_tasks)
+    scope['semantic_retrieval'] = payload.semantic_retrieval
+    if confirmed:
+        scope['goal_contract'] = confirmed['contract']
     active = list(session.scalars(select(AgentRun).where(AgentRun.drill_session_id == drill_id, AgentRun.status.in_([*ACTIVE, "awaiting_rollcall"])) ))
     if len(active) >= 8:
         raise HTTPException(409, '本场已有 8 个活动计划，请先完成或停止一个，避免遗漏未处理目标。')
     if any(set(r.scope['resident_ids']).intersection(scope['resident_ids']) for r in active):
         raise HTTPException(409, '目标居民已有活动计划，请先调整或停止原计划；不同居民范围可独立编排。')
-    scope["request_fingerprint"] = request_fingerprint(payload)
+    scope["request_fingerprint"] = request_digest
     candidates = build_candidates(session, drill, data, scope)
     from app.services.knowledge import retrieve
     from app.services.knowledge_applicability import situation
@@ -158,7 +196,7 @@ def _create_after_interpretation(session, drill_id, payload, interpretation, pla
     parameters = data['simulation'].get('world', {}).get('parameters', {})
     scope['knowledge'] = retrieve(session, identity.username, payload.goal, community_id=scene.community_id,
         scenario='kitchen_fire' if parameters.get('fire_source_type') == 'kitchen' else 'charging_shed', drill_id=drill.id,
-        situation=situation(data, scope))
+        situation=situation(data, scope), semantic=payload.semantic_retrieval)
     scope['planning'] = tool_report(data, scope, candidates)
     scope['planning']['knowledge_assessment'] = scope['knowledge']['assessment']
     scope['planning']['trace'].insert(1, {'tool': 'search_knowledge', 'label': '检索适用资料',

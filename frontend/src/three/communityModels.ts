@@ -210,15 +210,23 @@ export function createStreetFurniture() {
 }
 
 /** Physical pavement stays stable while the separate risk layer changes. */
-export function createStreet(length: number, width: number, materials?: SceneMaterials, cuts?:StreetCuts) {
+export function createStreet(length: number, width: number, materials?: SceneMaterials, cuts?:StreetCuts, pavement=true) {
   const group = new THREE.Group();group.name='road-street-surface'
-  const road = box(group,[width,.1,length],[0,ROAD_SURFACE_Y-.05,0],0x505a57);road.name='road-pavement'
-  if(materials) { road.material.dispose(); road.material = materials.surface('asphalt',0xb7bab6,1,1) }
+  if(pavement){
+    const road = box(group,[width,.1,length],[0,ROAD_SURFACE_Y-.05,0],0x505a57);road.name='road-pavement'
+    if(materials) { road.material.dispose(); road.material = materials.surface('asphalt',0xb7bab6,1,1) }
+  }
   const start=Math.min(length,Math.max(0,cuts?.start??width*.9)),end=Math.min(length,Math.max(0,cuts?.end??width*.9))
   const curbRun=Math.max(0,length-start-end),center=(start-end)/2
   for(const side of [-1,1]) {
     // Connected road nodes and building entries need an actual break in the curb.
-    if(width>=2.5){if(curbRun>.1)box(group,[.18,.16,curbRun],[side*(width/2+.1),.08,center],0xa4aca0)}
+    if(width>=2.5&&curbRun>.1){
+      const count=Math.ceil(curbRun/.8),stoneLength=curbRun/count
+      const stones:Array<[number,number,number,number]>=[]
+      for(let i=0;i<count;i++)stones.push([side*(width/2+.1),.08,center-curbRun/2+(i+.5)*stoneLength,0])
+      instances(group,new THREE.BoxGeometry(.18,.16,Math.max(.02,stoneLength-.014)),surface(0xa4aca0),stones)
+      box(group,[.07,.003,curbRun],[side*(width/2-.055),ROAD_SURFACE_Y+.0015,center],0x3b4440)
+    }
     else if(curbRun>.1)box(group,[.035,.004,curbRun],[side*(width/2-.025),ROAD_SURFACE_Y+.003,center],0xc5c5ac)
   }
   const marks: Array<[number,number,number,number]>=[]

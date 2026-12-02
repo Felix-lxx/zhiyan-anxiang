@@ -10,6 +10,8 @@ const item=computed(()=>props.outcomes.find(row=>row.revision===revision.value)?
 const metrics=[{key:'arrived',label:'到达集合点',unit:'人'},{key:'exposed',label:'暴露超阈值',unit:'人'},{key:'queue_seconds',label:'累计排队',unit:'人秒'}] as const
 const clock=(value:number)=>`${Math.floor(value/60).toString().padStart(2,'0')}:${Math.floor(value%60).toString().padStart(2,'0')}`
 const signed=(value:number)=>value>0?`+${value}`:`${value}`
+const forecast=computed(()=>item.value?.execution_forecast?.predicted??item.value?.predicted)
+const delta=computed(()=>item.value?.execution_forecast?item.value?.result?.execution_delta:item.value?.result?.delta)
 </script>
 
 <template>
@@ -19,18 +21,20 @@ const signed=(value:number)=>value>0?`+${value}`:`${value}`
       <select v-model="revision"><option v-for="row in outcomes" :key="row.revision" :value="row.revision">版本 {{row.revision}} · {{row.title}}</option></select>
     </label>
     <p>{{item.title}} · 预演 {{clock(item.forecast_at)}} → {{clock(item.due_seconds)}}；{{clock(item.approved_at)}} 确认。</p>
+    <p v-if="item.execution_forecast" class="agent-outcome__notice">执行预报基于 {{clock(item.execution_forecast.at_seconds)}} 已受理回执，预报至 {{clock(item.due_seconds)}}：到场 {{item.execution_forecast.predicted.arrived}} 人，暴露超阈值 {{item.execution_forecast.predicted.exposed}} 人，累计排队 {{item.execution_forecast.predicted.queue_seconds}} 人秒。{{item.execution_forecast.coverage}}</p>
     <p v-if="!item.result" role="status" class="agent-outcome__notice">{{elapsed>=item.due_seconds?'正在核对历史结果…':`等待演练推进到 ${clock(item.due_seconds)}，还需 ${Math.max(0,item.due_seconds-elapsed)} 秒演练时间。`}} 暂停期间不计时，关闭助手后仍由服务端核对。</p>
     <template v-else>
       <p class="agent-outcome__notice">{{item.result.notice}}</p>
       <table>
         <caption>观察时刻 {{clock(item.result.observed_at)}} · 实际核对 {{item.result.matched}} 人</caption>
-        <thead><tr><th scope="col">指标</th><th scope="col">预测</th><th scope="col">实际</th><th scope="col">差值</th></tr></thead>
+        <thead><tr><th scope="col">指标</th><th scope="col">{{item.execution_forecast?'受理后预报':'候选预估'}}</th><th scope="col">实际</th><th scope="col">差值</th></tr></thead>
         <tbody><tr v-for="metric in metrics" :key="metric.key">
           <th scope="row">{{metric.label}}<small>{{metric.unit}}</small></th>
-          <td>{{item.predicted[metric.key]}}</td><td>{{item.result.actual[metric.key]}}</td>
-          <td>{{item.result.delta?signed(item.result.delta[metric.key]):'—'}}</td>
+          <td>{{forecast?.[metric.key]}}</td><td>{{item.result.actual[metric.key]}}</td>
+          <td>{{delta?signed(delta[metric.key]):'—'}}</td>
         </tr></tbody>
       </table>
+      <p v-if="item.execution_forecast" class="agent-outcome__meta">原候选预估保留：到场 {{item.predicted.arrived}} 人，暴露 {{item.predicted.exposed}} 人，累计排队 {{item.predicted.queue_seconds}} 人秒。原候选差值：{{item.result.delta?`到场 ${signed(item.result.delta.arrived)} 人，暴露 ${signed(item.result.delta.exposed)} 人，排队 ${signed(item.result.delta.queue_seconds)} 人秒`:'本次不可比较'}}。执行预报采用更晚的已知信息，不能据此宣称原候选没有误差。</p>
       <p class="agent-outcome__meta">差值 = 实际 − 预测。暴露按累计烟气暴露值大于 5 统计；排队为本批居民累计等待时间之和。确认延迟 {{item.result.approval_delay_seconds}} 秒。</p>
       <details v-if="item.result.intervention_count">
         <summary>观察期间现场变化 · {{item.result.intervention_count}} 条</summary>

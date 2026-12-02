@@ -92,13 +92,14 @@ def test_fake_knowledge_reference_and_unregistered_tools_never_become_success(mo
     monkeypatch.setattr('app.services.agent_tool_planning.provider_status',lambda _: {'configured':True})
     sequence=iter([call('observe_scene'),call('search_knowledge'),call('assess_knowledge'),call('compare_candidates'),
         call('recommend_candidate',{'candidate_id':'candidate-1','explanation':'引用列表看似合法，但说明中伪造 [K999]','citations':['K1']}),
+        call('dispatch_robot',{'target':'unknown'}), call('dispatch_robot',{'target':'unknown'}),
         call('dispatch_robot',{'target':'unknown'})])
     monkeypatch.setattr('app.services.agent_tool_planning.call_tools',lambda *args,**kwargs:next(sequence))
     result=recommend(proposal(),True)
     assert result['mode']=='deterministic'
     assert result['recommended_candidate_id']=='candidate-1'
     assert '预算' in result['notice']
-    assert sum(item['status']=='rejected' for item in result['trace'])==2
+    assert sum(item['status']=='rejected' for item in result['trace'])>=2
 
 
 def test_changed_experience_cannot_be_cited_as_current_recommendation(monkeypatch):
@@ -122,3 +123,19 @@ def test_changed_experience_cannot_be_cited_as_current_recommendation(monkeypatc
 def test_offline_planning_never_calls_provider(monkeypatch):
     monkeypatch.setattr('app.services.agent_tool_planning.call_tools',lambda *args,**kwargs:pytest.fail('Unexpected model request'))
     assert recommend(proposal(),False)['mode']=='deterministic'
+
+
+def test_model_must_inspect_its_own_candidate_contract_and_cannot_read_a_foreign_candidate(monkeypatch):
+    monkeypatch.setattr('app.services.agent_tool_planning.provider_status', lambda _: {'configured': True})
+    value = proposal()
+    value['candidates'][0]['draft_validation'] = {'valid': True, 'node_count': 2}
+    sequence = iter([call('observe_scene'), call('search_knowledge'), call('assess_knowledge'), call('compare_candidates'),
+        call('recommend_candidate', {'candidate_id': 'candidate-1', 'explanation': '已核对本次实际候选方案', 'citations': []}),
+        call('inspect_candidate', {'candidate_id': 'foreign'}),
+        call('inspect_candidate', {'candidate_id': 'candidate-1'}),
+        call('recommend_candidate', {'candidate_id': 'candidate-1', 'explanation': '已读取实际任务草案及资源条件', 'citations': []})])
+    monkeypatch.setattr('app.services.agent_tool_planning.call_tools', lambda *args, **kwargs: next(sequence))
+    result = recommend(value, True)
+    assert result['mode'] == 'model_tools'
+    assert sum(step['status'] == 'rejected' for step in result['trace']) == 2
+    assert result['trace'][-2]['tool'] == 'inspect_candidate'

@@ -96,6 +96,16 @@ def test_vehicle_path_cannot_drive_through_a_hydrant_even_when_the_road_is_wide(
     assert not plan_vehicle(network, actor, 'b')['can_apply']
 
 
+def test_vehicle_planning_respects_sheds_and_stations():
+    from app.services.vehicle_dispatch import plan_vehicle
+    actor={'x':0,'y':0,'kind':'firetruck','speed':2.4,'minimum_width':3.5}
+    network={'nodes':[{'id':'a','name':'a','x':0,'y':0},{'id':'b','name':'b','x':12,'y':0}],
+             'edges':[{'id':'ab','start_node_id':'a','end_node_id':'b','status':'open','width_meters':5}]}
+    for kind in ['charging_shed','micro_fire_station']:
+        world={'objects':[{'id':kind,'type':kind,'x':6,'y':0,'width':3,'depth':2}]}
+        assert not plan_vehicle({**network,'vehicle_obstacles':vehicle_obstacles(world)},actor,'b')['can_apply']
+
+
 def test_release_monitor_checks_approved_supply_and_ignores_unrelated_failure():
     steps = [{'id':'wave', 'status':'waiting', 'release_condition':'active_suppression',
               'release_water_source_id':'north', 'resident_ids':['r1']}]

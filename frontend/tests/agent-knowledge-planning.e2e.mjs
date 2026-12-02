@@ -37,14 +37,34 @@ try{
   await assistant.getByLabel('居住楼层（可选）',{exact:true}).fill(String(floor))
   await assistant.getByLabel('方案优化取向',{exact:true}).selectOption('low_exposure')
   await assistant.getByLabel('重点人员安排护送',{exact:true}).uncheck()
+  await assistant.getByRole('button',{name:'核对目标范围',exact:true}).click()
+  const confirmation=assistant.getByLabel('目标确认单',{exact:true})
+  await confirmation.waitFor()
+  for(const [width,height]of [[1440,900],[1366,650],[768,1024],[390,844]]){
+    await page.setViewportSize({width,height})
+    await confirmation.scrollIntoViewIfNeeded()
+    assert.ok(await confirmation.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    await page.screenshot({path:`${output}/goal-review-${width}.png`})
+  }
   const created=page.waitForResponse(r=>r.url()===api+root+'/agent/runs'&&r.request().method()==='POST')
-  await assistant.getByRole('button',{name:'生成并比较方案',exact:true}).click()
+  await assistant.getByRole('button',{name:'确认目标并比较方案',exact:true}).click()
   const response=await created;assert.equal(response.status(),201,await response.text())
   const plan=await response.json()
+  assert.ok(plan.scope.goal_contract)
+  assert.ok(plan.candidates.every(candidate=>candidate.draft_validation))
+  assert.ok(plan.candidates.some(candidate=>candidate.draft_validation.valid))
   assert.deepEqual(plan.scope.floors,[floor]);assert.equal(plan.planning.objective,'low_exposure')
   assert.ok(plan.knowledge.hits.length);assert.ok(plan.candidates.some(c=>c.can_apply))
+  // Mobile intentionally collapses the scene in task mode. Verify desktop
+  // reload first; the following loop checks the restored plan on both sizes.
+  await page.setViewportSize({width:1440,height:900})
+  await page.reload()
+  await page.locator('canvas').first().waitFor()
+  await page.locator('[data-director-action="assistant"]').click()
+  await assistant.getByRole('button',{name:'目标计划',exact:true}).click()
+  await assistant.getByRole('button',{name:'确认方案并执行',exact:true}).waitFor()
   const reports=[]
-  for(const [width,height]of [[1440,900],[390,844]]){
+  for(const [width,height]of [[1440,900],[1366,650],[768,1024],[390,844]]){
     await page.setViewportSize({width,height})
     await assistant.getByLabel('知识与工具规划记录',{exact:true}).scrollIntoViewIfNeeded()
     const trace=assistant.getByText('查看工具记录 · 事件 '+plan.planning.event_sequence,{exact:true})
@@ -52,6 +72,13 @@ try{
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
     assert.ok(await assistant.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     await page.screenshot({path:`${output}/planning-${width}.png`})
+    const draft=assistant.getByLabel('任务草案校验',{exact:true})
+    if(!(await draft.evaluate(el=>el.open)))await draft.locator('summary').first().click()
+    const firstNode=draft.locator('.task-draft__nodes summary').first()
+    if(!(await firstNode.evaluate(el=>el.parentElement.open)))await firstNode.click()
+    await draft.scrollIntoViewIfNeeded()
+    assert.ok(await draft.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    await page.screenshot({path:`${output}/draft-${width}.png`})
     reports.push({width,overflow:false,toolRecords:plan.planning.trace.length})
   }
   await assistant.getByRole('button',{name:'确认方案并执行',exact:true}).click()
@@ -59,6 +86,7 @@ try{
   const persisted=await request(root+'/agent/runs')
   const running=persisted.runs.find(r=>r.id===plan.id)
   assert.ok(running.steps.some(step=>step.command_id))
+  assert.equal(running.decision.draft_contract.revision,'task-contract-v1')
   assert.deepEqual(running.scope.floors,[floor])
   await request(root+'/state',{action:'pause'},'PATCH')
   assert.deepEqual(errors,[])

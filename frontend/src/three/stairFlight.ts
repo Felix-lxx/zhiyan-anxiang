@@ -5,6 +5,8 @@ export interface StairSurface {
   end: THREE.Vector3
   width: number
   steps: number
+  startLandingClearance?:number
+  endLandingClearance?:number
 }
 
 /** Display treads and foot support derive from the same frozen endpoints. */
@@ -31,15 +33,15 @@ export function createStairFlight(surface: StairSurface) {
   const {start,end,width,steps}=surface, rise=end.y-start.y
   const run=Math.hypot(end.x-start.x,end.z-start.z), depth=run/steps, riser=rise/steps
   root.position.copy(start);root.rotation.y=Math.atan2(end.x-start.x,end.z-start.z)
-  const concrete=new THREE.MeshStandardMaterial({color:0xaaa99d,roughness:.92})
-  const steel=new THREE.MeshStandardMaterial({color:0x536966,roughness:.42,metalness:.65})
-  const rubber=new THREE.MeshStandardMaterial({color:0x454d48,roughness:.95})
+  const concrete=new THREE.MeshStandardMaterial({color:0xafbbb1,roughness:.88})
+  const steel=new THREE.MeshStandardMaterial({color:0x3e5748,roughness:.46,metalness:.5})
+  const rubber=new THREE.MeshStandardMaterial({color:0x46564b,roughness:.95})
   function batch(name:string,geometry:THREE.BufferGeometry,material:THREE.Material,count:number){
     const mesh=new THREE.InstancedMesh(geometry,material,count);mesh.name=name;mesh.receiveShadow=true;mesh.castShadow=true;root.add(mesh);return mesh
   }
   const treads=batch('solid-stair-treads',new THREE.BoxGeometry(width,riser+.16,depth+.002),concrete,steps)
   const nosings=batch('anti-slip-nosings',new THREE.BoxGeometry(width-.06,.008,Math.min(.035,depth*.2)),rubber,steps)
-  const heat=new THREE.InstancedMesh(new THREE.PlaneGeometry(Math.max(.1,width-.12),Math.max(.01,depth-.02)),new THREE.MeshBasicMaterial({color:0x54d4a4,transparent:true,opacity:.2,depthWrite:false,side:THREE.DoubleSide}),steps)
+  const heat=new THREE.InstancedMesh(new THREE.PlaneGeometry(Math.max(.1,width-.12),Math.max(.01,depth-.02)),new THREE.MeshBasicMaterial({color:0x54d4a4,transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide}),steps)
   heat.name='stair-density-treads';heat.frustumCulled=false;root.add(heat)
   const transform=new THREE.Object3D()
   for(let i=0;i<steps;i++){
@@ -55,12 +57,14 @@ export function createStairFlight(surface: StairSurface) {
   }
   if(rise>.35)for(const side of [-1,1]){
     const x=side*(width/2+.035)
-    const rail=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,Math.hypot(run,rise),10),steel)
-    rail.position.set(x,rise/2+.95,run/2);rail.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(0,rise,run).normalize());root.add(rail)
-    const count=Math.max(2,Math.ceil(run/.8))
+    const from=Math.min(run*.2,Math.max(0,surface.startLandingClearance??0)),to=run-Math.min(run*.2,Math.max(0,surface.endLandingClearance??0))
+    const rail=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,Math.hypot(to-from,rise*(to-from)/run),10),steel)
+    rail.name='stair-handrail'
+    rail.position.set(x,rise*(from+to)/run/2+.95,(from+to)/2);rail.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(0,rise,run).normalize());root.add(rail)
+    const count=Math.max(2,Math.ceil((to-from)/.8))
     for(let i=0;i<=count;i++){
-      const t=i/count, support=t>=1?rise:Math.floor(t*steps)*riser, height=.95+rise*t-support
-      const post=new THREE.Mesh(new THREE.CylinderGeometry(.018,.018,height,8),steel);post.position.set(x,support+height/2,t*run);root.add(post)
+      const z=from+(to-from)*i/count,t=z/run,support=t>=1?rise:Math.floor(t*steps)*riser,height=.95+rise*t-support
+      const post=new THREE.Mesh(new THREE.CylinderGeometry(.018,.018,height,8),steel);post.name='stair-guard-post';post.position.set(x,support+height/2,z);root.add(post)
     }
   }
   return {group:root,heat}

@@ -7,7 +7,8 @@ import { useSceneOverlayLayout } from '../composables/useSceneOverlayLayout'
 const sceneUtilities = useSceneOverlayLayout()
 import * as THREE from 'three'
 import { createApartment, createChargingShed, createFireStation, createStreet, createRoadBarrier } from '../three/communityModels'
-import { alignRoadTexture, createJunctionPatch, roadJunctions } from '../three/roadJunctions'
+import { roadJunctions } from '../three/roadJunctions'
+import { createRoadPavement } from '../three/roadPavement'
 import { ROAD_SURFACE_Y, roadWidth } from '../three/roadSurface'
 import { SceneMaterials, displayHeight as legacyDisplayHeight } from '../three/sceneMaterials'
 import { createPerson, createPatrolRobot, posePerson } from '../three/actors'
@@ -23,7 +24,7 @@ import { FireEffects } from '../three/fireEffects'
 import { createStairFlight, stairSurface, stairHeight, type StairSurface } from '../three/stairFlight'
 import { IndoorFireVisuals } from '../three/indoorFireVisuals'
 import { indoorCameraOffset, fireSourceCamera, kitchenCamera } from '../three/indoorGeometry'
-import { cutFloor, stairOpenings, floorContainsHeight, furnitureFits } from '../three/indoorGeometry'
+import { cutFloor, stairOpenings, floorContainsHeight } from '../three/indoorGeometry'
 import type { IndoorState } from '../domain/indoor'
 import { RoadVisuals } from '../three/roadVisuals'
 import { createRouteGuide } from '../three/routeGuide'
@@ -32,7 +33,12 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import AppIcon from './AppIcon.vue'
 import { CommunitySiteVisuals } from '../three/communitySiteVisuals'
-import { createPassageDeck } from '../three/passageDeck'
+import { floorConnectionPolygons, createFloorConnections, sideEntryClearance, type FloorPassage } from '../three/floorConnections'
+import { declaredDoorways, type DwellingDoorways } from '../three/interiorDoorways'
+import { alignPlanarTexture } from '../three/planarGeometry'
+import { createFloorArchitecture, createCorridorFinish } from '../three/floorArchitecture'
+import { createExitMarker } from '../three/exitMarker'
+import { fitStaticFootprint } from '../three/staticFootprint'
 
 interface Resident extends RescueResident { height?: number; building_id?: string; floor?: number; current_floor?: number; indoor_stage?: string; current_edge_id?: string | null; id: string; label: string; vulnerable: boolean; status: string; x: number; y: number; progress: number; exit?: 'north' | 'south'; behavior?: string; smoke_exposure?: number; congestion?: number; queue_seconds?: number; last_location?: string; assisted?: boolean; search_responsible?: string; speed_factor?: number; route_points?: Array<{ x: number; y: number; height?: number }>; route_edge_ids?: string[]; route_reachable?: boolean; estimated_seconds?: number }
 interface SpatialEdgeState { id: string; name?:string; start_node_id?:string; end_node_id?:string; kind: string; start: { x: number; y: number; height: number }; end: { x: number; y: number; height: number }; width_meters: number; density_percent?: number; live_occupancy?: number; waiting_count?: number; capacity_persons?: number }
@@ -41,8 +47,8 @@ interface RoadEdgeState { geometry_blocked?: boolean; blocked_reason?: string; r
 interface Simulation {
   community?: import('../domain/community').CommunityTraining | null
   vehicles?: Vehicle[]
-  spatial_network?: { nodes: Array<{id:string;name:string;x:number;y:number;height:number;kind:string;floor:number;is_exit?:boolean;building_id?:string}>; edges: SpatialEdgeState[] }
-  world?: { schema_version?: number; spatial_units?:{height_mode?:string}; parameters?: { start_time?: string; wind_direction?: string; fire_floor?:number }; fire_source?: { location: { object_id: string }; device_id?: string; ignition_position?: { x: number; y: number; height: number } }; objects: Array<{ id: string; name: string; type: string; x: number; y: number; width: number; depth: number; floors: number; entry: { x: number; y: number } }>; fire_origin: { x: number; y: number; height?:number } } | null
+  spatial_network?: { nodes: Array<{id:string;name:string;x:number;y:number;height:number;kind:string;floor:number;is_exit?:boolean;building_id?:string;width?:number;depth?:number;door_aperture_width?:number}>; edges: SpatialEdgeState[] }
+  world?: { residential_units?:{dwellings:DwellingDoorways[]};schema_version?: number; spatial_units?:{height_mode?:string}; parameters?: { start_time?: string; wind_direction?: string; fire_floor?:number }; fire_source?: { location: { object_id: string }; device_id?: string; ignition_position?: { x: number; y: number; height: number } }; objects: Array<{ id: string; name: string; type: string; x: number; y: number; width: number; depth: number; floors: number; entry: { x: number; y: number } }>; fire_origin: { x: number; y: number; height?:number } } | null
   helpers?: HelperState[]
   fire: { intensity: number; smoke_radius: number; temperature: number }
   environment: { indoor?:IndoorState; primary_hydrant_id?:string|null; hydrants?:Array<{id:string;name:string;state:string}>; south_lane: string; east_hydrant: string; visibility: number; blockages?: Array<{ x: number; y: number; target: string; road_edge_id?: string }> }
@@ -138,6 +144,7 @@ let routeLine: THREE.Line | null = null
 let fireLight: THREE.PointLight
 let ambientLight: THREE.HemisphereLight
 let userOrbiting = false
+let communityOverview = false
 const helperMeshes = new Map<string, THREE.Group>()
 let studioEnvironment: THREE.WebGLRenderTarget | undefined
 const communityContext = new Set<THREE.Object3D>()
@@ -313,6 +320,7 @@ function addBuilding(name: string, x: number, z: number, width: number, depth: n
   const hour = Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0] ?? '20', 10)
   const seed = [...name].reduce((sum,char) => sum + char.charCodeAt(0),0)
   const lod = createApartment(width, depth, floors, seed, hour >= 18 || hour < 6, sceneMaterials)
+  fitStaticFootprint(lod,width,depth)
   lod.position.set(x,0,z); scene.add(lod)
   register(lod, { title: name, type: `${floors} 层老旧住宅`, detail: '点击定位楼栋；使用楼内剖面查看居民与楼梯通行', x:x+50, y:z+50 })
   return lod
@@ -399,15 +407,14 @@ function addHydrant(name: string, x: number, z: number, isEast = false, id?:stri
   register(group, { title: name, hydrantId:id, type: '消防水源', detail:'正在读取本场水源状态', action: id || isEast ? 'hydrant_failure' : undefined, x: x + 50, y: z + 50 })
 }
 
-function addExit(name: string, x: number, z: number): void {
-  const group = new THREE.Group()
-  const left = new THREE.Mesh(new THREE.BoxGeometry(.45, 3.8, .45), material(0x70a393, .6, 0x194c42)); left.position.set(-2.2, 1.9, 0); group.add(left)
-  const right = left.clone(); right.position.x = 2.2; group.add(right)
-  const top = new THREE.Mesh(new THREE.BoxGeometry(4.8, .45, .45), material(0x70a393, .6, 0x194c42)); top.position.y = 3.6; group.add(top)
-  group.position.set(x, 0, z); scene.add(group)
-  const node=props.simulation?.road_network?.nodes.find(item=>item.is_exit && (item.name===name || Math.hypot(item.x-x-50,item.y-z-50)<.5))
-  exitModels.push({group,materials:[left.material,top.material] as THREE.MeshStandardMaterial[],nodeId:node?.id})
-  register(group, { title: name, type: '安全出口', detail: '正在读取出口相邻路段状态', x: x + 50, y: Math.min(100, z + 50) })
+function addExit(name: string, x: number, z: number, access?:{x:number;y:number},objectId?:string): void {
+  const target=access??{x:x+50,y:z+50}
+  const node=props.simulation?.road_network?.nodes.filter(item=>item.is_exit&&(item.name===name||Math.hypot(item.x-target.x,item.y-target.y)<.5))
+    .sort((a,b)=>Math.hypot(a.x-target.x,a.y-target.y)-Math.hypot(b.x-target.x,b.y-target.y))[0]
+  const marker=createExitMarker(node??target,props.simulation?.road_network?.edges??[],props.simulation?.world?.objects.filter(o=>!['exit','assembly_point'].includes(o.type))??[])
+  const {group}=marker;group.userData.exitObjectId=objectId;scene.add(group)
+  exitModels.push({...marker,nodeId:node?.id})
+  register(group, { title: name, type: '安全出口', detail: '正在读取出口相邻路段状态', x: group.position.x+50, y:group.position.z+50 })
 }
 
 function createFireSystem(): void {
@@ -475,7 +482,7 @@ function buildScene(): void {
   refreshEnvironment()
   host.value?.appendChild(renderer.domElement)
   controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.dampingFactor = .075; controls.maxPolarAngle = Math.PI * .47; controls.minDistance = 2.5; controls.maxDistance = 145; controls.target.set(0, 0, 0); controls.addEventListener('change', markRenderDirty)
-  controls.addEventListener('start', () => { userOrbiting = true })
+  controls.addEventListener('start', () => { userOrbiting = true;communityOverview=false })
   controls.addEventListener('end', () => { targetCameraPosition.copy(camera.position); targetLookAt.copy(controls.target); userOrbiting = false; renderDirty = true })
   ambientLight = new THREE.HemisphereLight(night ? 0x9ebacf : 0xffffff, 0x56624a, props.highContrast ? 3.2 : night ? .85 : 2.7); scene.add(ambientLight)
   const moon = new THREE.DirectionalLight(night ? 0xc4d4e8 : 0xfff3df, night ? 1.5 : 2.1); moon.position.set(-38, 62, 18); moon.castShadow = qualityFactor === 1; moon.shadow.mapSize.set(2048,2048); moon.shadow.camera.left = -65; moon.shadow.camera.right = 65; moon.shadow.camera.top = 65; moon.shadow.camera.bottom = -65; moon.shadow.normalBias = .045; moon.shadow.radius = 3; scene.add(moon)
@@ -525,7 +532,8 @@ function buildScene(): void {
     frameFireSources()
   } else if (!props.simulation?.environment.indoor) {
     const origin = props.simulation?.world?.fire_source?.ignition_position ?? props.simulation?.world?.fire_origin
-    if (origin) {
+    const overview=!props.compact&&frameCommunityOverview()
+    if (!overview && origin) {
       targetLookAt.copy(worldPoint(origin.x, origin.y, origin.height))
       targetCameraPosition.copy(targetLookAt).add(props.compact ? new THREE.Vector3(24, 32, 30) : new THREE.Vector3(42, 48, 48))
       camera.position.copy(targetCameraPosition); controls.target.copy(targetLookAt)
@@ -542,6 +550,25 @@ function resize(): void {
   else if (indoorView.value && viewMode.value === 'director' && visibleIndoorFloor.value && !userOrbiting) {
     if(roomInspection.value&&inspectionZoneId.value)focusIndoorZone(inspectionZoneId.value);else focusIndoorFloor(visibleIndoorFloor.value, visibleIndoorBuilding.value)
   }
+  else if(communityOverview&&!userOrbiting&&viewMode.value==='director'){
+    frameCommunityOverview();camera.position.copy(targetCameraPosition);controls.target.copy(targetLookAt);controls.update()
+  }
+}
+
+function frameCommunityOverview():boolean {
+  if(!camera||!props.simulation?.world)return false
+  const footprints=props.simulation.world.objects.map(object=>({x:object.x-50,y:object.y-50,width:object.width,depth:object.depth,
+    height:object.type==='building'?Math.max(1,object.floors)*3.2+2:4}))
+  for(const edge of props.simulation.road_network?.edges??[])footprints.push({
+    x:(edge.start.x+edge.end.x)/2-50,y:(edge.start.y+edge.end.y)/2-50,
+    width:Math.abs(edge.end.x-edge.start.x)+roadWidth(edge.width_meters),depth:Math.abs(edge.end.y-edge.start.y)+roadWidth(edge.width_meters),height:2,
+  })
+  const valid=footprints.filter(item=>[item.x,item.y,item.width,item.depth,item.height].every(Number.isFinite)&&item.width>0&&item.depth>0)
+  if(!valid.length)return false
+  const frame=fireSourceCamera(valid,camera.aspect),distance=frame.position.distanceTo(frame.target)
+  targetLookAt.copy(frame.target);targetCameraPosition.copy(frame.position)
+  controls.maxDistance=Math.max(145,distance*1.15);camera.far=Math.max(400,distance*2+100);camera.updateProjectionMatrix()
+  communityOverview=true;return true
 }
 
 function frameFireSources(): void {
@@ -575,15 +602,13 @@ function applyQuality(): void {
 function buildFrozenCommunity(): void {
   const edges=props.simulation?.road_network?.edges ?? []
   const junctions=roadJunctions(edges)
-  for(const points of junctions.patches)scene.add(createJunctionPatch(points,sceneMaterials.surface('asphalt',0xb7bab6,1,1)))
+  scene.add(createRoadPavement(edges,junctions.patches,sceneMaterials.surface('asphalt',0xb7bab6,1,1)))
   for (const edge of edges) {
     const distance=Math.hypot(edge.end.x-edge.start.x,edge.end.y-edge.start.y)
     if(!Number.isFinite(distance)||distance<.001)continue
-    const street=createStreet(distance,roadWidth(edge.width_meters),sceneMaterials,junctions.cuts.get(edge.id))
+    const street=createStreet(distance,roadWidth(edge.width_meters),sceneMaterials,junctions.cuts.get(edge.id),false)
     street.position.copy(worldPoint((edge.start.x+edge.end.x)/2,(edge.start.y+edge.end.y)/2))
     street.rotation.y=Math.atan2(edge.end.x-edge.start.x,edge.end.y-edge.start.y);scene.add(street)
-    const pavement=street.getObjectByName('road-pavement')
-    if(pavement instanceof THREE.Mesh)alignRoadTexture(pavement)
     const length=Math.hypot(edge.end.x-edge.start.x,edge.end.y-edge.start.y)
     if(length>12) addStreetLight(street.position.x+(edge.end.y-edge.start.y)/length*(edge.width_meters/2+.8),street.position.z-(edge.end.x-edge.start.x)/length*(edge.width_meters/2+.8),street.rotation.y)
   }
@@ -591,9 +616,10 @@ function buildFrozenCommunity(): void {
     const x = object.x - 50, z = object.y - 50
     if (object.type === 'building') { const building = addBuilding(object.name, x, z, object.width, object.depth, object.floors); buildingMeshes.set(object.id, building) }
     else if (object.type === 'fire_hydrant') addHydrant(object.name, x, z, /东/.test(object.name), object.id)
-    else if (object.type === 'exit') addExit(object.name, x, z)
+    else if (object.type === 'exit') addExit(object.name, x, z,object.entry,object.id)
     else if (['charging_shed', 'micro_fire_station'].includes(object.type)) {
       const mesh = object.type === 'charging_shed' ? createChargingShed(object.width,object.depth) : createFireStation(object.width,object.depth)
+      fitStaticFootprint(mesh,object.width,object.depth)
       mesh.position.set(x, 0, z); scene.add(mesh)
       register(mesh, { title: object.name, type: object.type === 'charging_shed' ? '充电棚' : '微型消防站', detail: '本场次冻结地图对象 · 点击可指派机器人到接入点', objectId: object.id, x: object.entry.x, y: object.entry.y })
       if (object.type === 'charging_shed') {
@@ -614,7 +640,8 @@ function buildFrozenCommunity(): void {
       ctx.fillStyle = '#17352bed'; ctx.fillRect(0, 0, 384, 72); ctx.fillStyle = '#f4f4df'; ctx.font = '600 40px "Microsoft YaHei", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(object.name, 192, 36, 370)
       const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: true, transparent: true }))
       label.userData.buildingLabel = object.id
-      label.position.set(x, object.type === 'building' ? object.floors * 3.2 + 2 : 4, z); label.scale.set(9, 1.7, 1); scene.add(label)
+      const exit=object.type==='exit'?exitModels.find(item=>item.group.userData.exitObjectId===object.id):undefined
+      label.position.set(exit?.group.position.x??x, object.type === 'building' ? object.floors * 3.2 + 2 : object.type==='exit'?6.35:4,exit?.group.position.z??z); label.scale.set(9, 1.7, 1); scene.add(label)
       if (object.type === 'charging_shed') register(label, { title: object.name, type: '充电棚', detail: '起火候选对象', objectId: object.id, x: object.entry.x, y: object.entry.y })
     }
   }
@@ -624,6 +651,11 @@ function buildSpatialGeometry(): void {
   const graph=props.simulation?.spatial_network
   if(!graph)return
   const passages=graph.edges.map(edge=>({...edge,start:{...edge.start,height:displayHeight(edge.start.height)},end:{...edge.end,height:displayHeight(edge.end.height)}}))
+  const finishes:Array<{buildingId:string;height:number;x:number;y:number;width:number;depth:number}>=[]
+  const nodesById=new Map(graph.nodes.map(node=>[node.id,node]))
+  const connections=new Map<string,{buildingId?:string;passages:FloorPassage[];heights:Set<number>}>()
+  const floorFinish=sceneMaterials.surface('interior_floor',0xc8d2c6,1,1)
+  const floorEdge=material(0x63756a,.86)
   const homeId=props.simulation?.residents.find(p=>p.building_id)?.building_id
   const homes=props.simulation?.world?.objects.filter(o=>o.type==='building') ?? []
   for(const home of homes) {
@@ -632,77 +664,83 @@ function buildSpatialGeometry(): void {
     for(const height of levels) {
       // Open stairwell on the west side; partial-height partitions retain a readable cutaway.
       const floor = new THREE.Group()
-      const pieces = cutFloor({x:home.x,y:home.y,width:home.width*.96,depth:home.depth*.92},stairOpenings(graph.edges,height))
+      const pieces = cutFloor({x:home.x,y:home.y,width:home.width*.96,depth:home.depth*.92},stairOpenings(passages,displayHeight(height)))
       for (const piece of pieces) {
-        const slab = new THREE.Mesh(new THREE.BoxGeometry(piece.width,.12,piece.depth),sceneMaterials.surface('paving',0xafa994,2,2))
-        slab.position.copy(worldPoint(piece.x,piece.y,height));slab.position.y-=.07;slab.receiveShadow=true;floor.add(slab)
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(piece.width,.12,piece.depth),[floorEdge,floorEdge,floorFinish,floorEdge,floorEdge,floorEdge])
+        slab.position.copy(worldPoint(piece.x,piece.y,height));slab.position.y-=.07;slab.receiveShadow=true;floor.add(slab);alignPlanarTexture(slab,1.6)
+        finishes.push({buildingId:home.id,height:displayHeight(height),x:piece.x-50,y:piece.y-50,width:piece.width,depth:piece.depth})
       }
       floor.userData.slice={buildingId:home.id,low:height,high:height};indoorGeometry.add(floor)
-      for(const side of [-1,1]) {
-        // Detailed kitchens own their envelope; a second low wall cut through counters.
-        if(props.simulation?.environment.indoor?.building_id===home.id)continue
-        const rect={x:home.x+home.width*.16,y:home.y+side*home.depth*.46,width:home.width*.63,depth:.1}
-        if(!furnitureFits(rect,displayHeight(height),passages))continue
-        const wall=new THREE.Mesh(new THREE.BoxGeometry(home.width*.63,.85,.1),material(0xbeb9a6))
-        wall.position.copy(worldPoint(home.x+home.width*.16,home.y+side*home.depth*.46,height));wall.position.y+=.42;wall.userData.slice={buildingId:home.id,low:height,high:height};indoorGeometry.add(wall)
-      }
-      const rooms=graph.nodes.filter(n=>n.kind==='room'&&n.height===height&&belongs(n))
-      const seenRooms = new Set<string>()
-      for(const room of rooms) {
-        if(props.simulation?.environment.indoor?.building_id===home.id)continue
-        const key = `${room.x}:${room.y}:${room.height}`
-        if (seenRooms.has(key)) continue
-        seenRooms.add(key)
-        const door=new THREE.Group(),frameMaterial=material(0x8b7257,.75)
-        for(const side of [-1,1]){const jamb=new THREE.Mesh(new THREE.BoxGeometry(.065,2.1,.12),frameMaterial);jamb.position.set(side*.43,1.05,0);door.add(jamb)}
-        const lintel=new THREE.Mesh(new THREE.BoxGeometry(.92,.08,.12),frameMaterial);lintel.position.y=2.12;door.add(lintel)
-        const hall=graph.nodes.find(n=>n.kind==='corridor'&&n.height===height&&belongs(n))
-        if(hall){door.position.copy(worldPoint((room.x+hall.x)/2,(room.y+hall.y)/2,room.height));door.rotation.y=Math.atan2(hall.x-room.x,hall.y-room.y)}
-        else door.position.copy(worldPoint(room.x,room.y,room.height))
-        door.userData.slice={buildingId:home.id,low:height,high:height};indoorGeometry.add(door)
+      // Detailed kitchens own their walls and furnishings; the schematic homes
+      // receive a cutaway finish without inventing rooms or extra doors.
+      if(props.simulation?.environment.indoor?.building_id!==home.id){
+        const level=graph.nodes.find(n=>n.kind==='corridor'&&n.height===height&&belongs(n))?.floor??1
+        floor.add(createFloorArchitecture({x:home.x,y:home.y,width:home.width*.96,depth:home.depth*.92},displayHeight(height),passages,sceneMaterials,level))
       }
     }
   }
   const drawnConnections = new Set<string>()
   for(const edge of graph.edges.filter(e=>e.id.startsWith('space:') && !e.id.includes(':resident-') || e.kind==='room')) {
-    const visualKey=JSON.stringify([edge.kind,edge.start,edge.end,edge.width_meters])
+    const endpoints=[edge.start,edge.end].map(p=>[p.x,p.y,p.height]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    const visualKey=JSON.stringify([edge.kind,endpoints,edge.width_meters])
     if (drawnConnections.has(visualKey)) continue
     drawnConnections.add(visualKey)
     const firstChild = indoorGeometry.children.length
+    const startNode=(edge.start_node_id?nodesById.get(edge.start_node_id):undefined)??graph.nodes.find(n=>n.x===edge.start.x&&n.y===edge.start.y&&n.height===edge.start.height)
+    const endNode=edge.end_node_id?nodesById.get(edge.end_node_id):undefined
+    const buildingId=startNode?.building_id??endNode?.building_id
+    const groupKey=buildingId??'outdoor'
+    const connection=connections.get(groupKey)??{buildingId,passages:[],heights:new Set<number>()}
+    connection.passages.push({...edge,start:{...edge.start,x:edge.start.x-50,y:edge.start.y-50,height:displayHeight(edge.start.height)},end:{...edge.end,x:edge.end.x-50,y:edge.end.y-50,height:displayHeight(edge.end.height)}})
+    connection.heights.add(edge.start.height);connection.heights.add(edge.end.height);connections.set(groupKey,connection)
     const a=worldPoint(edge.start.x,edge.start.y,edge.start.height), b=worldPoint(edge.end.x,edge.end.y,edge.end.height)
     const horizontal=Math.hypot(b.x-a.x,b.z-a.z), rise=Math.abs(b.y-a.y)
     if(horizontal>.05) {
-      const width=Math.max(.6,edge.width_meters), yaw=Math.atan2(b.x-a.x,b.z-a.z)
+      const width=Math.max(.1,edge.width_meters)
       if(edge.kind==='stairs' && rise>.05) {
-        const surface=stairSurface(a,b,width),flight=createStairFlight(surface)
+        const surface=stairSurface(a,b,width)
+        const startClearance=sideEntryClearance(edge,true,graph.edges),endClearance=sideEntryClearance(edge,false,graph.edges)
+        surface.startLandingClearance=a.y<=b.y?startClearance:endClearance
+        surface.endLandingClearance=a.y<=b.y?endClearance:startClearance
+        const flight=createStairFlight(surface)
         stairSurfaces.push(surface);indoorGeometry.add(flight.group)
         flight.heat.userData.density=0;stairHeatMeshes.set(edge.id,flight.heat)
-      } else {
-        const zones=(props.simulation?.environment.indoor?.zones??[])
-          .filter(zone=>['room','entry_hall','corridor'].includes(zone.kind)&&Math.abs(displayHeight(zone.height)-a.y)<.015&&rise<.005)
-          .map(zone=>{const center=worldPoint(zone.x,zone.y,zone.height);return {x:center.x,y:center.z,width:zone.width,depth:zone.depth}})
-        if(zones.length)indoorGeometry.add(createPassageDeck(a,b,width,zones,material(0xaaa99b)))
-        else {
-          const deck=new THREE.Mesh(new THREE.BoxGeometry(width,.12,horizontal),material(edge.kind==='room'?0xb6aa92:0xaaa99b))
-          deck.position.copy(a).lerp(b,.5);deck.position.y-=.06;deck.rotation.y=yaw;deck.receiveShadow=true;indoorGeometry.add(deck)
-        }
       }
     }
     // Only the selected residents' confirmed routes receive navigation arrows.
     // Permanent centre-line rods looked like physical obstacles through stair flights.
-    const node=graph.nodes.find(n=>n.x===edge.start.x&&n.y===edge.start.y&&n.height===edge.start.height)
-    for(const child of indoorGeometry.children.slice(firstChild))child.userData.slice={buildingId:node?.building_id,low:Math.min(edge.start.height,edge.end.height),high:Math.max(edge.start.height,edge.end.height)}
+    for(const child of indoorGeometry.children.slice(firstChild))child.userData.slice={buildingId,low:Math.min(edge.start.height,edge.end.height),high:Math.max(edge.start.height,edge.end.height)}
+  }
+  for(const connection of connections.values())for(const height of connection.heights){
+    const elevation=displayHeight(height)
+    if(elevation<.01)continue // The courtyard already owns the ground-level finish.
+    const owned=finishes.filter(f=>f.buildingId===connection.buildingId&&Math.abs(f.height-elevation)<.005)
+    const polygons=floorConnectionPolygons(connection.passages,elevation,owned)
+    if(polygons.length){
+      const deck=createFloorConnections(polygons,elevation-.01,floorFinish,1.6)
+      deck.userData.slice={buildingId:connection.buildingId,low:height,high:height};indoorGeometry.add(deck)
+    }
+    if(props.simulation?.environment.indoor?.building_id!==connection.buildingId){
+      const inlayMaterial=sceneMaterials.cloneSurface(floorFinish);inlayMaterial.color.setHex(0x8fa497)
+      const inlay=createCorridorFinish(connection.passages,elevation,inlayMaterial)
+      if(inlay){inlay.userData.slice={buildingId:connection.buildingId,low:height,high:height};indoorGeometry.add(inlay)}else inlayMaterial.dispose()
+    }
+  }
+  const portals=declaredDoorways(graph.nodes,graph.edges,props.simulation?.world?.residential_units?.dwellings??[],new Set(props.simulation?.environment.indoor?.doors.map(door=>door.id)??[]))
+  for(const portal of portals){
+    const frame=new THREE.Group(),frameMaterial=material(0x8b7257,.75)
+    frame.name=`declared-doorway:${portal.id}`
+    for(const side of [-1,1]){const jamb=new THREE.Mesh(new THREE.BoxGeometry(.065,2.1,.12),frameMaterial);jamb.position.set(side*(portal.width/2+.04),1.05,0);frame.add(jamb)}
+    const lintel=new THREE.Mesh(new THREE.BoxGeometry(portal.width+.145,.08,.12),frameMaterial);lintel.position.y=2.14;frame.add(lintel)
+    frame.position.copy(worldPoint(portal.x,portal.y,portal.height));frame.rotation.y=portal.rotation
+    frame.userData.slice={buildingId:portal.buildingId,low:portal.height,high:portal.height};indoorGeometry.add(frame)
+    register(frame,{title:portal.label,type:'已建模门洞',detail:'来自本户冻结的厨房门或入户门；本场未启用该门的交互控制。',x:portal.x,y:portal.y})
   }
   for (const node of assemblyNodes.value) {
     const marker=createAssemblyPoint(node.name)
     marker.group.position.copy(worldPoint(node.x,node.y,node.height))
     scene.add(marker.group); assemblyModels.set(node.id,marker)
     register(marker.group,{title:node.name,type:'集合点',detail:'以服务端到达和清点记录为准；选派路线不等于已经到达。',x:node.x,y:node.y})
-  }
-  for(const n of graph.nodes.filter(n=>n.kind==='corridor')) {
-    const disk=new THREE.Mesh(new THREE.CircleGeometry(n.kind==='assembly'?1.7:.45,24),new THREE.MeshBasicMaterial({color:n.kind==='assembly'?0x8fe8ae:0x74a9c5,side:THREE.DoubleSide,transparent:true,opacity:.7}))
-    disk.rotation.x=-Math.PI/2;disk.position.copy(worldPoint(n.x,n.y,n.height));disk.position.y+=.04;disk.userData.slice={buildingId:n.building_id,low:n.height,high:n.height};indoorGeometry.add(disk)
-    if(n.kind==='assembly')register(disk,{title:n.name,type:'集合点',detail:'人员必须沿集合通道到达后才能清点。',x:n.x,y:n.y})
   }
 }
 function showIndoor(): void {
@@ -737,6 +775,7 @@ function toggleIndoor(silent:boolean): void {
   if(!silent)flashNotice(indoorView.value ? '楼内示意剖面：人物按服务端三维通道位置行走，不是真实户型或实测楼梯' : '已恢复建筑外观')
 }
 function focusIndoorFloor(floor:number,buildingId?:string):void {
+  communityOverview=false
   const id=buildingId||props.simulation?.environment.indoor?.building_id||visibleIndoorBuilding.value||indoorBuildings.value[0]?.id
   const building=props.simulation?.world?.objects.find(object=>object.id===id)
   if(!building)return
@@ -768,7 +807,7 @@ function syncIndoorContext():void {
   for(const layer of [groundPlane,environmentAssetLayer,roadNetworkLayer,blockageLayer,vehicleVisuals?.layer,rescueVisuals?.layer])if(layer)layer.visible=!interior
   const hour=Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0]??'20',10)
   const night=hour>=18||hour<6
-  scene.background=new THREE.Color(interior?0x263a3d:night?0x142329:0xdde3e3)
+  scene.background=new THREE.Color(interior?0x223a32:night?0x142329:0xdde3e3)
   scene.fog=interior?null:new THREE.FogExp2(night?0x142329:0xdde3e3,night ? .008 : .005)
   scene.environmentIntensity=interior ? .65 : .45
 }
@@ -808,11 +847,13 @@ function indoorActorVisible(person:{height?:number;building_id?:string;indoor_st
   return height===0||floorContainsHeight(height,level,visibleIndoorFloor.value===1?0:floorHeight(visibleIndoorFloor.value-1)+.06)
 }
 function focusPoint(x: number, y: number): void {
+  communityOverview=false
   if(indoorView.value)toggleIndoor(true)
   viewMode.value = 'director'; controls.enabled = true
   targetLookAt.copy(worldPoint(x, y)); targetCameraPosition.copy(targetLookAt).add(new THREE.Vector3(15, 28, 26)); renderDirty = true
 }
 function focusBuilding(id:string):void{
+  communityOverview=false
   const building=props.simulation?.world?.objects.find(item=>item.id===id&&item.type==='building')
   if(!building)return
   focusPoint(building.x,building.y)
@@ -944,7 +985,7 @@ function animate(time = 0): void {
   for (const heat of stairHeatMeshes.values()) {
     const density = Number(heat.userData.density ?? 0)
     const heatMaterial = heat.material as THREE.MeshBasicMaterial
-    heatMaterial.opacity = .14 + density * .006 + (reducedMotion ? 0 : Math.sin(time * .004 + density) * .06)
+    heatMaterial.opacity = density<=0?0:.1+Math.min(100,density)*.004+(reducedMotion?0:Math.sin(time*.004+density)*.03)
   }
   for (const helper of helperMeshes.values()) {
     const pulse = helper.userData.meetingPulse as THREE.Mesh | undefined
@@ -955,7 +996,7 @@ function animate(time = 0): void {
   updateCameraFollow()
   if (!userOrbiting) {
     if (reducedMotion || viewMode.value==='resident') { camera.position.copy(targetCameraPosition); controls.target.copy(targetLookAt) }
-    else { camera.position.lerp(targetCameraPosition, .045); controls.target.lerp(targetLookAt, .055) }
+    else { camera.position.lerp(targetCameraPosition, 1-Math.exp(-delta*7)); controls.target.lerp(targetLookAt, 1-Math.exp(-delta*8)) }
   }
   controls.update()
   for(const child of scene.children)if(child instanceof THREE.Sprite && child.userData.buildingLabel) {
@@ -1327,11 +1368,14 @@ function setView(mode: typeof viewMode.value): void {
   if (mode === 'resident') selectedResident.value = activeResident.value?.id ?? props.simulation?.residents[0]?.id ?? ''
   if(mode==='resident' && activeResident.value?.indoor_stage && activeResident.value.indoor_stage!=='outdoor' && !indoorView.value)showIndoor()
   viewMode.value = mode; controls.enabled = mode === 'director'
+  communityOverview=false
   if (mode === 'director') {
     if (indoorView.value && visibleIndoorFloor.value) { focusIndoorFloor(visibleIndoorFloor.value, visibleIndoorBuilding.value); return }
     const origin = props.simulation?.world?.fire_source?.ignition_position ?? props.simulation?.world?.fire_origin
-    targetLookAt.copy(origin ? worldPoint(origin.x, origin.y, origin.height) : new THREE.Vector3())
-    targetCameraPosition.copy(targetLookAt).add(new THREE.Vector3(42, 48, 48))
+    if(!frameCommunityOverview()){
+      targetLookAt.copy(origin ? worldPoint(origin.x, origin.y, origin.height) : new THREE.Vector3())
+      targetCameraPosition.copy(targetLookAt).add(new THREE.Vector3(42, 48, 48))
+    }
   }
   if (mode === 'rescue') { targetCameraPosition.set(-58, 32, 54); targetLookAt.set(4, 0, 0) }
   updateEntities(); renderDirty = true
@@ -1533,6 +1577,7 @@ function onSceneKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') { selected.value = null; emit('cancelAction'); return }
   if (event.key === 'Home') { event.preventDefault(); setView('director'); return }
   if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','=','-','_'].includes(event.key)) return
+  communityOverview=false
   event.preventDefault()
   const offset = camera.position.clone().sub(controls.target)
   const orbit = new THREE.Spherical().setFromVector3(offset)
@@ -1665,7 +1710,7 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
 </style>
 
 <template>
-  <section class="twin-stage" :class="{ 'twin-stage--compact': compact, 'twin-stage--object-open': inspectorOpen, 'twin-stage--resident-view': viewMode === 'resident' }" :data-status="status">
+  <section class="twin-stage" :class="{ 'twin-stage--compact': compact, 'twin-stage--indoor': indoorView, 'twin-stage--object-open': inspectorOpen, 'twin-stage--resident-view': viewMode === 'resident' }" :data-status="status">
     <div class="twin-stage__viewport" ref="host" role="application" aria-label="安巷社区三维消防演练沙盘。方向键旋转，加减键缩放，Home 返回鸟瞰；按 Tab 使用对象导航与操作工具。" tabindex="0" @keydown="onSceneKeydown" @dragover.prevent @drop="dropEvent">
       <div v-if="marquee" class="spatial-marquee" :style="{left:marquee.left+'px',top:marquee.top+'px',width:marquee.width+'px',height:marquee.height+'px'}"></div>
       <div v-if="worldLabel" class="twin-world-label"><span>平行世界</span><strong>{{ worldLabel }}</strong></div>
@@ -1734,7 +1779,9 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
       </nav>
       <div class="scene-spatial-footer">
         <div class="twin-stage__legend">
-          <span><i class="legend-dot legend-dot--resident"></i>普通居民</span><span><i class="legend-dot legend-dot--vulnerable"></i>重点人员</span><span><i class="legend-dot legend-dot--danger"></i>暴露轨迹</span><span><i class="legend-dot legend-dot--robot"></i>A* 路线</span><span class="risk-scale"><i></i><small>烟气＋密度综合风险 低</small><small>高</small></span><span v-if="stairCongestion.count" class="stair-density">楼梯通行与排队 {{ stairCongestion.count }} 人 · 密度 {{ stairCongestion.density }}%</span><span>拖动旋转 · 滚轮缩放 · 点击空间直接操作</span>
+          <span><i class="legend-dot legend-dot--resident"></i>普通居民</span><span><i class="legend-dot legend-dot--vulnerable"></i>重点人员</span><span><i class="legend-dot legend-dot--danger"></i>暴露轨迹</span><span><i class="legend-dot legend-dot--robot"></i>A* 路线</span>
+          <span v-if="!indoorView" class="risk-scale"><i></i><small>烟气＋密度综合风险 低</small><small>高</small></span>
+          <span v-if="stairCongestion.count" class="stair-density">楼梯通行与排队 {{ stairCongestion.count }} 人 · 密度 {{ stairCongestion.density }}%</span><span>拖动旋转 · 滚轮缩放 · 点击空间直接操作</span>
         </div>
       </div>
       </div>

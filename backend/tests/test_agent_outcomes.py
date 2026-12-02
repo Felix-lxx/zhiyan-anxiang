@@ -79,3 +79,21 @@ def test_interventions_exclude_own_commands_and_unrelated_people():
     ]
     changes, total = interventions(events, {"after_sequence": 1, "command_ids": ["cmd"], "resident_ids": ["a"]})
     assert total == 2 and [e["id"] for e in changes] == ["manual", "road"]
+
+
+def test_household_receipts_and_shared_staff_are_visible_in_prediction_deviations():
+    def event(id, kind, payload):
+        return SimpleNamespace(id=id, event_type=kind, payload=payload, sequence=2,
+                               elapsed_seconds=10, message=id)
+    events = [event('receipt', 'participant.household_confirmed', {'household_id':'home-a'}),
+              event('other-home', 'participant.household_visit', {'household_id':'home-b'}),
+              event('shared-staff', 'staff.bound', {'staff_id':'escort-1'}),
+              event('search', 'resident.search_assigned', {'resident_id':'a'}),
+              event('other-search', 'resident.search_assigned', {'resident_id':'b'})]
+    changes, count = interventions(events, {'after_sequence':1, 'command_ids':[],
+                                           'resident_ids':['a'], 'household_ids':['home-a']})
+    assert count == 3
+    assert [e['id'] for e in changes] == ['receipt','shared-staff','search']
+    # Historical records without household membership remain conservative.
+    old, _ = interventions(events, {'after_sequence':1,'command_ids':[],'resident_ids':['a']})
+    assert any(e['id']=='other-home' for e in old)

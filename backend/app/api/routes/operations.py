@@ -1754,6 +1754,9 @@ def compare_completed_drill_outcomes(
         raise HTTPException(status_code=404, detail="所选训练不存在、尚未结束，或不属于当前场景。")
     baseline = completed_drill_record(session, indexed_drills[baseline_id])
     candidate = completed_drill_record(session, indexed_drills[candidate_id])
+    from app.services.outcome_comparison import comparison_basis, assess_comparability
+    comparability = assess_comparability(comparison_basis(session, indexed_drills[baseline_id]),
+                                        comparison_basis(session, indexed_drills[candidate_id]))
     improvements, regressions = comparison_findings(baseline, candidate)
     score_delta = candidate["score"] - baseline["score"]
     if score_delta > 0 and not regressions:
@@ -1764,6 +1767,9 @@ def compare_completed_drill_outcomes(
         verdict = "两次训练总分持平，处置结果没有出现明显退步。"
     else:
         verdict = "复演尚未形成稳定提升，建议回看退步指标对应的事件证据。"
+    if comparability['status'] != 'matched':
+        verdict = '两次训练条件尚未确认一致，暂不判定方案优劣。'
+        improvements, regressions = [], []
     def metric_delta(key: str) -> int | None:
         before, after = baseline["summary"][key], candidate["summary"][key]
         return None if before is None or after is None else after - before
@@ -1771,6 +1777,7 @@ def compare_completed_drill_outcomes(
     return {
         "runs": records,
         "comparison": {
+            "comparability": comparability,
             "baseline": baseline,
             "candidate": candidate,
             "delta": {

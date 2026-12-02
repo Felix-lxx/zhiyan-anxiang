@@ -25,6 +25,31 @@ def test_authoritative_turn_uses_curve_only_when_clear():
     assert rounded_trajectory(points, actor, edges, [obstacle]) == points
 
 
+def test_vehicle_motion_trace_retains_reached_bend_vertices_and_stop_position():
+    world = {'road_network': {
+        'nodes': [{'id': key, 'name': key, 'x': x, 'y': y, 'is_exit': key == 'a'}
+                  for key, x, y in [('a', 0., 0.), ('b', 10., 0.), ('c', 10., 10.)]],
+        'edges': [{'id': a+b, 'start_node_id': a, 'end_node_id': b, 'width_meters': 4, 'status': 'open'}
+                  for a, b in [('a', 'b'), ('b', 'c')]]}}
+    vehicle = fleet(world)[0]
+    plan = plan_vehicle(world['road_network'], vehicle, 'c')
+    event = SimpleNamespace(id='trace-trip', sequence=1, elapsed_seconds=0,
+                            event_type='vehicle.dispatched', payload={**plan, 'vehicle_id': vehicle['id']})
+    at = plan['planned_duration_seconds']*.6
+    live = vehicle_runtime(world, [event], at)[0]
+    trace = live['motion_trace']
+    assert len(trace) <= 64
+    assert all(p['at_seconds'] <= at for p in trace)
+    assert trace[-1]['x'] == live['x'] and trace[-1]['y'] == live['y']
+    assert any(0 < p['y'] < 1.6 and p['x'] < 10 for p in trace), 'Consumed turn samples must survive a delayed snapshot'
+    assert [p['at_seconds'] for p in trace] == sorted(p['at_seconds'] for p in trace)
+    stopped = SimpleNamespace(id='trace-stop', sequence=2, elapsed_seconds=at,
+                              event_type='vehicle.cancelled', payload={'vehicle_id': vehicle['id'], 'mission_id': event.id})
+    later = vehicle_runtime(world, [event, stopped], at+20)[0]
+    assert (later['x'], later['y']) == (live['x'], live['y'])
+    assert (later['motion_trace'][-1]['x'], later['motion_trace'][-1]['y']) == (live['x'], live['y'])
+
+
 def test_turn_search_uses_feasible_detour_instead_of_rejecting_shortest_path():
     nodes = [{"id": key, "name": key, "x": x, "y": y} for key, x, y in
              [("a", 0, 0), ("b", 10, 0), ("c", 10, 10), ("d", -10, -10), ("e", 10, -10)]]

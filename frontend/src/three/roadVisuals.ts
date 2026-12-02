@@ -63,13 +63,13 @@ export class RoadVisuals {
       mesh.material.color.copy(color).multiplyScalar(.58)
       mesh.material.emissive.setHex(edge.status === 'blocked' ? 0x7e160f : density > .65 ? 0x6a2e0b : 0)
       mesh.material.emissiveIntensity = edge.status === 'blocked' ? .62 : density > .65 ? .28 : 0
-      mesh.material.opacity = edge.status === 'blocked' ? .72 : .24 + density * .18
+      mesh.material.opacity = edge.status === 'blocked' ? .72 : edge.status === 'restricted' || edge.reserved_by_vehicle ? .3 : .04 + Math.max(risk,density) * .3
       mesh.userData.selection = {
         title: edge.name, type: '真实道路路段', detail: detail(edge),
         action: edge.status === 'blocked' ? undefined : 'channel_blocked', roadEdgeId: edge.id,
         x: (edge.start.x + edge.end.x) / 2, y: (edge.start.y + edge.end.y) / 2,
       }
-      this.heat?.setColorAt(index, color)
+      this.heat?.setColorAt(index, color.clone().multiplyScalar(edge.status==='open'&&!edge.reserved_by_vehicle?Math.max(risk,density)*.7:.8))
     })
     if (this.heat) {
       if (rebuilt) this.heat.instanceMatrix.needsUpdate = true

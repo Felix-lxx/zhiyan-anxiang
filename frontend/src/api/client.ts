@@ -31,6 +31,7 @@ function messageFrom(payload: unknown, fallback: string): string {
   if (typeof payload === 'object' && payload !== null && 'detail' in payload) {
     const detail = (payload as { detail?: unknown }).detail
     if (typeof detail === 'string' && detail.trim()) return detail
+    if (typeof detail === 'object' && detail !== null && 'message' in detail && typeof detail.message === 'string') return detail.message
     if (Array.isArray(detail)) return detail.map(item => typeof item?.msg === 'string' ? item.msg : '').filter(Boolean).join('；') || fallback
   }
   return fallback
@@ -95,6 +96,12 @@ export class ApiClient {
 
   get<T>(path: string, options: ApiRequestOptions = {}) { return this.request<T>(path, { ...options, method: 'GET' }) }
   post<T>(path: string, body?: unknown, options: ApiRequestOptions = {}) { return this.request<T>(path, { ...options, method: 'POST', body }) }
+  /** Authenticated POST stream; credentials use the same refresh/error path. */
+  postStream(path:string, body:unknown, options:RequestInit={}) {
+    const headers=new Headers(options.headers)
+    headers.set('Content-Type','application/json');headers.set('Accept','text/event-stream')
+    return this.response(path,{...options,method:'POST',headers,body:JSON.stringify(body)})
+  }
   patch<T>(path: string, body?: unknown, options: ApiRequestOptions = {}) { return this.request<T>(path, { ...options, method: 'PATCH', body }) }
   delete<T>(path: string, options: ApiRequestOptions = {}) { return this.request<T>(path, { ...options, method: 'DELETE' }) }
 

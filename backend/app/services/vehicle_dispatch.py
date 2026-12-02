@@ -9,6 +9,8 @@ import math
 from app.services.navigation_geometry import clear_segment
 from app.services.mobility_geometry import half_length, heading_between, body_width
 from app.services.vehicle_trajectory import rounded_trajectory
+from app.services.vehicle_motion import VEHICLE_TRACE_POINTS, record_vehicle_motion
+from app.services.motion_trace import record_motion
 
 
 def fleet(world: dict | None) -> list[dict]:
@@ -150,6 +152,7 @@ def plan_vehicle(network: dict, vehicle: dict, target_id: str) -> dict:
 
 def _advance(vehicle: dict, at: int):
     if vehicle["state"] != "moving":
+        record_motion(vehicle, at, max_points=VEHICLE_TRACE_POINTS)
         return
     duration = vehicle["planned_duration_seconds"]
     progress = min(1., max(0., (at - vehicle["starts_at_seconds"]) / max(1, duration))) if duration else 1.
@@ -166,6 +169,7 @@ def _advance(vehicle: dict, at: int):
                 vehicle["heading_radians"] = heading
             break
         remaining -= length
+    record_vehicle_motion(vehicle, at, points, lengths)
     vehicle.update(progress=round(progress, 4), remaining_seconds=max(0, math.ceil(duration - (at - vehicle["starts_at_seconds"]))))
     if progress >= 1:
         vehicle.update(state="arrived", reason=f"已到达{vehicle['target_name']}，可查看到场证据或安排下一目标。", current_edge_id=None)

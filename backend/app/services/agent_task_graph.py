@@ -1,27 +1,37 @@
 """Compile and validate durable dependencies without invoking models or commands."""
 from copy import deepcopy
+from collections import deque
+from hashlib import sha256
+import json
 
 
 def validate_graph(steps):
     ids = [step['id'] for step in steps]
+    if any(not isinstance(key, str) or not key for key in ids):
+        raise ValueError('任务图节点编号不正确。')
     if len(set(ids)) != len(ids):
         raise ValueError('任务图包含重复节点。')
-    known, visiting, visited = {step['id']: step for step in steps}, set(), set()
-
-    def visit(key):
-        if key not in known:
+    known = set(ids)
+    dependencies = {step['id']: set([*step.get('depends_on', []), *step.get('release_after', [])]) for step in steps}
+    followers = {key: [] for key in ids}
+    for key, parents in dependencies.items():
+        if not parents.issubset(known):
             raise ValueError('任务图引用了不存在的前置步骤。')
-        if key in visiting:
-            raise ValueError('任务图存在循环依赖。')
-        if key in visited:
-            return
-        visiting.add(key)
-        for dependency in [*known[key].get('depends_on', []), *known[key].get('release_after', [])]:
-            visit(dependency)
-        visiting.remove(key)
-        visited.add(key)
-    for key in ids:
-        visit(key)
+        for parent in parents:
+            followers[parent].append(key)
+    remaining = {key: len(parents) for key, parents in dependencies.items()}
+    queue = deque(key for key in ids if not remaining[key])
+    order = []
+    while queue:
+        key = queue.popleft()
+        order.append(key)
+        for child in followers[key]:
+            remaining[child] -= 1
+            if not remaining[child]:
+                queue.append(child)
+    if len(order) != len(ids):
+        raise ValueError('任务图存在循环依赖。')
+    return order
 
 
 def compile_graph(groups, at, escort_capacity=1):
@@ -128,11 +138,7 @@ def graph_view(steps, data, resident_ids):
 def distinct_candidates(candidates):
     result, seen = [], {}
     for candidate in candidates:
-        fingerprint = tuple(sorted((p['id'], p['exit'], bool(p.get('vulnerable'))) for p in candidate['assignments']))
-        fingerprint += ((candidate.get('release_policy') or {}).get('mode', 'immediate'),)
-        # Same residents/routes but a different robot task is still a different action.
-        fingerprint += tuple((s.get('kind'), str(sorted(s.get('arguments', {}).items())), tuple(s.get('depends_on', [])))
-                             for s in candidate['groups'] if s.get('kind') in {'robot.command', 'vehicle.command', 'indoor.door.set'})
+        fingerprint = candidate_signature(candidate)
         # Candidates are decisions, not cards. If every resident, robot action
         # and dependency is identical, minor forecast jitter does not create a
         # second actionable choice.
@@ -142,3 +148,30 @@ def distinct_candidates(candidates):
         seen[fingerprint] = candidate
         result.append(candidate)
     return result
+
+
+def candidate_signature(candidate):
+    """Compare actions and dependency semantics, independent of random node IDs."""
+    groups = candidate.get('groups', [])
+    try:
+        order = validate_graph(groups)
+    except (ValueError, KeyError, TypeError):
+        # Invalid drafts must survive deduplication so their errors stay visible.
+        return 'invalid:' + str(candidate['id'])
+    by_id, signatures = {s['id']: s for s in groups}, {}
+    fields = ('action', 'exit', 'household_id', 'notification_household_id', 'target_position',
+              'release_condition', 'release_water_source_id', 'release_gate', 'building_id', 'release_wave')
+    for key in order:
+        step = by_id[key]
+        action = {field: step[field] for field in fields if field in step}
+        action.update(kind=step.get('kind', 'residents.assign'), arguments=step.get('arguments', {}),
+                      resident_ids=sorted(step.get('resident_ids', [])),
+                      complete=sorted(signatures[p] for p in step.get('depends_on', [])),
+                      accepted=sorted(signatures[p] for p in step.get('release_after', [])))
+        signatures[key] = sha256(json.dumps(action, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    basis = {'assignments': sorted((p['id'], p['exit'], bool(p.get('vulnerable')),
+                json.dumps(p.get('route_points', []), sort_keys=True)) for p in candidate['assignments']),
+             'release_mode': (candidate.get('release_policy') or {}).get('mode', 'immediate'),
+             'actions': sorted(signatures.values()),
+             'escort_order': [signatures[s['id']] for s in groups if s.get('action') == 'priority_assist']}
+    return sha256(json.dumps(basis, sort_keys=True, ensure_ascii=False).encode()).hexdigest()

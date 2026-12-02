@@ -20,7 +20,7 @@ from app.services.agent_resources import robot_support, robot_precondition, owne
 from app.services.response_staff import capacity as staff_capacity
 from app.services.agent_execution import execution_view
 from app.services.agent_allocation import allocate_exits
-from app.services.agent_outcomes import register_check, settle_checks, outcome_payload
+from app.services.agent_outcomes import register_check, settle_checks, outcome_payload, capture_execution_forecast
 from app.application.drill_commands import CommandOrigin, CommandRejected
 from app.bootstrap.commands import command_application
 from app.services import agent_claims
@@ -31,6 +31,7 @@ from app.services.agent_schedule import release_schedule
 from app.services import agent_notifications
 from app.services.release_conditions import check_release, preceding_releases
 from app.services.water_resources import effective_spray, affected_release_steps
+from app.services.agent_draft import check_draft
 
 ACTIVE = {"awaiting_approval", "executing", "waiting", "needs_review"}
 OPERATING = {"executing", "waiting"}
@@ -307,6 +308,11 @@ def build_candidates(session, drill, data, scope, run=None):
     # decisions.  More alternatives increase review time without improving
     # the plan: keep the best forecast and one materially different fallback;
     # equivalent rules remain visible in ``equivalent_rules``.
+    for candidate in results:
+        checked = check_draft(candidate, data, scope)
+        candidate['draft_validation'] = checked
+        if not checked['valid']:
+            candidate.update(can_apply=False, reason='；'.join(error['message'] for error in checked['errors']))
     candidates = distinct_candidates(sorted(results, key=lambda p: rank_candidate(p, scope.get('objective', 'balanced'))))
     if data['simulation'].get('community'):
         pending = [h for h in data['simulation']['community']['households']
@@ -388,6 +394,7 @@ def relevant_changes(session, run, after, data=None):
 
 def run_payload(session, run, data):
     from app.services.agent_impact import impact_view
+    from app.services.community_priorities import responsibility_view
     ids = set(run.scope["resident_ids"])
     people = [p for p in data["simulation"]["residents"] if p["id"] in ids]
     history = list(session.scalars(select(AgentRunEvent).where(AgentRunEvent.run_id == run.id).order_by(AgentRunEvent.created_at.desc()).limit(16)))
@@ -412,6 +419,7 @@ def run_payload(session, run, data):
             lane = next(l for l in execution["coordination"]["lanes"] if l["id"] == "planning")
             lane.update(state="review", detail=reason)
     return {"id": run.id, "goal": run.goal, "status": status, "drill_status": data['status'], "reason": run.reason, "revision": run.revision,
+            'responsibilities': responsibility_view(data, run.scope['resident_ids']),
             "task_graph": graph_view(execution['steps'], data, run.scope['resident_ids']),
             "resources": agent_claims.resource_view(session, run),
             "outcomes": outcome_payload(session, run),
@@ -458,14 +466,25 @@ def approve(session, drill, run, candidate_id, revision, identity):
         run.status, run.reason = "needs_review", "现场或方案时效已变化，尚未执行。请重新预演。"
         note(session, run, "invalidated", run.reason, at); session.commit()
         raise HTTPException(409, run.reason)
-    approval_state = operations.snapshot(session, drill)['simulation']
+    approval_data = operations.snapshot(session, drill)
+    draft_check = check_draft(candidate, approval_data, run.scope)
+    if not draft_check['valid']:
+        run.status, run.reason = 'needs_review', '任务草案未通过批准前复核，请按当前现场重新比较。'
+        run.candidates = [{**item, 'can_apply': False, 'draft_validation': draft_check,
+                           'reason': run.reason} if item['id'] == candidate_id else item for item in run.candidates]
+        note(session, run, 'draft.rejected', run.reason, at)
+        session.commit()
+        raise HTTPException(409, {'code': 'DRAFT_INVALID', 'message': '任务草案未通过批准前复核，请重新比较。',
+                                  'errors': draft_check['errors']})
+    approval_state = approval_data['simulation']
     escort_capacity = max(0, staff_capacity(approval_state.get('world') or {})-sum(s['state']=='task' or s.get('activity')=='household_visit' for s in approval_state.get('environment', {}).get('response_staff', [])))
     run.scope = {**run.scope, 'escort_parallel_capacity': escort_capacity}
     run.steps = compile_graph(candidate['groups'], at, escort_capacity=escort_capacity)
     run.evidence = [*run.evidence, {"decision": {"revision": revision, "candidate_id": candidate_id,
         "title": candidate["title"], "approved_at": at, "forecast_at": candidate["forecast_at"],
         "forecast_seconds": candidate["forecast_seconds"], "metrics": deepcopy(candidate["metrics"]),
-        "allocation": deepcopy(candidate.get("allocation")), "baseline_metrics": deepcopy(candidate.get("baseline_metrics"))}}]
+        "allocation": deepcopy(candidate.get("allocation")), "baseline_metrics": deepcopy(candidate.get("baseline_metrics")),
+        'draft_contract': {key: deepcopy(draft_check[key]) for key in ('revision', 'contract_hash', 'node_count', 'resources')}}}]
     run.status, run.reason = "executing", "计划已确认，按现有命令接口逐步执行。"
     run.selected_candidate, run.approved_revision = candidate_id, revision
     acquired, resource_reason = agent_claims.acquire(session, run, operations.snapshot(session, drill))
@@ -765,6 +784,7 @@ def _advance_run(session, run, identity, controlled):
             run.status = "waiting" if any(s["status"] == "waiting" for s in steps) else "executing"
             run.reason = next((s["reason"] for s in steps if s["status"] in {"waiting", "blocked"}), "已提交步骤持续执行，人员沿真实通道移动。")
     run.updated_at = datetime.now(UTC)
+    capture_execution_forecast(session,run,data,operations)
     session.commit()
 
 

@@ -6,6 +6,40 @@ import ts from 'typescript'
 const source = fs.readFileSync(new URL('../src/api/client.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
 const { createApiClient, ApiError, setTokenRefreshHandler, setUnauthorizedHandler } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'))
+const streamSource=fs.readFileSync(new URL('../src/api/assistant-stream.ts',import.meta.url),'utf8')
+const streamCode=ts.transpileModule(streamSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText
+const {readAssistantStream}=await import('data:text/javascript;base64,'+Buffer.from(streamCode).toString('base64'))
+
+test('authenticated stream shares the protected transport and keeps tokens out of URLs',async t=>{
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url,'https://example.test/api/v1/assistant/stream')
+    assert.equal(options.headers.get('Authorization'),'Bearer operator')
+    assert.equal(options.headers.get('Accept'),'text/event-stream')
+    assert.equal(options.credentials,'include')
+    return new Response('event: done\ndata: {}\n\n',{headers:{'Content-Type':'text/event-stream'}})
+  })
+  const response=await createApiClient('https://example.test/api/v1',()=> 'operator').postStream('/assistant/stream',{message:'现场'})
+  assert.equal(response.status,200)
+})
+
+test('stream reader handles fragmented UTF-8 and CRLF and requires a final receipt',async()=>{
+  const raw=new TextEncoder().encode('event: delta\r\ndata: {"text":"现场"}\r\n\r\nevent: done\r\ndata: {"answer":"完成"}\r\n\r\n')
+  const body=new ReadableStream({start(controller){for(const byte of raw)controller.enqueue(new Uint8Array([byte]));controller.close()}})
+  const events=[]
+  await readAssistantStream(new Response(body,{headers:{'Content-Type':'text/event-stream'}}),value=>events.push(value),new AbortController().signal)
+  assert.deepEqual(events.map(value=>value.event),['delta','done'])
+  assert.equal(events[0].data.text,'现场')
+  await assert.rejects(readAssistantStream(new Response('event: delta\ndata: {"text":"未完成"}\n\n',{headers:{'Content-Type':'text/event-stream'}}),()=>{},new AbortController().signal),/最终回答确认前中断/)
+})
+
+test('cancelling an idle stream releases its reader without accepting partial text',async()=>{
+  let cancelled=false
+  const body=new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('event: delta\ndata: {"text":"草稿"}\n\n'))},cancel(){cancelled=true}})
+  const controller=new AbortController()
+  const pending=readAssistantStream(new Response(body,{headers:{'Content-Type':'text/event-stream'}}),()=>controller.abort(),controller.signal)
+  await assert.rejects(pending,{name:'AbortError'})
+  assert.equal(cancelled,true)
+})
 
 test('JSON mutation uses current token and preserves payload', async t => {
   let token='first'
@@ -43,6 +77,8 @@ test('validation detail, 204 and cancelled request have distinct outcomes',async
   const api=createApiClient('https://example.test/api/v1')
   t.mock.method(globalThis,'fetch',async()=>new Response('{"detail":[{"msg":"人数超出范围"}]}',{status:422}))
   await assert.rejects(api.post('/preview',{}),{message:'人数超出范围'})
+  globalThis.fetch=async()=>new Response(JSON.stringify({detail:{code:'DRAFT_INVALID',message:'任务草案未通过批准前复核',errors:[]}}),{status:409})
+  await assert.rejects(api.post('/plans',{}),error=>error.message==='任务草案未通过批准前复核'&&error.payload.detail.code==='DRAFT_INVALID')
   globalThis.fetch=async()=>new Response(null,{status:204})
   assert.equal(await api.delete('/objects/1'),null)
   const controller=new AbortController();controller.abort()

@@ -22,7 +22,7 @@ function dispose(root: THREE.Object3D) {
 export class VehicleVisuals {
   readonly layer = new THREE.Group()
   private models = new Map<string, THREE.Group>()
-  private motion = new ActorMotion()
+  private motion = new ActorMotion(true)
   private requests = new Set<AbortController>()
   private disposed = false
   constructor(private register: (object: THREE.Object3D) => void, private dirty: () => void) {}
@@ -32,7 +32,6 @@ export class VehicleVisuals {
     for (const [id, root] of this.models) root.visible = present.has(id)
     for (const vehicle of vehicles) {
       let root = this.models.get(vehicle.id)
-      const initial = !root
       if (!root) {
         root = this.create(vehicle); this.models.set(vehicle.id, root); this.layer.add(root)
         void this.load(root, vehicle)
@@ -47,12 +46,13 @@ export class VehicleVisuals {
       const detail = modelNotice+(vehicle.service ? `${vehicle.service.label} · 剩余 ${vehicle.service.remaining_seconds} 秒。${vehicle.service.reason}` : `${vehicle.reason}${vehicle.passenger ? ` 车内人员：${vehicle.passenger.label}。` : ''}${vehicle.remaining_seconds === null ? '' : ` 剩余 ${vehicle.remaining_seconds} 秒。`}`)
       root.traverse(object => { object.userData.selection = { title: vehicle.name, type: '可调度应急车辆', detail, vehicleId: vehicle.id, x: vehicle.x, y: vehicle.y } })
       root.userData.moving = vehicle.state === 'moving'
-      root.userData.beacon.visible = running && (vehicle.state === 'moving' || Boolean(vehicle.service))
+      root.userData.beacon.visible = running && (['moving','yielding','blocked'].includes(vehicle.state) || Boolean(vehicle.service))
       const position = new THREE.Vector3(vehicle.x - 50, VEHICLE_GROUND_Y, vehicle.y - 50)
       const route = vehicle.route_points.map(point => new THREE.Vector3(point.x - 50, VEHICLE_GROUND_Y, point.y - 50))
-      this.motion.accept(root, position, route, elapsed, running)
+      const reconciled=this.motion.accept(root, position, route, elapsed, running, performance.now(),
+        (vehicle.motion_trace??[]).map(point=>new THREE.Vector3(point.x-50,VEHICLE_GROUND_Y,point.y-50)))
       const heading = Number.isFinite(vehicle.heading_radians) ? vehicle.heading_radians : routeHeading(position, route)
-      if ((initial || !running) && heading !== undefined) {
+      if (reconciled && heading !== undefined) {
         root.rotation.y = heading
         root.userData.heading = root.rotation.y
         poseVehicleWheels(root.userData.wheels ?? [], 0, 0)

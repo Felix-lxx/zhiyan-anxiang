@@ -8,17 +8,30 @@ from app.core.config import get_settings
 
 def configured():
     s = get_settings()
+    if s.knowledge_embedding_provider == 'local':
+        try:
+            from app.services.local_knowledge_vectors import manifest
+            manifest(s)
+            return True
+        except (OSError, ValueError, ImportError):
+            return False
     return bool(s.knowledge_embedding_url and s.knowledge_embedding_model)
 
 
 def index_identity():
     s = get_settings()
+    if s.knowledge_embedding_provider == 'local':
+        from app.services.local_knowledge_vectors import identity
+        return identity(s)
     fingerprint = hashlib.sha256(s.knowledge_embedding_url.encode()).hexdigest()[:12]
     return s.knowledge_embedding_model[:150] + '@' + fingerprint
 
 
 def embed(texts):
     settings = get_settings()
+    if settings.knowledge_embedding_provider == 'local':
+        from app.services.local_knowledge_vectors import embed as local_embed
+        return local_embed(settings,texts)
     url = urlsplit(settings.knowledge_embedding_url)
     if url.scheme != 'https' or not url.hostname or url.username or url.password or url.query or url.fragment:
         raise ValueError('Embedding 地址必须为不带查询参数的 HTTPS 接口。')
@@ -49,18 +62,26 @@ def embed(texts):
 
 def query_vectors(query, rows):
     if not configured():
-        return {}, 'keyword', '未配置 Embedding 服务，本次使用关键词检索。'
-    eligible = [(c, v) for c, v, _ in rows if c.vector and v.embedding_model == index_identity()]
-    if not eligible:
-        return {}, 'keyword', '资料尚未建立当前模型的语义索引，本次使用关键词检索。'
+        return {}, 'keyword', ('本地中文语义模型尚未准备完成或配置不可读，本次使用关键词检索。'
+            if get_settings().knowledge_embedding_provider=='local' else '未配置 Embedding 服务，本次使用关键词检索。')
     try:
-        vector = embed([query])[0]
+        current_identity = index_identity()
+        eligible = [(c, v) for c, v, _ in rows if c.vector and v.embedding_model == current_identity]
+        if not eligible:
+            return {}, 'keyword', '资料尚未建立当前模型的语义索引，本次使用关键词检索。'
+        if get_settings().knowledge_embedding_provider == 'local':
+            from app.services.local_knowledge_vectors import embed as local_embed
+            vector=local_embed(get_settings(),[query],query=True)[0]
+        else:
+            vector = embed([query])[0]
         length = math.sqrt(sum(x*x for x in vector))
         scores = {c.id: sum(a*b for a, b in zip(c.vector, vector)) /
                   (length * math.sqrt(sum(x*x for x in c.vector)))
                   for c, _ in eligible if len(c.vector) == len(vector)}
         if not scores:
             raise ValueError('向量维度已变化，请重建索引。')
-        return scores, 'hybrid', '关键词与语义向量混合检索。'
+        notice=(f'本地中文向量与关键词混合检索；语义召回门槛 {get_settings().knowledge_embedding_local_min_similarity:g}，不向外部向量服务发送问题。'
+                if get_settings().knowledge_embedding_provider=='local' else '关键词与语义向量混合检索。')
+        return scores, 'hybrid', notice
     except Exception:
         return {}, 'keyword', '语义服务暂不可用或维度变化，已回退关键词检索。'

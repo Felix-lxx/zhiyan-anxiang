@@ -22,7 +22,10 @@ try{
  const ready=async expected=>{
   await page.waitForFunction(expected=>{
    const stage=document.querySelector('.scene-live-preview .twin-stage'),component=stage?.__vueParentComponent
-   return component?.setupState.scene?.getObjectByName('road-pavement')?.geometry.parameters.width===expected
+   const geometry=component?.setupState.scene?.getObjectByName('continuous-road-pavement')?.geometry
+   if(!geometry)return false
+   geometry.computeBoundingBox()
+   return Math.abs(geometry.boundingBox.max.x-geometry.boundingBox.min.x-expected)<.001
   },expected)
   return page.locator('.scene-live-preview .twin-stage').evaluate(el=>el.__vueParentComponent.uid)
  }
