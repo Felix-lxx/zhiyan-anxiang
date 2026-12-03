@@ -42,6 +42,7 @@ def review_goal(data, request, interpretation):
                 'vehicle_suppression_forbidden': scope.get('vehicle_suppression_forbidden', False),
                 'include_case_tasks': normalized.include_case_tasks, 'task_ids': task_ids,
                 'completion': scope['completion']}
+    contract.update(household_ids=scope['household_ids'], priority_household_ids=scope['priority_household_ids'])
     # A confirmation fingerprint is not an authorization credential. All scope,
     # access and command checks still run again when a plan is created/approved.
     digest = sha256(json.dumps({'goal': request.goal, 'contract': contract}, sort_keys=True,
@@ -52,7 +53,8 @@ def review_goal(data, request, interpretation):
     if normalized.robot_broadcast != request.robot_broadcast:
         warnings.append('已按目标文字识别机器人广播要求，请核对下方动作范围。')
     if re.search(r'(?:优先|先).{0,16}(?:层|户|楼)', request.goal):
-        warnings.append('楼层约束限定目标范围；跨楼层执行顺序仍按火层、风险与资源规则安排，不承诺任意口头顺序。')
+        warnings.append('已确认优先住户参与排序，通知与岗位条件仍优先核对。' if scope['priority_household_ids'] else
+                        '楼层约束限定目标范围；需要优先接应的住户请在住户选择中确认，未确认时仍按火层、风险与资源规则编排。')
     gaps = responsibility_view(data, scope['resident_ids'])
     if gaps['counts']['unconfirmed']:
         warnings.append(f"范围内 {gaps['counts']['unconfirmed']} 户尚未确认收到；计划只能等待实际回执，电话与到户核查由参演人员安排。")

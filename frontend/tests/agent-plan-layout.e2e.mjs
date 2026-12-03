@@ -7,7 +7,7 @@ const browser = await playwright.chromium.launch({headless:true,...(process.env.
 const output=resolve('../output/playwright/agent-plans');mkdirSync(output,{recursive:true})
 try {
   const page=await browser.newPage(), errors=[]
-  page.on('pageerror',error=>errors.push(error.message))
+  page.on('pageerror',error=>{errors.push(error.message);console.error(error.message)})
   let run=null
   let planReads=0
   const responsibilities={version:1,at_seconds:0,counts:{households:3,unconfirmed:2,direct_contact:1,assistance:1,blocked:0,uncounted:0,pending_tasks:2,staff_total:2,staff_available:1},issues:[
@@ -64,6 +64,10 @@ try {
     }
     if(request.method()==='POST'){
       run={id:'run',goal:request.postDataJSON().goal,status:'awaiting_approval',reason:'方案已计算，尚未执行。',revision:1,approved_revision:null,selected_candidate:null,planner:'local',planner_notice:'未调用大模型',at_seconds:0,
+        planning:{objective_label:'重点保障与通知核查',mode:'deterministic',event_sequence:12,checks:[],trace:[],citations:['K2'],notice:'浏览器协议夹具，不调用外部模型。',
+          knowledge_searches:[{query:'听不清广播的三层住户怎样核实通知与接应安排',target:{kind:'household',id:'house-long',label:'三号楼二单元三层东侧住户 · 夜间需要直接联系与接应'},at_seconds:15,event_sequence:12,retrieval_id:'retrieval-house',retrieved_at:'2026-12-03T02:00:00Z',method:'hybrid',notice:'已按本社区和案例检索发布资料。',citation_ids:['K2']},
+            {query:'断电岗位能否同时承担护送',target:{kind:'task',id:'task-power',label:'切断充电棚电源并报告实际动作'},at_seconds:15,event_sequence:12,retrieval_id:'retrieval-task',retrieved_at:'2026-12-03T02:00:00Z',method:'keyword',notice:'没有匹配的已发布依据。',citation_ids:[]}]},
+        knowledge:{method:'hybrid',notice:'本版计划固定来源',retrieval_id:'retrieval-house',hits:[{id:'K2',document_id:'doc-contact',version_id:'version-contact',chunk_id:'chunk-contact',content_hash:'fixture-hash-0123456789',title:'本社区住户直接联系规程',content:'广播覆盖不等于收到回执。',anchor:'直接联系',version:1}]},
         scope:{resident_ids:['resident-test'],building_id:'home',building_name:'示例楼栋',priority_assist:true,robot_broadcast:true,completion:'到场后由参演者清点'},candidates:[candidate('one'),candidate('two')],steps:[],summary:{total:1,arrived:0,counted:0,assisted:0,exposed:0},history:[]}
       return route.fulfill({json:run})
     }
@@ -93,6 +97,27 @@ try {
     const approve=assistant.getByRole('button',{name:'确认方案并执行',exact:true})
     await approve.waitFor()
     assert.equal(await assistant.evaluate(el=>el.scrollWidth>el.clientWidth+1),false)
+    const evidence=assistant.getByLabel('知识与工具规划记录',{exact:true})
+    await evidence.locator('.planning-evidence__searches').scrollIntoViewIfNeeded()
+    assert.ok(await evidence.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    assert.ok(await evidence.getByText('本次没有命中资料，不能据此声称已有该对象的专业依据。',{exact:true}).isVisible())
+    await evidence.locator('.planning-evidence__target').first().scrollIntoViewIfNeeded()
+    await page.screenshot({path:resolve(output,`task-knowledge-${width}.png`)})
+    for(const [name,expected] of [
+      ['定位住户 · 三号楼二单元三层东侧住户 · 夜间需要直接联系与接应',{kind:'households',household_id:'house-long'}],
+      ['打开任务 · 切断充电棚电源并报告实际动作',{kind:'missions',task_id:'task-power'}],
+      ['查看原文 [K2]',{kind:'knowledge',document_id:'doc-contact',version_id:'version-contact',chunk_id:'chunk-contact'}],
+    ]){
+      const link=evidence.getByRole('button',{name,exact:true})
+      assert.ok(await link.evaluate(el=>el.getBoundingClientRect().height>=44))
+      await link.click()
+      await page.waitForFunction(()=>!window.arenaQA.assistantState())
+      const navigation=await page.evaluate(()=>window.arenaQA.lastNavigation())
+      for(const [key,value] of Object.entries(expected))assert.equal(navigation[key],value)
+      await page.evaluate(()=>window.arenaQA.assistant(true))
+      await assistant.getByRole('button',{name:'目标计划',exact:true}).click()
+      await approve.waitFor()
+    }
     await assistant.getByRole('button',{name:'在三维现场预览路线'}).first().click()
     if(width<=760){
       assert.equal(await assistant.isVisible(),false,'Mobile preview returns to the scene')
@@ -184,5 +209,5 @@ try {
     assert.equal(await page.evaluate(()=>window.arenaQA.assistantState()),false,'Observation replay closes the assistant before navigation')
   }
   assert.deepEqual(errors,[])
-  console.log(JSON.stringify({checks:['目标生成→路线预览→确认→人员定位→调整剩余行动→重新比较→确认接续→停止','1440/1366短屏/1024/390 面板内部滚动，无横向溢出','确认按钮与固定标题不重叠'],errors,output},null,2))
+  console.log(JSON.stringify({checks:['目标生成→路线预览→确认→人员定位→调整剩余行动→重新比较→确认接续→停止','对象检索记录→住户/任务定位回传→固定文档版本与片段导航→返回原计划','1440/1366短屏/1024/390 面板内部滚动，无横向溢出','确认按钮与固定标题不重叠'],errors,output},null,2))
 }finally{await browser.close()}

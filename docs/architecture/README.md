@@ -43,6 +43,8 @@ flowchart LR
 
 道路与楼层装配已分别提取到`roadPavement.ts`、`floorArchitecture.ts`、`floorConnections.ts`及`interiorDoorways.ts`：铺装合并、楼层接面和门框由冻结空间产生，`staticFootprint.ts`负责静态占地检查，`exitMarker.ts`按道路净空布置出口标识。车辆连续姿态读取后端`vehicle_motion.py`与运动轨迹，表现层不另算行程完成。
 
+`actorFit.ts`统一导入人物的绑定姿态贴地和等比缩放；`vehicleFallback.ts`实现与正式资产一致的车轮及后门契约，资源失败时也保留装载开口。楼梯护栏的退让来自`floorConnections.ts`计算的完整通道包络，`stairFlight.ts`中所有护栏构件共用该边界；家具净空同时考虑楼梯上人员的头部，不能只检查脚下路径。这些适配仅改变表现几何，不改变权威位置或通行完成条件。
+
 表现层不另行产生物理障碍或行走状态。`three/communitySite.ts`从冻结建筑、道路、通行边和保护点生成完整占地预留；`siteAssetFit.ts`按变换后的包围盒等比适配本地glTF，`communitySiteVisuals.ts`负责加载、画质与释放。非法几何或空间不足时省略环境物件，不放到通行区内。
 
 `passageDeck.ts`裁去已经由房间、玄关和走廊完成面覆盖的路径甲板，保留未覆盖门槛及权威行走高度，避免通过偏移人物掩盖共面闪烁。实拍PBR与扫描资源使用本地依赖，资产清单保存官方来源、大小、MD5与SHA-256；程序化模型保留为失败回退。[资源获取与验收](../reports/model-assets.md)。
@@ -164,6 +166,12 @@ sequenceDiagram
 - `realtime`：使用状态版本、实体补丁和追赶机制同步，不信任浏览器本地状态。
 
 ## 智能体计划闭环
+
+住户范围与接应顺序由`agent_household_schedule.py`集中解析、编排和投影；目标确认与幂等契约保留旧请求兼容。模型通过可选参数化工具提交排序，`agent.py`在计算前后核对账号、场次、观察序号和计划版本；每次计算结束释放读取事务。有效新候选进入原`AgentRun.candidates`，批准仍走原草案、归属和命令检查；不另建执行表或领域动作。
+
+`agent_preview.py`复用`compile_graph`推进非喷水分批的已知居民行动，以正式模拟到场事件触发后续批次，避免按每一秒重复重算相同行程。人工收到回执不由预演产生；关门预估通过实际占用检查确定时域内的可关闭时刻。原候选预测与后来的执行预报继续分开保存。批准证据新增接应来源、基线、顺序和预演方法，历史记录不回填，无本轮DDL迁移。
+
+`agent_staged_preview.py`补齐压制方案的有界自动节点预演：复用任务图、`plan_vehicle`／`protect_plan`、`action_plan`、机器人前置检查与`check_release`，只向本次内存事件列表追加已支持动作，不调用写入命令或变更正式审批。按车辆／机器人到位和居民到场跳转；动态通道按1秒核对，最多128次状态计算（含最终观察）。`agent_schedule.py`分别投影新预演批次与旧版无新增队列估算，保留两种口径。`ReleaseScheduleView.vue`呈现真实返回的批次、未覆盖事项及原有三维定位事件。
 
 ```mermaid
 flowchart LR

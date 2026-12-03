@@ -101,7 +101,9 @@ export function furnitureFits(rect: FloorRect, height: number, passages: Passage
   return passages.every(edge => {
     if (Math.max(edge.start.height, edge.end.height) + 1.8 < height || Math.min(edge.start.height, edge.end.height) > height + 2.1) return true
     const margin = Math.max(.32, edge.width_meters / 2)
-    const box = new THREE.Box3(new THREE.Vector3(rect.x - rect.width / 2 - margin, height, rect.y - rect.depth / 2 - margin),
+    // Sweep the person's headroom as well as their feet: on an ascending flight,
+    // feet may still be below a landing whose furniture already intersects the head.
+    const box = new THREE.Box3(new THREE.Vector3(rect.x - rect.width / 2 - margin, height - 1.8, rect.y - rect.depth / 2 - margin),
       new THREE.Vector3(rect.x + rect.width / 2 + margin, height + 2.1, rect.y + rect.depth / 2 + margin))
     const start = new THREE.Vector3(edge.start.x, edge.start.height + .05, edge.start.y)
     const end = new THREE.Vector3(edge.end.x, edge.end.height + .05, edge.end.y)

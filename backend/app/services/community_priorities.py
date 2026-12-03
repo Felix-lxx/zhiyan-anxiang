@@ -43,7 +43,10 @@ def responsibility_view(data, resident_ids=None):
     if uncounted:
         issues.append({'id': 'rollcall', 'kind': 'rollcall', 'target_id': '', 'label': '集合清点',
                        'reason': f'{len(uncounted)} 名已到场居民尚未核验'})
+    from app.services.agent_household_schedule import catalog
+    households = catalog(data, ids)
     return {'version': 1, 'at_seconds': data.get('elapsed_seconds', 0),
+            'households': households[:100], 'remaining_households': max(0, len(households) - 100),
             'scope_label': '人员按当前目标范围，处置任务按本场统计' if selected is not None else '本场住户、人员与处置任务',
             'counts': {'households': len(houses), 'unconfirmed': len(unconfirmed),
                        'direct_contact': sum(bool(h.get('direct_contact_required')) for h in unconfirmed),

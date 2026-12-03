@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { fitActorHeight } from './actorFit'
 import { plantFoot, type LegChain } from './footPlacement'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
@@ -88,14 +89,9 @@ export class ActorAssets {
       // SkeletonUtils copies local transforms, not a coherent world-matrix hierarchy.
       // Update ALL bones before measuring skin bounds; mixed bind/world matrices can
       // otherwise produce a 60 m box and shrink an adult down to a few centimetres.
-      body.updateMatrixWorld(true)
-      body.traverse(child => { if (child instanceof THREE.SkinnedMesh) child.computeBoundingBox() })
-      const bounds = new THREE.Box3().setFromObject(body)
       const seed = [...id].reduce((sum, c) => sum + c.charCodeAt(0), 0)
       const height = helper ? 1.78 : vulnerable&&!root.userData.compositeNeeds ? 1.65 : 1.68 + (seed % 5) * .035
-      body.scale.multiplyScalar(height / Math.max(.01, bounds.max.y - bounds.min.y))
-      body.position.y = -bounds.min.y * body.scale.y
-      body.updateMatrixWorld(true)
+      fitActorHeight(body,height)
       const palette = [0x527780, 0x836652, 0x66735d, 0x675d78, 0x8a5145, 0x536681]
       const skinPalette=[0xc58f6e,0xb77f5d,0xd6a184,0xac765a]
       const clonedMaterials = new Map<string, THREE.Material>()

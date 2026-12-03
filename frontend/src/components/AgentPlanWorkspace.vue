@@ -9,9 +9,11 @@ import KnowledgeEvidence from './KnowledgeEvidence.vue'
 import AgentPlanningEvidence from './AgentPlanningEvidence.vue'
 import AgentRevisionView from './AgentRevisionView.vue'
 import ReleaseWaveList from './ReleaseWaveList.vue'
+import ReleaseScheduleView from './ReleaseScheduleView.vue'
 import NotificationPrerequisites from './NotificationPrerequisites.vue'
 import SpeechPlayback from './SpeechPlayback.vue'
 import ResponsibilityOverview from './ResponsibilityOverview.vue'
+import HouseholdScheduleView from './HouseholdScheduleView.vue'
 import TaskDraftReview from './TaskDraftReview.vue'
 import type {TaskDraftNode} from '../domain/agent'
 import type {ResponsibilityIssue, ResponsibilityView} from '../domain/agent'
@@ -22,6 +24,7 @@ const emit = defineEmits<{ household:[id:string];preview:[people:AgentAssignment
 const api = createApiClient(props.apiBaseUrl, () => props.accessToken)
 const goal = ref('将目标居民分流疏散，重点人员安排护送'), building = ref(''), assist = ref(true), useModel = ref(false)
 const robotBroadcast = ref(false)
+const householdIds=ref<string[]>([]), priorityHouseholds=ref<string[]>([])
 const goalReview=ref<GoalReview|null>(null), sceneResponsibilities=ref<ResponsibilityView|null>(null)
 const semanticRetrieval=ref(false), revisionSemantic=ref(false)
 const floorInput=ref(''), objective=ref('balanced'), forbiddenExits=ref<string[]>([]), voiceBusy=ref(false)
@@ -51,11 +54,21 @@ const candidate = computed(() => run.value?.candidates.find(p => p.id===chosen.v
 const live = computed(() => !props.historical && ['running','paused'].includes(drillStatus.value))
 const canCreate = computed(() => composing.value || !run.value)
 const responsibilities=computed(()=>canCreate.value?sceneResponsibilities.value:run.value?.responsibilities??sceneResponsibilities.value)
+const householdOptions=computed(()=>(sceneResponsibilities.value?.households??[]).filter(h=>!building.value||h.building_id===building.value))
+const householdLabel=(id:string)=>sceneResponsibilities.value?.households?.find(h=>h.id===id)?.label??id
 function openResponsibility(issue:ResponsibilityIssue) {
   if(issue.kind==='household')emit('household',issue.target_id)
   else if(issue.kind==='resident')emit('residentFocus',issue.target_id)
   else if(issue.kind==='task')emit('task',issue.target_id)
   else emit('rollcall')
+}
+function openPlanningTarget(target:{kind:'household'|'task';id:string}) {
+  if(target.kind==='household')emit('household',target.id)
+  else emit('task',target.id)
+}
+function openPlanningCitation(id:string){
+  const hit=run.value?.knowledge?.hits.find(item=>item.id===id)
+  if(hit)emit('knowledge',hit.document_id,hit.version_id,hit.chunk_id)
 }
 function locateDraftNode(node:TaskDraftNode){
   if(node.kind==='community.notice'&&node.target_id)emit('household',node.target_id)
@@ -146,7 +159,8 @@ async function create() {
   busy.value=true;error.value='';generation++;readController?.abort();const version=generation,scope=props.drillId
   requestId ||= globalThis.crypto?.randomUUID?.() ?? `goal-${Date.now()}-${Math.random().toString(36).slice(2)}`
   try {
-    const body={request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,include_case_tasks:true,use_model:useModel.value&&props.modelAvailable,semantic_retrieval:semanticRetrieval.value&&!!props.embeddingAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value}
+    const householdScope={...(householdIds.value.length?{household_ids:householdIds.value}:{}),...(priorityHouseholds.value.length?{priority_household_ids:priorityHouseholds.value}:{})}
+    const body={request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],...householdScope,priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,include_case_tasks:true,use_model:useModel.value&&props.modelAvailable,semantic_retrieval:semanticRetrieval.value&&!!props.embeddingAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value}
     if(!goalReview.value){
       const review=await api.post<GoalReview>(`/drills/${scope}/agent/goal-review`,body,{signal:AbortSignal.timeout(15000)})
       if(version===generation&&!disposed){
@@ -187,7 +201,9 @@ function showRoute(value:AgentCandidate){
   }
   emit('preview',sample)
 }
-watch([goal,building,assist,useModel,robotBroadcast,floorInput,objective,forbiddenExits,semanticRetrieval,()=>props.focusId],()=>{requestId='';goalReview.value=null},{deep:true,flush:'sync'})
+watch([goal,building,assist,useModel,robotBroadcast,floorInput,objective,forbiddenExits,semanticRetrieval,householdIds,priorityHouseholds,()=>props.focusId],()=>{requestId='';goalReview.value=null},{deep:true,flush:'sync'})
+watch(()=>props.drillId,()=>{householdIds.value=[];priorityHouseholds.value=[]})
+watch(building,()=>{const allowed=new Set(householdOptions.value.map(h=>h.id));householdIds.value=householdIds.value.filter(id=>allowed.has(id));priorityHouseholds.value=priorityHouseholds.value.filter(id=>allowed.has(id))})
 watch([()=>run.value?.id,()=>run.value?.revision],()=>{
   revisionObjective.value=run.value?.scope.objective||'balanced';revisionExits.value=[...(run.value?.scope.forbidden_exits||[])];revisionModel.value=false;revisionSemantic.value=false
 },{immediate:true})
@@ -245,6 +261,12 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
         <label>演练目标<textarea v-model="goal" rows="3" maxlength="2000" :disabled="busy" placeholder="例如：将三号楼居民分流疏散，并护送重点人员" /></label>
         <label>目标范围<select v-model="building" aria-label="目标范围" :disabled="busy"><option value="">{{focusId?.startsWith('resident-')?'当前选中居民':'全部待撤离居民（或按目标解析建筑）'}}</option><option v-for="item in buildings" :key="item.id" :value="item.id">{{item.name}}</option></select></label>
         <details class="agent-workspace__constraints"><summary>目标约束与优化取向</summary>
+          <div v-if="householdOptions.length" class="agent-workspace__constraint-fields">
+            <label>目标住户（可多选，留空使用原范围）<select v-model="householdIds" multiple size="3" :disabled="busy" aria-label="目标住户"><option v-for="house in householdOptions" :key="house.id" :value="house.id">{{house.label}} · {{house.residents}} 人</option></select></label>
+            <label>优先接应住户（可多选）<select v-model="priorityHouseholds" multiple size="3" :disabled="busy" aria-label="优先接应住户"><option v-for="house in householdOptions.filter(h=>!householdIds.length||householdIds.includes(h.id))" :key="house.id" :value="house.id">{{house.label}}{{house.notification_state==='confirmed'?' · 已确认收到':' · 待回执'}}</option></select></label>
+          </div>
+          <p v-if="priorityHouseholds.length" class="agent-workspace__meta">优先接应：{{priorityHouseholds.map(householdLabel).join('、')}}。仅在通知与资源条件满足时执行，未收到回执不自动放行。</p>
+          <p v-if="sceneResponsibilities?.remaining_households" class="agent-workspace__meta">住户选择器显示当前前100户；大规模场景可继续按楼栋、楼层或现场选人限定范围。</p>
           <div class="agent-workspace__constraint-fields"><label>居住楼层（可选）<input v-model="floorInput" :disabled="busy" placeholder="例如：3，4；留空按目标解析" maxlength="120"/></label>
           <label>方案优化取向<select v-model="objective" aria-label="方案优化取向" :disabled="busy"><option value="balanced">风险与效率均衡</option><option value="low_exposure">优先降低暴露</option><option value="fast_arrival">优先尽快到场</option></select></label></div>
           <fieldset :disabled="busy"><legend>禁止使用的出口</legend><label class="agent-workspace__check"><input v-model="forbiddenExits" type="checkbox" value="north"/>北侧出口</label><label class="agent-workspace__check"><input v-model="forbiddenExits" type="checkbox" value="south"/>南侧出口</label></fieldset>
@@ -259,6 +281,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
         <label v-if="embeddingAvailable" class="agent-workspace__check"><input type="checkbox" v-model="semanticRetrieval" :disabled="busy"/>授权语义检索本次目标与已发布资料</label>
         <p class="agent-workspace__meta">先核对范围和动作，再暂停现场比较方案。{{useModel&&modelAvailable?'模型仅在已确认范围内读取工具结果并推荐。':'使用本地解析与领域仿真。'}}</p>
         <section v-if="goalReview" class="goal-review" aria-label="目标确认单" aria-live="polite">
+          <p v-if="goalReview.scope.priority_household_ids?.length">已核对优先住户：{{goalReview.scope.priority_household_ids.map(householdLabel).join('、')}}。实际执行仍需满足通知与岗位条件。</p>
           <h4>确认本次训练目标</h4>
           <p>{{goalReview.summary.building_name}} · {{goalReview.summary.total}} 人，其中 {{goalReview.summary.priority}} 人需要重点保障</p>
           <dl><dt>优化取向</dt><dd>{{goalReview.summary.objective_label}}</dd><dt>楼层</dt><dd>{{goalReview.scope.floors.length?goalReview.scope.floors.join('、')+'层':'目标范围内全部楼层'}}</dd><dt>禁用出口</dt><dd>{{goalReview.scope.forbidden_exits.map(item=>item==='north'?'北侧出口':'南侧出口').join('、')||'无额外限制'}}</dd><dt>动作范围</dt><dd>居民撤离{{goalReview.scope.priority_assist?'、重点护送':''}}{{goalReview.scope.robot_broadcast?'、机器人到位广播':''}}{{goalReview.contract.vehicle_suppression?'、供水压制后放行':''}}；{{goalReview.contract.task_ids.length}} 项案例任务保留人工报告与核验</dd></dl>
@@ -276,8 +299,8 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
         <p class="agent-workspace__meta">{{run.scope.building_name}} · {{run.summary.total}} 人 · {{run.planner_notice}}</p>
         <button v-if="run.scope.resident_ids.length" type="button" @click="emit('residentFocus',run.scope.resident_ids[0]!)"><AppIcon name="target" :size="18"/>查看目标现场</button>
         <p v-if="run.scope.floors?.length || run.scope.forbidden_exits?.length" class="agent-workspace__meta">{{run.scope.floors?.length?`目标楼层：${run.scope.floors.join('、')}层。`:''}}{{run.scope.forbidden_exits?.length?`禁用：${run.scope.forbidden_exits.map(exit=>exit==='north'?'北侧出口':'南侧出口').join('、')}。`:''}}</p>
-        <AgentPlanningEvidence v-if="run.planning" :report="run.planning" :approved="Boolean(run.approved_revision)"/>
-        <details v-if="run.knowledge" class="agent-workspace__knowledge"><summary>方案参考资料 · {{run.knowledge.hits.length}} 条</summary><p>以下是制定目标时检索到的资料；路线、资源和动作可行性由仿真工具校验。</p><KnowledgeEvidence :result="run.knowledge" @open="source=>emit('knowledge',source.documentId,source.versionId,source.chunkId)"/></details>
+        <AgentPlanningEvidence v-if="run.planning" :report="run.planning" :approved="Boolean(run.approved_revision)" @target="openPlanningTarget" @citation="openPlanningCitation"/>
+        <details v-if="run.knowledge" class="agent-workspace__knowledge"><summary>方案参考资料 · {{run.knowledge.hits.length}} 条</summary><p>保留本版计划的初始检索与对象检索来源；路线、资源和动作可行性由仿真工具校验。</p><KnowledgeEvidence :result="run.knowledge" @open="source=>emit('knowledge',source.documentId,source.versionId,source.chunkId)"/></details>
         <section v-if="coordination" class="agent-workspace__coordination" aria-label="智能体协同状态">
           <div class="agent-workspace__coordination-heading"><h4>当前协同</h4><span>现场 {{clock(coordination.at_seconds)}}</span></div>
           <ol class="agent-workspace__lanes">
@@ -341,11 +364,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
                 <p>{{item.release_policy.notice}}<template v-if="item.release_policy.mode!=='immediate'">共 {{item.release_policy.waves}} 批。每栋放行前核对或接续喷水；水源失效或接续失败时，后续批次进入待复核。</template></p>
                 <dl><div v-if="item.metrics.cumulative_exposure!==undefined"><dt>预演累计暴露</dt><dd>{{item.metrics.cumulative_exposure}} 模型单位</dd></div><div><dt>{{item.metrics.all_arrived?'预计全员到场时刻':'预演内末位到场时刻'}}</dt><dd>{{item.metrics.last_arrival_at!=null?clock(item.metrics.last_arrival_at):'预演内无人到场'}}</dd></div></dl>
                 <p v-if="!item.metrics.all_arrived" class="agent-workspace__meta">尚未覆盖全员到场，以上时刻不代表最终疏散耗时。</p>
-                <template v-if="item.schedule_assessment">
-                  <p><strong>完整批次时序估算：</strong>{{item.schedule_assessment.estimated_completion_at!=null?`末批约 ${clock(item.schedule_assessment.estimated_completion_at)} 到场`:'当前条件不足，无法估计末批到场时刻'}}。</p>
-                  <p class="agent-workspace__meta">{{item.schedule_assessment.notice}}</p>
-                  <p v-for="risk in item.schedule_assessment.deadline_risks" :key="risk.task_id" class="agent-workspace__notice">时限风险：{{risk.title}} 截止 {{clock(risk.deadline_at)}}，按当前时序预计 {{clock(risk.estimated_ready_at)}} 才具备核验条件；尚未计入人工提交耗时。</p>
-                </template>
+                <ReleaseScheduleView v-if="item.schedule_assessment" :assessment="item.schedule_assessment" @building="id=>emit('buildingFocus',id)" @resident="id=>emit('residentFocus',id)"/>
               </section>
               <section v-if="item.robot_support" class="agent-workspace__resource" aria-label="机器人协同条件">
                 <h4><AppIcon name="robot" :size="18" />{{ item.robot_support.target }}</h4>
@@ -369,6 +388,8 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
             </article>
           </div>
           <TaskDraftReview v-if="candidate?.draft_validation" :report="candidate.draft_validation" @focus="locateDraftNode"/>
+          <HouseholdScheduleView v-if="candidate?.household_schedule" :schedule="candidate.household_schedule" @household="id=>emit('household',id)"/>
+          <p v-if="candidate?.forecast_schedule" class="agent-workspace__meta">{{candidate.forecast_schedule.notice}} 预演已派出 {{candidate.forecast_schedule.dispatched_groups}} 批，仍有 {{candidate.forecast_schedule.pending_groups}} 批等待通知、岗位或时域条件。</p>
           <p v-if="candidate" class="agent-workspace__meta">预演起点 {{clock(candidate.forecast_at)}} · {{candidate.coverage}}</p>
           <button v-if="run.candidates.length" type="button" @click="emit('preview',[])">清除现场方案路线</button>
           <p v-if="run.candidates.length===1" class="agent-workspace__meta">当前只有一个不同的可比较方案；等价的分流结果已合并，不重复展示。</p>

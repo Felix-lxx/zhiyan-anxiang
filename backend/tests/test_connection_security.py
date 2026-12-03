@@ -12,6 +12,25 @@ from app.services.connection_security import digest, rate_limit
 from test_exercise_world import exercise
 
 
+@pytest.mark.parametrize('origin', ['http://127.0.0.1:5174', 'http://localhost:5174'])
+def test_secondary_local_dev_port_can_check_health_login_and_refresh(client, origin):
+    headers = {'Origin': origin}
+    health = client.get('/api/v1/health', headers=headers)
+    assert health.status_code == 200
+    assert health.headers.get('access-control-allow-origin') == origin
+    login = client.post('/api/v1/auth/login', headers=headers,
+                        json={'username': 'admin', 'password': 'Zhiyan@2026'})
+    assert login.status_code == 200
+    assert login.headers.get('access-control-allow-origin') == origin
+    assert client.post('/api/v1/auth/refresh', headers=headers).status_code == 200
+    for denied in ('http://127.0.0.1:5999', 'http://127.0.0.1.evil.example:5174',
+                   'http://evil.example:5174', 'http://192.168.1.2:5174'):
+        response = client.post('/api/v1/auth/login', headers={'Origin': denied},
+                               json={'username': 'admin', 'password': 'Zhiyan@2026'})
+        assert response.status_code == 403
+        assert 'access-control-allow-origin' not in response.headers
+
+
 def test_production_rejects_defaults_and_permissive_origins():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, app_env="production")

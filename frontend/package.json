@@ -8,6 +8,8 @@
     "test:e2e:realtime": "node tests/realtime-flow.e2e.mjs",
     "test:e2e:account": "node tests/account-layout.e2e.mjs",
     "test:e2e:tasks": "node tests/action-report.e2e.mjs && node tests/participant-context.e2e.mjs",
+    "test:e2e:community": "node tests/community-management.e2e.mjs",
+    "test:e2e:agent": "node tests/agent-knowledge-planning.e2e.mjs && node tests/agent-revision-flow.e2e.mjs && node tests/household-order.e2e.mjs && node tests/staged-preview.e2e.mjs",
     "test:e2e:map": "node tests/map-precision.e2e.mjs",
     "test:e2e:models": "node tests/community-site.e2e.mjs && node tests/vehicle-assets.e2e.mjs && node tools/inspect-actors.mjs",
     "test:e2e:motion": "node tests/road-motion.e2e.mjs",

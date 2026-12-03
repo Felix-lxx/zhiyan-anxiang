@@ -56,15 +56,34 @@ export function createStairFlight(surface: StairSurface) {
     const landing=new THREE.Mesh(new THREE.BoxGeometry(width,.12,.24),concrete);landing.position.set(0,y-.06,z);landing.receiveShadow=true;root.add(landing)
   }
   if(rise>.35)for(const side of [-1,1]){
-    const x=side*(width/2+.035)
-    const from=Math.min(run*.2,Math.max(0,surface.startLandingClearance??0)),to=run-Math.min(run*.2,Math.max(0,surface.endLandingClearance??0))
-    const rail=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,Math.hypot(to-from,rise*(to-from)/run),10),steel)
+    const x=side*(width/2+.06)
+    const from=Math.min(run,Math.max(0,surface.startLandingClearance??0)),to=Math.max(0,run-Math.max(0,surface.endLandingClearance??0))
+    if(to-from<.1)continue
+    const slopeLength=Math.hypot(to-from,rise*(to-from)/run)
+    // Side stringers anchor the guards outside the declared clear stair width.
+    // Apply the same entry cuts to every guard part, including the infill.
+    const stringer=new THREE.Mesh(new THREE.BoxGeometry(.12,.14,slopeLength),steel)
+    stringer.name='stair-side-stringer';stringer.position.set(x,rise*(from+to)/run/2-.12,(from+to)/2)
+    stringer.rotation.x=-Math.atan2(rise,run);stringer.castShadow=true;stringer.receiveShadow=true;root.add(stringer)
+    const rail=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,slopeLength,12),steel)
     rail.name='stair-handrail'
     rail.position.set(x,rise*(from+to)/run/2+.95,(from+to)/2);rail.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(0,rise,run).normalize());root.add(rail)
+    for(const z of [from,to]){
+      const cap=new THREE.Mesh(new THREE.SphereGeometry(.025,10,6),steel)
+      cap.name='stair-handrail-end';cap.position.set(x,rise*z/run+.95,z);root.add(cap)
+    }
     const count=Math.max(2,Math.ceil((to-from)/.8))
     for(let i=0;i<=count;i++){
-      const z=from+(to-from)*i/count,t=z/run,support=t>=1?rise:Math.floor(t*steps)*riser,height=.95+rise*t-support
+      const z=from+(to-from)*i/count,support=rise*z/run-.12,height=1.07
       const post=new THREE.Mesh(new THREE.CylinderGeometry(.018,.018,height,8),steel);post.name='stair-guard-post';post.position.set(x,support+height/2,z);root.add(post)
+    }
+    const perSpan=Math.max(1,Math.ceil((to-from)/count/.13)-1)
+    const infill=batch('stair-guard-infill',new THREE.CylinderGeometry(.009,.009,1.07,6),steel,count*perSpan)
+    transform.rotation.set(0,0,0)
+    for(let span=0;span<count;span++)for(let i=0;i<perSpan;i++){
+      const z=from+(to-from)/count*(span+(i+1)/(perSpan+1))
+      transform.position.set(x,rise*z/run-.12+1.07/2,z);transform.updateMatrix()
+      infill.setMatrixAt(span*perSpan+i,transform.matrix)
     }
   }
   return {group:root,heat}

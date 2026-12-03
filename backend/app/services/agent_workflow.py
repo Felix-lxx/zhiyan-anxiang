@@ -27,7 +27,6 @@ from app.services import agent_claims
 from app.services.agent_task_graph import compile_graph, distinct_candidates, graph_view, validate_graph
 from app.services.agent_contract import goal_constraints, rank_candidate
 from app.services.agent_release import staged_release, suppression_blocker, hazard_cleared
-from app.services.agent_schedule import release_schedule
 from app.services import agent_notifications
 from app.services.release_conditions import check_release, preceding_releases
 from app.services.water_resources import effective_spray, affected_release_steps
@@ -78,15 +77,26 @@ def resolve_scope(data, request, interpretation):
         raise HTTPException(422, "未能唯一定位目标楼栋，请在目标范围中明确选择建筑，避免误指派全部居民。")
     if building and building not in {b["id"] for b in buildings_for(data)}: raise HTTPException(422, "请选择本场建筑。")
     constraints = goal_constraints(request)
+    from app.services.agent_household_schedule import request_households
+    houses, household_ids, priority_households = request_households(data, request)
+    household_people = {pid for key in household_ids for pid in next(h['resident_ids'] for h in
+        data['simulation']['community']['households'] if h['id'] == key)}
     preference = interpretation['exit_preference']
     if preference in constraints['forbidden_exits']:
         preference = 'balanced'
     selected = [p for p in people if (not request.resident_ids or p["id"] in request.resident_ids) and (not building or p.get("building_id") == building)
-                and (not constraints['floors'] or p.get('floor') in constraints['floors'])]
+                and (not constraints['floors'] or p.get('floor') in constraints['floors'])
+                and (not household_ids or p['id'] in household_people)]
     selected = [p for p in selected if p["status"] != "evacuated"]
     if not selected: raise HTTPException(409, "该范围内没有待撤离居民，请核对建筑或到集合点执行清点。")
+    selected_ids = {p['id'] for p in selected}
+    target_houses = {h['id'] for h in (data['simulation'].get('community') or {}).get('households', [])
+                     if selected_ids.intersection(h['resident_ids'])}
+    if not set(priority_households).issubset(target_houses):
+        raise HTTPException(422, '优先接应住户不在当前楼栋、楼层或居民范围内，请重新核对。')
     resident_buildings = sorted({p.get("building_id") for p in selected if p.get("building_id")})
-    return {**constraints, "resident_ids": [p["id"] for p in selected], "building_id": building,
+    return {**constraints, 'household_ids': sorted(target_houses), 'priority_household_ids': priority_households,
+            "resident_ids": [p["id"] for p in selected], "building_id": building,
             "building_name": next((b["name"] for b in buildings_for(data) if b["id"] == building), "当前选定居民" if request.resident_ids else "全部待撤离居民"),
             "priority_assist": request.priority_assist and interpretation["priority_assist"], "exit_preference": preference,
             "robot_broadcast": request.robot_broadcast,
@@ -126,7 +136,7 @@ def build_candidates(session, drill, data, scope, run=None):
         allowed_exit = next(exit for exit in ('north', 'south') if exit not in forbidden)
         alternatives = [({pid: allowed_exit for pid in ids}, {**alternatives[0][1],
             'rule': 'path', 'description': '严格避开禁用出口；仅使用允许出口并重新核对可达性。'})]
-    from app.services.agent_containment import source_door, occupied
+    from app.services.agent_containment import source_door
     door = source_door(data)
     if door and door['state'] != 'closed':
         # Compare a different environmental action, even when both exit policies
@@ -143,6 +153,9 @@ def build_candidates(session, drill, data, scope, run=None):
             'rule': 'suppression_staged',
             'description': '消防车先按真实路网到达有效供水位置；系统确认喷水已开始后，再分批放行居民，比较暴露与总耗时。'}))
     results = []
+    if scope.get('_candidate_rule'):
+        alternatives = [(assignment, allocation) for assignment, allocation in alternatives
+                        if allocation['rule'] == scope['_candidate_rule']]
     forecast_seconds = forecast_horizon(routes, support)
     if suppression.get('can_apply') and suppression_steps:
         forecast_seconds = min(150, forecast_seconds + int(math.ceil(suppression.get('duration_seconds') or 0)) + 1)
@@ -187,6 +200,8 @@ def build_candidates(session, drill, data, scope, run=None):
             groups.sort(key=lambda group: (group['action'] != 'priority_assist',
                 floor_order(group['floor']), group['exit']))
         groups, notice_steps = agent_notifications.split_departures(groups, data, routes)
+        from app.services.agent_household_schedule import order_departures, schedule_view
+        groups = order_departures(groups, data, scope, routes)
         staged = allocation.get('rule') == 'suppression_staged'
         staged_steps = deepcopy(suppression_steps) if staged else []
         candidate_robot_steps = deepcopy(resource_steps)
@@ -206,44 +221,21 @@ def build_candidates(session, drill, data, scope, run=None):
         # Same environment and official score function.  The shared bounded
         # horizon covers the slowest selected route, so every candidate is
         # compared at the same meaningful point instead of a fixed 30 seconds.
-        # Only available escort slots are released in the forecast; future waves remain waiting.
+        # Both branches reuse their execution dependencies. Staged releases
+        # additionally project live traffic, suppression and building gates.
         escorted = {h["resident_id"] for h in data["simulation"].get("helpers", []) if h["state"] != "completed"}
         simulated, free = list(events), max(0, capacity - len(escorted))
         sequence = data["latest_event_sequence"]
-        dispatch_forecast = suppression.get('_forecast_dispatch') if staged else None
-        forecast_release_known = not dispatch_forecast or not dispatch_forecast.get('hold_for_pedestrians')
-        if dispatch_forecast:
-            sequence += 1
-            simulated.append(SimpleNamespace(id='agent-preview-dispatch-' + str(index), sequence=sequence,
-                elapsed_seconds=at, event_type='vehicle.dispatched',
-                payload={**deepcopy(dispatch_forecast), 'vehicle_id': suppression['vehicle_id']}))
-        if staged and forecast_release_known and not suppression.get('already_active'):
-            sequence += 1
-            simulated.append(SimpleNamespace(id='agent-preview-spray-' + str(index), sequence=sequence,
-                elapsed_seconds=max(at, spray_at), event_type='vehicle.action_started',
-                payload={'action_id': 'agent-preview-spray-' + str(index), 'vehicle_id': suppression['vehicle_id'],
-                         'action': 'spray', 'duration_seconds': suppression['spray_duration_seconds'],
-                         'water_source': deepcopy(suppression.get('water_source'))}))
         for group in groups:
-            if not release_in_window or not forecast_release_known:
+            if staged:
                 continue
-            if staged and group.get('release_wave', 1) > 1:
-                continue  # Later waves require real arrival, not a guessed timestamp.
             if group["action"] == "priority_assist":
                 needed = set(group["resident_ids"]) - escorted
                 if len(needed) > free: continue
                 free -= len(needed)
                 escorted.update(needed)
-            sequence += 1
-            simulated.append(SimpleNamespace(id="agent-preview-" + group["id"], sequence=sequence, elapsed_seconds=release_at, event_type="resident.command",
-                                             payload={k: group[k] for k in ("resident_ids", "exit", "action")}))
         awaiting_escort = sorted({pid for group in groups if group.get('action') == 'priority_assist'
                                  for pid in group['resident_ids']} - escorted)
-        if staged and first_move and release_in_window and forecast_release_known:
-            sequence += 1
-            simulated.append(SimpleNamespace(id='agent-preview-first-broadcast', sequence=sequence,
-                elapsed_seconds=release_at, event_type='robot.broadcast_completed',
-                payload={'building_id': first_building, 'awaiting_escort_ids': awaiting_escort}))
         if not staged and support and support["can_apply"] and not support.get("already_completed"):
             if not support.get("reusing_task"):
                 sequence += 1
@@ -258,15 +250,26 @@ def build_candidates(session, drill, data, scope, run=None):
                     payload={"x": support["x"], "y": support["y"], "target": support["target"],
                              "building_id": support.get("building_id"), 'awaiting_escort_ids': awaiting_escort,
                              "battery": support["battery_available"] - support["battery_required"]}))
+        forecast_schedule = None
+        if staged:
+            from app.services.agent_staged_preview import staged_batches
+            simulated, forecast_schedule = staged_batches(operations, session, drill, data, events,
+                notice_steps + staged_steps + groups + candidate_robot_steps, capacity, forecast_seconds)
+        else:
+            from app.services.agent_preview import resident_batches
+            simulated, forecast_schedule = resident_batches(operations, session, drill, data,
+                simulated, groups, notice_steps, capacity, forecast_seconds)
+            sequence = max((event.sequence for event in simulated), default=sequence)
         containment = []
         if allocation.get('rule') == 'containment':
             containment = [{'id': str(uuid4()), 'label': '起火房间撤空后关闭房门',
                 'kind': 'indoor.door.set', 'arguments': {'door_id': door['id'], 'state': 'closed'},
                 'resident_ids': [], 'depends_on': [], 'route_edge_ids': []}]
-            interim = operations.simulation_state(drill, simulated, at + 15, session=session)
-            if not occupied({'simulation': interim}, door):
+            from app.services.agent_preview import clearance_time
+            closes_at = clearance_time(operations, session, drill, simulated, at, forecast_seconds, door)
+            if closes_at is not None:
                 sequence += 1
-                simulated.append(SimpleNamespace(id='agent-preview-containment', sequence=sequence, elapsed_seconds=at+15,
+                simulated.append(SimpleNamespace(id='agent-preview-containment', sequence=sequence, elapsed_seconds=closes_at,
                     event_type='indoor.door_changed', payload={'door_id': door['id'], 'room_id': door['room_id'], 'state': 'closed'}))
         forecast = operations.simulation_state(drill, simulated, at + forecast_seconds, session=session)
         predicted = [p for p in forecast["residents"] if p["id"] in id_set]
@@ -280,6 +283,8 @@ def build_candidates(session, drill, data, scope, run=None):
                  'suppression_staged': '先压制后分批撤离'}[allocation['rule']]
         results.append({"id": "candidate-" + str(index + 1), "title": title,
                         "allocation": allocation, "baseline_metrics": baseline_metrics,
+                        'household_schedule': schedule_view(groups, data, scope),
+                        'forecast_schedule': forecast_schedule,
                         "groups": notice_steps + staged_steps + groups + containment + [
                             {**deepcopy(step), "battery_required": step.get("battery_required", (support or {}).get("battery_required", 0))}
                             for step in candidate_robot_steps],
@@ -290,7 +295,7 @@ def build_candidates(session, drill, data, scope, run=None):
                             'waves': max((g.get('release_wave', 1) for g in groups), default=0),
                             'requires_active_suppression': staged,
                             'notice': '按通道条件放行；前批指令受理后持续核对住户、车辆管制及负载，不等待前批全员到集合点。' if staged and any(g.get('release_gate') for g in groups) else '逐栋放行；后一栋等待前栋实际到场，每批核对有效喷水。' if staged else '已确认住户批准后分流；未确认住户等待收到回执，护送仍按岗位容量执行。' if notice_steps else '批准后立即分流；护送仍按岗位容量执行。'},
-                        "schedule_assessment": release_schedule(groups, routes, candidate_robot_steps, suppression, data) if staged else None,
+                        "schedule_assessment": forecast_schedule if staged else None,
                         "can_apply": release_in_window and not unresolved and (not assist_required or capacity > 0) and (not support or support["can_apply"]) and (not staged or suppression["can_apply"]),
                         "assist_resource": {"capacity": capacity, "busy": busy_staff, "required": assist_required,
                                             "waves": math.ceil(assist_required / capacity) if capacity else None},
@@ -303,7 +308,10 @@ def build_candidates(session, drill, data, scope, run=None):
                                     "last_arrival_at": max((p.get('assembly_arrived_at_seconds', 0) for p in predicted if p['status'] == 'evacuated'), default=None),
                                     "all_arrived": bool(predicted) and all(p['status'] == 'evacuated' for p in predicted)},
                         "forecast_seconds": forecast_seconds, "forecast_at": at, "forecast_sequence": data["latest_event_sequence"],
-                        "coverage": f"{forecast_seconds} 秒居民与首批可用护送资源预演；" + ("车辆等待行人清空，开始喷水时刻尚不确定，预演未计入放行；" if not forecast_release_known else "") + ("压制方案只估计首栋放行，后续批次按实时通道条件判断，不预填全批完成时间；" if staged and any(g.get("release_gate") for g in groups) else "压制方案只估计首栋放行，后续楼栋等待真实到场，不预填完成时间；" if staged else "") + ("首栋广播按喷水后预计到位时刻计入；" if staged and support else "机器人按预计到位时刻计入广播；" if support else "") + "后续批次待资源释放，人工责任任务沿用当前安排。"})
+                        "coverage": f"{forecast_seconds} 秒已知岗位多批次预演；" +
+                            ("车辆、逐栋广播与放行复用任务依赖及通道校验，超出时域或计算预算的批次保留待处理；" if staged else
+                             "机器人按预计到位时刻计入广播；" if support else "") +
+                            "未知人工回执不预填，责任任务沿用当前安排。"})
     # The director workspace deliberately presents at most two actionable
     # decisions.  More alternatives increase review time without improving
     # the plan: keep the best forecast and one materially different fallback;
@@ -484,6 +492,8 @@ def approve(session, drill, run, candidate_id, revision, identity):
         "title": candidate["title"], "approved_at": at, "forecast_at": candidate["forecast_at"],
         "forecast_seconds": candidate["forecast_seconds"], "metrics": deepcopy(candidate["metrics"]),
         "allocation": deepcopy(candidate.get("allocation")), "baseline_metrics": deepcopy(candidate.get("baseline_metrics")),
+        'household_schedule': deepcopy(candidate.get('household_schedule')),
+        'forecast_schedule': deepcopy(candidate.get('forecast_schedule')),
         'draft_contract': {key: deepcopy(draft_check[key]) for key in ('revision', 'contract_hash', 'node_count', 'resources')}}}]
     run.status, run.reason = "executing", "计划已确认，按现有命令接口逐步执行。"
     run.selected_candidate, run.approved_revision = candidate_id, revision

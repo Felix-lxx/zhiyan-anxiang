@@ -10,8 +10,13 @@ const item=computed(()=>props.outcomes.find(row=>row.revision===revision.value)?
 const metrics=[{key:'arrived',label:'到达集合点',unit:'人'},{key:'exposed',label:'暴露超阈值',unit:'人'},{key:'queue_seconds',label:'累计排队',unit:'人秒'}] as const
 const clock=(value:number)=>`${Math.floor(value/60).toString().padStart(2,'0')}:${Math.floor(value%60).toString().padStart(2,'0')}`
 const signed=(value:number)=>value>0?`+${value}`:`${value}`
-const forecast=computed(()=>item.value?.execution_forecast?.predicted??item.value?.predicted)
-const delta=computed(()=>item.value?.execution_forecast?item.value?.result?.execution_delta:item.value?.result?.delta)
+const comparisons=computed(()=>{
+  const row=item.value
+  if(!row)return []
+  const values=[{id:'decision',label:'决策时预估',at:row.forecast_at,predicted:row.predicted,delta:row.result?.delta}]
+  if(row.execution_forecast)values.push({id:'execution',label:'受理后执行预报',at:row.execution_forecast.at_seconds,predicted:row.execution_forecast.predicted,delta:row.result?.execution_delta})
+  return values
+})
 </script>
 
 <template>
@@ -25,13 +30,13 @@ const delta=computed(()=>item.value?.execution_forecast?item.value?.result?.exec
     <p v-if="!item.result" role="status" class="agent-outcome__notice">{{elapsed>=item.due_seconds?'正在核对历史结果…':`等待演练推进到 ${clock(item.due_seconds)}，还需 ${Math.max(0,item.due_seconds-elapsed)} 秒演练时间。`}} 暂停期间不计时，关闭助手后仍由服务端核对。</p>
     <template v-else>
       <p class="agent-outcome__notice">{{item.result.notice}}</p>
-      <table>
-        <caption>观察时刻 {{clock(item.result.observed_at)}} · 实际核对 {{item.result.matched}} 人</caption>
-        <thead><tr><th scope="col">指标</th><th scope="col">{{item.execution_forecast?'受理后预报':'候选预估'}}</th><th scope="col">实际</th><th scope="col">差值</th></tr></thead>
+      <table v-for="comparison in comparisons" :key="comparison.id">
+        <caption>{{comparison.label}} · 信息时刻 {{clock(comparison.at)}} → 观察时刻 {{clock(item.result.observed_at)}} · {{item.result.matched}} 人</caption>
+        <thead><tr><th scope="col">指标</th><th scope="col">{{comparison.id==='decision'?'候选预估':'受理后预报'}}</th><th scope="col">实际</th><th scope="col">差值</th></tr></thead>
         <tbody><tr v-for="metric in metrics" :key="metric.key">
           <th scope="row">{{metric.label}}<small>{{metric.unit}}</small></th>
-          <td>{{forecast?.[metric.key]}}</td><td>{{item.result.actual[metric.key]}}</td>
-          <td>{{delta?signed(delta[metric.key]):'—'}}</td>
+          <td>{{comparison.predicted[metric.key]}}</td><td>{{item.result.actual[metric.key]}}</td>
+          <td>{{comparison.delta?signed(comparison.delta[metric.key]):'—'}}</td>
         </tr></tbody>
       </table>
       <p v-if="item.execution_forecast" class="agent-outcome__meta">原候选预估保留：到场 {{item.predicted.arrived}} 人，暴露 {{item.predicted.exposed}} 人，累计排队 {{item.predicted.queue_seconds}} 人秒。原候选差值：{{item.result.delta?`到场 ${signed(item.result.delta.arrived)} 人，暴露 ${signed(item.result.delta.exposed)} 人，排队 ${signed(item.result.delta.queue_seconds)} 人秒`:'本次不可比较'}}。执行预报采用更晚的已知信息，不能据此宣称原候选没有误差。</p>

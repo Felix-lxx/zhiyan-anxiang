@@ -28,7 +28,8 @@ try{
  await page.screenshot({path:out+'/local-rag.png',fullPage:true})
  const runs=await call('/drills/'+process.env.QA_DRILL_ID+'/agent/runs'),outcome=runs.runs[0].outcomes[0]
  assert.ok(outcome.execution_forecast.at_seconds<outcome.due_seconds)
- assert.deepEqual(outcome.result.execution_delta,{arrived:0,exposed:0,queue_seconds:0})
+ if(process.env.QA_EXPECT_ZERO_FORECAST!=='0')assert.deepEqual(outcome.result.execution_delta,{arrived:0,exposed:0,queue_seconds:0})
+ for(const key of ['arrived','exposed','queue_seconds'])assert.equal(outcome.result.execution_delta[key],outcome.result.actual[key]-outcome.execution_forecast.predicted[key],'Delta must use the actual observation and the corresponding forecast')
  await page.goto(`${base}/communities/${process.env.QA_COMMUNITY_ID}/operations?scene=${process.env.QA_SCENE_ID}&drill=${process.env.QA_DRILL_ID}`)
  await page.locator('[data-director-action="assistant"]').click()
  const assistant=page.getByLabel('场景 AI 助手',{exact:true})
@@ -37,17 +38,21 @@ try{
  const panel=assistant.getByRole('region',{name:'预测与实际结果核对'})
  await panel.waitFor()
  for(const[width,height]of [[1440,900],[1366,650],[768,900],[390,844]]){
-  await page.setViewportSize({width,height});await panel.getByRole('table').scrollIntoViewIfNeeded()
+  await page.setViewportSize({width,height});await panel.getByRole('table').first().scrollIntoViewIfNeeded()
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
-  const rows=panel.locator('tbody tr')
+  assert.equal(await panel.getByRole('table').count(),2,'Original and updated forecasts are equally visible')
+  const original=panel.getByRole('table').first().locator('tbody tr')
+  const rows=panel.getByRole('table').last().locator('tbody tr')
   for(const[index,key]of ['arrived','exposed','queue_seconds'].entries()){
+   assert.equal((await original.nth(index).locator('td').allTextContents())[0],String(outcome.predicted[key]))
    const cells=await rows.nth(index).locator('td').allTextContents()
-   assert.deepEqual(cells,[String(outcome.execution_forecast.predicted[key]),String(outcome.result.actual[key]),'0'])
+   const delta=outcome.result.execution_delta[key]
+   assert.deepEqual(cells,[String(outcome.execution_forecast.predicted[key]),String(outcome.result.actual[key]),delta>0?'+'+delta:String(delta)])
   }
   await panel.getByText(/原候选预估保留/).waitFor()
   sizes.push({width,overflow:false});await page.screenshot({path:`${out}/forecast-${width}.png`})
  }
  assert.deepEqual(errors,[])
  writeFileSync(out+'/result.json',JSON.stringify({sizes,errors,localSemantic:true,forecast:outcome},null,2))
- console.log(JSON.stringify({sizes,errors,localSemantic:true,prospectiveForecast:true,originalEstimatePreserved:true}))
+ console.log(JSON.stringify({sizes,errors,localSemantic:true,prospectiveForecast:true,originalEstimatePreserved:true,executionDelta:outcome.result.execution_delta}))
 }finally{await browser.close()}

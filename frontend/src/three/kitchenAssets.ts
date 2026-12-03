@@ -40,12 +40,14 @@ export class KitchenAssets {
       throw new Error('厨房模型几何为空或尺寸无效')
     const bottom = bounds.min.y
     const scale = Math.min(width / Math.max(size.x, .001), height / Math.max(size.y, .001), depth / Math.max(size.z, .001))
-    model.scale.multiplyScalar(scale)
-    bounds.setFromObject(model)
-    model.position.set(-(bounds.min.x + bounds.max.x) / 2, -bounds.min.y, -(bounds.min.z + bounds.max.z) / 2)
+    // Keep authored root transforms intact. Replacing root.position after scaling
+    // offsets translated glTFs from their validated footprint (and from the floor).
+    const pivot = new THREE.Group()
+    pivot.position.set(-(bounds.min.x + bounds.max.x) / 2, -bottom, -(bounds.min.z + bounds.max.z) / 2)
+    pivot.add(model)
     model.traverse(object => { if (object instanceof THREE.Mesh) { object.castShadow = true; object.receiveShadow = true } })
-    const wrapper = new THREE.Group(); wrapper.add(model)
-    wrapper.userData.fittedHeight = bounds.max.y - bounds.min.y
+    const wrapper = new THREE.Group(); wrapper.add(pivot); wrapper.scale.setScalar(scale)
+    wrapper.userData.fittedHeight = size.y * scale
     if (worktopReference !== undefined) wrapper.userData.worktopHeight = (worktopReference-bottom)*scale
     return wrapper
   }

@@ -27,12 +27,49 @@ async function moduleUrl(name){
 async function load(name){return import(await moduleUrl(name))}
 const { displayHeight, SceneMaterials } = await load('sceneMaterials')
 const { createFiretruckEquipment } = await load('firetruckEquipment')
+const { createFallbackVehicle } = await load('vehicleFallback')
+const { fitActorHeight } = await load('actorFit')
 const { supplyHoseCurve, HOSE_RADIUS } = await load('supplyHose')
 const { ROAD_SURFACE_Y } = await load('roadSurface')
 const { BuildingReleaseVisuals } = await load('buildingReleaseVisuals')
 const { indoorPlanFrame } = await load('../domain/indoor-plan')
 const { createResidentialEntry } = await load('residentialEntry')
 const {defaultPopulationProfile,populationIssue}=await load('../domain/population')
+
+test('actor fitting removes imported offsets once and preserves authored proportions',()=>{
+  const body=new THREE.Group()
+  body.position.set(4,2,-3);body.scale.set(2,3,1.5);body.rotation.y=.4
+  const mesh=new THREE.Mesh(new THREE.BoxGeometry(.4,2,.3),new THREE.MeshStandardMaterial())
+  mesh.position.set(.1,1,.2);body.add(mesh)
+  const before=new THREE.Box3().setFromObject(body).getSize(new THREE.Vector3())
+  fitActorHeight(body,1.75)
+  const box=new THREE.Box3().setFromObject(body),size=box.getSize(new THREE.Vector3())
+  assert.ok(Math.abs(size.y-1.75)<1e-6&&Math.abs(box.min.y)<1e-6)
+  assert.ok(Math.abs(box.min.x+box.max.x)<1e-6&&Math.abs(box.min.z+box.max.z)<1e-6)
+  assert.ok(Math.abs(size.x/size.y-before.x/before.y)<1e-6)
+  assert.throws(()=>fitActorHeight(new THREE.Group(),1.75))
+})
+
+test('fallback emergency vehicles retain full size, ground contact and an openable loading compartment',async()=>{
+  const {poseAmbulanceRearDoors}=await load('vehicleModel')
+  for(const firetruck of [true,false]){
+    const {body,length,wheels}=createFallbackVehicle(firetruck)
+    body.updateMatrixWorld(true)
+    const box=new THREE.Box3().setFromObject(body)
+    assert.ok(box.min.y>=-1e-6&&box.min.y<1e-6)
+    assert.ok(box.max.x<=1.225+1e-6&&box.min.x>=-1.225-1e-6)
+    assert.ok(box.max.z<=length/2+1e-6&&box.min.z>=-length/2-1e-6)
+    assert.equal(wheels.length,4)
+    if(firetruck)continue
+    const ray=()=>new THREE.Raycaster(new THREE.Vector3(0,1.15,3.3),new THREE.Vector3(0,0,-1),0,3.5).intersectObject(body,true)
+    assert.ok(ray().length>0,'Closed rear door must remain solid')
+    assert.equal(poseAmbulanceRearDoors(body,1),true)
+    body.updateMatrixWorld(true)
+    assert.equal(ray().length,0,'Opening must reveal free space, not a fallback box')
+    const loadingLane=new THREE.Box3(new THREE.Vector3(-.4,.82,.1),new THREE.Vector3(.4,1.3,3.3))
+    for(const name of ['door-left','door-right'])assert.equal(new THREE.Box3().setFromObject(body.getObjectByName(name)).intersectsBox(loadingLane),false)
+  }
+})
 
 test('member needs can overlap while each count and response parameter stays valid',()=>{
   const profile={...defaultPopulationProfile(8),mobility_count:8,direct_contact_count:8,sleeping_count:8}
@@ -739,6 +776,19 @@ test('floor connections leave owned finishes uncovered and never bridge a descen
   mesh.geometry.dispose();mesh.material.dispose()
 })
 
+test('stair furniture checks include headroom before feet reach the upper landing',()=>{
+  const stairs={kind:'stairs',width_meters:1.2,start:{x:0,y:0,height:0},end:{x:0,y:4,height:3.2}}
+  assert.equal(furnitureFits({x:0,y:2,width:.2,depth:.2},3.2,[stairs]),false)
+  assert.equal(furnitureFits({x:0,y:2,width:.2,depth:.2},5.2,[stairs]),true)
+})
+
+test('entrance cabinet reserves its overhanging top, including narrow adjacent paths',()=>{
+  const zone={x:0,y:0,height:0,width:2.8,depth:.85}
+  const passage={kind:'room',width_meters:.9,start:{x:-.65,y:-2,height:0},end:{x:-.65,y:1,height:0}}
+  const {group}=createResidentialEntry(zone,[passage],{surface:()=>new THREE.MeshStandardMaterial()})
+  assert.equal(group.getObjectByName('entry-shoe-cabinet'),undefined)
+})
+
 test('stair side-entry clearances keep the landing approach free while guarding the flight',()=>{
   const surface=stairSurface(new THREE.Vector3(0,.18,0),new THREE.Vector3(0,3.38,4),1.2)
   const edge={kind:'stairs',width_meters:1.2,start_node_id:'a',end_node_id:'b',start:{x:0,y:0,height:.18},end:{x:0,y:4,height:3.38}}
@@ -746,10 +796,16 @@ test('stair side-entry clearances keep the landing approach free while guarding 
   surface.startLandingClearance=sideEntryClearance(edge,true,paths);surface.endLandingClearance=sideEntryClearance(edge,false,paths)
   assert.equal(sideEntryClearance(edge,true,[edge]),0,'Do not shorten a rail without a connected lateral entrance')
   const flight=createStairFlight(surface);flight.group.updateMatrixWorld(true)
-  const guards=[];flight.group.traverse(object=>{if(object.name==='stair-handrail'||object.name==='stair-guard-post')guards.push(object)})
+  const guards=[];flight.group.traverse(object=>{if(object.isMesh&&/stair-(handrail|guard|side-stringer)/.test(object.name))guards.push(object)})
+  for(const guard of guards){
+    const bounds=new THREE.Box3().setFromObject(guard)
+    assert.ok(bounds.max.x<=-.6+1e-6||bounds.min.x>=.6-1e-6,`${guard.name} must preserve clear width`)
+  }
   for(const [height,z] of [[.18,0],[3.38,4]]){
-    const ray=new THREE.Raycaster(new THREE.Vector3(2,height+.9,z),new THREE.Vector3(-1,0,0),0,2)
-    assert.equal(ray.intersectObjects(guards).length,0,'A lateral corridor must not run through a guard post or rail end')
+    for(const offset of [-.74,0,.74])for(const bodyHeight of [.2,.9,1.7]){
+      const ray=new THREE.Raycaster(new THREE.Vector3(2,height+bodyHeight,z+offset),new THREE.Vector3(-1,0,0),0,2)
+      assert.equal(ray.intersectObjects(guards).length,0,'The full lateral corridor width must clear every guard component')
+    }
   }
   const middle=new THREE.Raycaster(new THREE.Vector3(2,1.78+.95,2),new THREE.Vector3(-1,0,0),0,2)
   assert.ok(middle.intersectObjects(guards).length>0,'The stair flight retains its actual side protection')

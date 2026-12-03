@@ -38,7 +38,7 @@ def freeze_for_review(session, drill_id, identity, payload):
     # Reject impossible explicit object/floor selections before committing a
     # pause for an external model request. Model interpretation cannot make a
     # missing resident or an empty floor valid.
-    if payload.resident_ids or payload.building_id or payload.floors:
+    if payload.resident_ids or payload.building_id or payload.floors or payload.household_ids or payload.priority_household_ids:
         data = operations.snapshot(session, drill)
         interpretation, _, _ = interpret_goal(payload.goal, buildings_for(data), False)
         resolve_scope(data, payload, interpretation)
@@ -55,6 +55,9 @@ def request_fingerprint(payload):
         values.pop('goal_review_fingerprint', None)
     if not values.get('semantic_retrieval'):
         values.pop('semantic_retrieval', None)
+    for field in ('household_ids', 'priority_household_ids'):
+        if not values.get(field):
+            values.pop(field, None)
     return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -112,7 +115,8 @@ def create_run(drill_id: str, payload: GoalCreate, identity: AuthenticatedIdenti
         if not payload.use_model or proposal['status'] != 'awaiting_approval':
             return proposal
         session.rollback()
-        report = recommend(proposal, True)
+        report = recommend(proposal, True, evaluate_schedule=schedule_evaluator(session, drill_id, proposal, identity),
+                           search_task_knowledge=knowledge_evaluator(session, drill_id, proposal, identity))
         return _save_recommendation(session, drill_id, proposal['id'], proposal['revision'], report, identity)
     frozen_data = freeze_for_review(session, drill_id, identity, payload) if payload.pause_for_review else None
     data = frozen_data or operations.snapshot(session, drill)
@@ -123,7 +127,8 @@ def create_run(drill_id: str, payload: GoalCreate, identity: AuthenticatedIdenti
     if not payload.use_model or proposal['status'] != 'awaiting_approval' or not proposal.get('planning'):
         return proposal
     session.rollback()  # Provider calls must never retain a scene or resource lock.
-    report = recommend(proposal, True)
+    report = recommend(proposal, True, evaluate_schedule=schedule_evaluator(session, drill_id, proposal, identity),
+                       search_task_knowledge=knowledge_evaluator(session, drill_id, proposal, identity))
     return _save_recommendation(session, drill_id, proposal['id'], proposal['revision'], report, identity)
 
 
@@ -149,7 +154,23 @@ def _save_recommendation(session, drill_id, run_id, revision, report, identity):
     session.execute(select(AgentRun.id).where(AgentRun.id == run.id).with_for_update())
     session.refresh(run)
     if run.revision == revision and run.status == 'awaiting_approval' and drill.status != 'ended':
+        knowledge = report.pop('knowledge_update', None)
+        generated = report.pop('generated_candidates', [])
+        if generated:
+            data = operations.snapshot(session, drill)
+            if (data['latest_event_sequence'] != report['event_sequence']
+                    or data['elapsed_seconds'] != report['at_seconds']):
+                report = {**run.scope['planning'], 'notice': '模型计算期间现场已变化，未保存新草案；请按当前现场重新比较。'}
+                # Keep the previous report and its citation set together.
+                knowledge = None
+            else:
+                from app.services.agent_draft import check_draft
+                if len(generated) > 2 or any(not check_draft(c, data, run.scope)['valid'] for c in generated):
+                    raise HTTPException(409, '住户重排草案已失效，请重新比较。')
+                run.candidates = [*run.candidates, *generated]
         run.scope = {**run.scope, 'planning': report}
+        if knowledge is not None:
+            run.scope = {**run.scope, 'knowledge': knowledge}
         if report['mode'] == 'model_tools':
             run.planner = 'model_tools'
         if run.scope.get('goal_contract'):
@@ -157,6 +178,59 @@ def _save_recommendation(session, drill_id, run_id, revision, report, identity):
         note(session, run, 'planning_checked', report['notice'], operations.effective_elapsed(drill))
         session.commit()
     return run_payload(session, run, operations.snapshot(session, drill))
+
+
+def schedule_evaluator(session, drill_id, proposal, identity):
+    """Each model calculation re-reads authorization and releases its read transaction."""
+    def evaluate(candidate_id, household_order):
+        try:
+            drill, run = owned_run(session, drill_id, proposal['id'], identity)
+            if run.revision != proposal['revision'] or run.status != 'awaiting_approval':
+                raise ValueError('PLAN_CHANGED：计划版本已变化，请重新比较。')
+            data = operations.snapshot(session, drill)
+            if data['latest_event_sequence'] != proposal['planning']['event_sequence'] or data['elapsed_seconds'] != proposal['planning']['at_seconds']:
+                raise ValueError('SCENE_CHANGED：现场已变化，请暂停并重新比较。')
+            source = next((c for c in run.candidates if c['id'] == candidate_id), None)
+            if source is None:
+                raise ValueError('UNKNOWN_CANDIDATE：候选不属于本次计划。')
+            from app.services.agent_household_schedule import evaluate_order
+            return evaluate_order(session, drill, data, run.scope, source, household_order)
+        finally:
+            session.rollback()
+    return evaluate
+
+
+def knowledge_evaluator(session, drill_id, proposal, identity):
+    """Short retrieval transaction, never held open across the next model call."""
+    def search(request):
+        try:
+            drill, run = owned_run(session, drill_id, proposal['id'], identity)
+            if run.revision != proposal['revision'] or run.status != 'awaiting_approval' or drill.status == 'ended':
+                raise ValueError('PLAN_CHANGED：计划版本或审批状态已变化。')
+            data = operations.snapshot(session, drill)
+            if data['latest_event_sequence'] != proposal['planning']['event_sequence'] or data['elapsed_seconds'] != proposal['planning']['at_seconds']:
+                raise ValueError('SCENE_CHANGED：现场已变化，请暂停并重新比较。')
+            from app.services.agent_knowledge import resolve_target
+            from app.services.knowledge import retrieve
+            from app.services.knowledge_applicability import situation
+            from app.models.domain import Scene
+            target, terms = resolve_target(data, run.scope, request)
+            scene = session.get(Scene, drill.scene_id)
+            parameters = data['simulation'].get('world', {}).get('parameters', {})
+            result = retrieve(session, identity.username, request.query, community_id=scene.community_id,
+                scenario='kitchen_fire' if parameters.get('fire_source_type') == 'kitchen' else 'charging_shed',
+                drill_id=drill.id, semantic=bool(run.scope.get('semantic_retrieval')), limit=3,
+                situation=situation(data, run.scope), context_terms=terms)
+            result.update(target=target, at_seconds=data['elapsed_seconds'], event_sequence=data['latest_event_sequence'])
+            session.commit()
+            return result
+        except HTTPException:
+            session.rollback()
+            raise ValueError('RETRIEVAL_UNAVAILABLE：本次资料访问或检索条件不满足，请保留原方案依据。') from None
+        except Exception:
+            session.rollback()
+            raise
+    return search
 
 
 @operations.serialized_command
@@ -217,7 +291,8 @@ def plan_action(drill_id: str, run_id: str, payload: PlanAction, identity: Authe
     proposal = _apply_plan_action(drill_id, run_id, payload, identity, session)
     if payload.action == 'replan' and payload.use_model and proposal['status'] == 'awaiting_approval' and proposal.get('planning'):
         session.rollback()
-        report = recommend(proposal, True)
+        report = recommend(proposal, True, evaluate_schedule=schedule_evaluator(session, drill_id, proposal, identity),
+                           search_task_knowledge=knowledge_evaluator(session, drill_id, proposal, identity))
         return _save_recommendation(session, drill_id, run_id, proposal['revision'], report, identity)
     return proposal
 

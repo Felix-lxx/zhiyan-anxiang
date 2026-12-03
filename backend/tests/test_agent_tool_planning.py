@@ -68,6 +68,30 @@ def call(name, args=None):
         'function':{'name':name,'arguments':args or {}}}]}
 
 
+def test_model_can_batch_same_snapshot_reads_without_extra_round_trips(monkeypatch):
+    monkeypatch.setattr('app.services.agent_tool_planning.provider_status', lambda _: {'configured': True})
+    reads = [call(name)['tool_calls'][0] for name in ('observe_scene', 'search_knowledge', 'assess_knowledge', 'compare_candidates')]
+    responses = iter([{'role': 'assistant', 'tool_calls': reads}, call('recommend_candidate', {
+        'candidate_id': 'candidate-1', 'explanation': '依据同一版本现场和资料，选择工具确认可执行的安排。', 'citations': ['K1']})])
+    requests = []
+    def model(*args, **kwargs):
+        requests.append(args[0])
+        return next(responses)
+    monkeypatch.setattr('app.services.agent_tool_planning.call_tools', model)
+    result = recommend(proposal(), True)
+    assert result['mode'] == 'model_tools' and len(requests) == 2
+    assert {t['tool'] for t in result['trace']} >= {'observe_scene', 'search_knowledge', 'assess_knowledge', 'compare_candidates'}
+
+
+def test_batch_cannot_mix_read_tools_with_an_action(monkeypatch):
+    monkeypatch.setattr('app.services.agent_tool_planning.provider_status', lambda _: {'configured': True})
+    monkeypatch.setattr('app.services.agent_tool_planning.call_tools', lambda *a, **kw: {
+        'role': 'assistant', 'tool_calls': [call('observe_scene')['tool_calls'][0], call('dispatch_robot')['tool_calls'][0]]})
+    result = recommend(proposal(), True)
+    assert result['mode'] == 'deterministic'
+    assert result['recommended_candidate_id'] == 'candidate-1'
+
+
 def test_model_reads_tools_and_repairs_rejected_candidate_without_executing(monkeypatch):
     monkeypatch.setattr('app.services.agent_tool_planning.provider_status', lambda _: {'configured':True})
     sequence = iter([

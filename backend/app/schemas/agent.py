@@ -12,12 +12,21 @@ class GoalCreate(BaseModel):
     goal: str = Field(min_length=2, max_length=2000)
     building_id: str | None = Field(default=None, max_length=64)
     resident_ids: list[str] = Field(default_factory=list, max_length=1000)
+    household_ids: list[str] = Field(default_factory=list, max_length=100)
+    priority_household_ids: list[str] = Field(default_factory=list, max_length=100)
     priority_assist: bool = True
     robot_broadcast: bool = False
     use_model: bool = False
     floors: list[int] = Field(default_factory=list, max_length=30)
     objective: Literal['balanced', 'low_exposure', 'fast_arrival'] = 'balanced'
     forbidden_exits: list[Literal['north', 'south']] = Field(default_factory=list, max_length=2)
+
+    @field_validator('household_ids', 'priority_household_ids')
+    @classmethod
+    def valid_households(cls, value):
+        if any(not key.strip() or len(key) > 64 for key in value):
+            raise ValueError('请选择有效住户编号。')
+        return list(dict.fromkeys(value))
 
     @field_validator('floors')
     @classmethod

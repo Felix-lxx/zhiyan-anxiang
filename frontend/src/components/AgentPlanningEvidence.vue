@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AgentPlanningReport } from '../domain/agent'
 defineProps<{report:AgentPlanningReport;approved?:boolean}>()
+const emit=defineEmits<{target:[target:{kind:'household'|'task';id:string;label:string}];citation:[id:string]}>()
 </script>
 <template>
   <section class="planning-evidence" aria-label="知识与工具规划记录">
@@ -9,6 +10,22 @@ defineProps<{report:AgentPlanningReport;approved?:boolean}>()
     <p>{{report.explanation||(approved?'方案已由组织者确认；本区保存批准前的工具检查结果。':report.notice)}}</p>
     <p v-if="report.knowledge_assessment?.experience_count">{{report.knowledge_assessment.notice}}</p>
     <p v-if="report.citations?.length" class="planning-evidence__meta">参考 {{report.citations.map(id=>'['+id+']').join('、')}}，原文见本计划参考资料。</p>
+    <details v-if="report.knowledge_searches?.length" class="planning-evidence__searches" open>
+      <summary>责任依据检索 · {{report.knowledge_searches.length}} 次</summary>
+      <ol>
+        <li v-for="search in report.knowledge_searches" :key="search.retrieval_id">
+          <button type="button" class="planning-evidence__target" @click="emit('target',search.target)">{{search.target.kind==='household'?'定位住户':'打开任务'}} · {{search.target.label}}</button>
+          <p>{{search.query}}</p>
+          <p class="planning-evidence__meta">现场 {{search.at_seconds}} 秒 · {{search.method==='hybrid'?'混合检索':'关键词检索'}} · {{new Date(search.retrieved_at).toLocaleString('zh-CN')}}</p>
+          <div v-if="search.citation_ids.length" class="planning-evidence__citations">
+            <button v-for="id in search.citation_ids" :key="id" type="button" @click="emit('citation',id)">查看原文 [{{id}}]</button>
+          </div>
+          <p v-else class="planning-evidence__empty">本次没有命中资料，不能据此声称已有该对象的专业依据。</p>
+          <p class="planning-evidence__meta">{{search.notice}}</p>
+        </li>
+      </ol>
+      <p class="planning-evidence__meta">检索命中不等于原文已证明建议。现场事实、资料依据与工具可行性分别核对，人工回执不能由模型代签。</p>
+    </details>
     <details><summary>查看工具记录 · 事件 {{report.event_sequence}}</summary>
       <p v-if="report.ranking_method" class="planning-evidence__meta">{{report.ranking_method}}</p>
       <ol><li v-for="(item,index) in report.trace" :key="index"><strong>{{item.label}}</strong><span>{{item.status==='rejected'?'校验未通过，已要求修订':'已完成'}}{{item.round?` · 第 ${item.round} 轮`:''}}</span><p>{{item.summary}}</p></li></ol>
@@ -23,4 +40,7 @@ defineProps<{report:AgentPlanningReport;approved?:boolean}>()
 .planning-evidence summary{cursor:pointer;min-height:44px;padding-block:8px;box-sizing:border-box;}
 .planning-evidence ol{padding:0;list-style:none;}.planning-evidence li{padding-block:10px;border-bottom:1px solid var(--border-default);}
 .planning-evidence li>strong,.planning-evidence li>span{display:block;}.planning-evidence__meta,.planning-evidence li>span{color:var(--text-secondary);font-size:14px;}
+.planning-evidence button{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid var(--border-default);border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;}
+.planning-evidence button:hover{background:var(--bg-subtle,rgba(127,160,146,.12));}.planning-evidence button:focus-visible{outline:2px solid currentColor;outline-offset:3px;}
+.planning-evidence__target{width:100%;}.planning-evidence__citations{display:flex;flex-wrap:wrap;gap:8px;}.planning-evidence__empty{border-left:3px solid var(--accent-primary,currentColor);padding-left:12px;}
 </style>

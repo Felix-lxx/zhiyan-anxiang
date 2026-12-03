@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import type { Vehicle } from '../domain/drill'
-import { fitVehicleModel, poseVehicleWheels, poseAmbulanceRearDoors, type VehicleWheel } from './vehicleModel'
+import { fitVehicleModel, poseVehicleWheels, poseAmbulanceRearDoors } from './vehicleModel'
 import { VEHICLE_GROUND_Y } from './roadSurface'
 import { ActorMotion } from './actorMotion'
 import { routeHeading } from './routeHeading'
 import { createFiretruckEquipment } from './firetruckEquipment'
+import { createFallbackVehicle } from './vehicleFallback'
 
 function dispose(root: THREE.Object3D) {
   root.traverse(object => {
@@ -103,26 +104,14 @@ export class VehicleVisuals {
   }
 
   private create(vehicle: Vehicle) {
-    const root = new THREE.Group(), body = new THREE.Group()
+    const root = new THREE.Group()
     root.name = vehicle.id
-    const box = (w: number, h: number, d: number, color: number, x: number, y: number, z: number) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: .65 }))
-      mesh.position.set(x, y, z); mesh.castShadow = true; body.add(mesh)
-    }
-    const firetruck = vehicle.kind === 'firetruck', length = firetruck ? 6.2 : 5.2
-    box(2.1, 1.5, length, firetruck ? 0xb74131 : 0xe8ece3, 0, 1.3, 0)
-    box(1.9, .7, 1.3, 0x294d58, 0, 2, -length / 2 + .8)
-    box(2.13, .2, length - .2, 0xe9dfb8, 0, 1.25, 0)
-    const wheels:VehicleWheel[]=[]
-    for (const side of [-1, 1]) for (const axle of [-1, 1]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(.43, .43, .26, 12), new THREE.MeshStandardMaterial({ color: 0x262c30 }))
-      wheel.rotation.z = Math.PI / 2; wheel.position.set(side * (firetruck?1.09:1.01), .43, axle * length * .3); body.add(wheel)
-      wheels.push({object:wheel,radius:.43,rest:wheel.quaternion.clone(),front:axle<0,rollSign:-1})
-    }
+    const firetruck = vehicle.kind === 'firetruck'
+    const {body,wheels,roofHeight,length} = createFallbackVehicle(firetruck)
     const beacon = new THREE.Mesh(new THREE.BoxGeometry(1.4, .16, .32), new THREE.MeshBasicMaterial({ color: 0x60c8ff, transparent: true }))
-    beacon.position.set(0, 2.5, -length / 2 + 1)
+    beacon.position.set(0, roofHeight+.08, -length / 2 + 1)
     root.add(body, beacon); root.userData.body = body; root.userData.beacon = beacon;root.userData.wheels=wheels;root.userData.assetStatus='loading'
-    if(firetruck){const equipment=createFiretruckEquipment();root.add(equipment.group);root.userData.fireEquipment=equipment}
+    if(firetruck){const equipment=createFiretruckEquipment(roofHeight);root.add(equipment.group);root.userData.fireEquipment=equipment}
     this.register(root)
     return root
   }

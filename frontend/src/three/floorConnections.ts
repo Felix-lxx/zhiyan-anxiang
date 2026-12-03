@@ -9,15 +9,22 @@ export function sideEntryClearance(edge:FloorPassage,atStart:boolean,passages:Fl
   const p=atStart?edge.start:edge.end,id=atStart?edge.start_node_id:edge.end_node_id
   const run=Math.hypot(edge.end.x-edge.start.x,edge.end.y-edge.start.y)
   if(run<.01)return 0
-  const lateral=passages.some(other=>{
-    if(other.kind==='stairs')return false
+  let clearance=0
+  for(const other of passages){
+    if(other.kind==='stairs')continue
     const meetsStart=id?other.start_node_id===id:other.start.x===p.x&&other.start.y===p.y&&other.start.height===p.height
     const meetsEnd=id?other.end_node_id===id:other.end.x===p.x&&other.end.y===p.y&&other.end.height===p.height
-    if(!meetsStart&&!meetsEnd)return false
+    if(!meetsStart&&!meetsEnd)continue
     const next=meetsStart?other.end:other.start,length=Math.hypot(next.x-p.x,next.y-p.y)
-    return Math.abs(next.height-p.height)<.005&&length>.01&&Math.abs((next.x-p.x)*(edge.end.y-edge.start.y)-(next.y-p.y)*(edge.end.x-edge.start.x))/(length*run)>.3
-  })
-  return lateral?.4:0
+    if(Math.abs(next.height-p.height)>=.005||length<=.01)continue
+    const sine=Math.abs((next.x-p.x)*(edge.end.y-edge.start.y)-(next.y-p.y)*(edge.end.x-edge.start.x))/(length*run)
+    if(sine<=.3)continue
+    const cosine=Math.abs((next.x-p.x)*(edge.end.x-edge.start.x)+(next.y-p.y)*(edge.end.y-edge.start.y))/(length*run)
+    // Reserve the complete crossing envelope, not just its centre line. Oblique
+    // approaches need extra run before a guard can safely return to the stair edge.
+    clearance=Math.max(clearance,(Math.max(.64,other.width_meters)/2+(edge.width_meters/2+.06)*cosine)/sine+.04)
+  }
+  return clearance
 }
 
 function strip(a:PlanPoint,b:PlanPoint,width:number):PlanPoint[] {

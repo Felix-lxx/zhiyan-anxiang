@@ -14,6 +14,8 @@ export interface AgentVehicleSupport {
   route_points?:Array<{x:number;y:number;height?:number}>
 }
 export interface AgentCandidate {
+  household_schedule?:HouseholdSchedule|null
+  forecast_schedule?:{method:string;tick_seconds:number;dispatched_groups:number;pending_groups:number;notice:string}|null
   draft_validation?:TaskDraftValidation
   notification_prerequisites?:{waiting:number;notice:string}
   equivalent_rules?:string[]
@@ -25,10 +27,19 @@ export interface AgentCandidate {
   vehicle_support?:AgentVehicleSupport|null
   suppression_notice?:string|null
   release_policy?:{mode:'building_waves'|'conditional_waves'|'immediate';waves:number;requires_active_suppression:boolean;notice:string}
-  schedule_assessment?:{kind:'queue_free_schedule';complete:boolean;estimated_completion_at:number|null;notice:string;waves:Array<{wave:number;building_id:string;release_at:number|null;arrival_at:number|null}>;deadline_risks:Array<{task_id:string;title:string;deadline_at:number;estimated_ready_at:number;delay_seconds:number}>}|null
+  schedule_assessment?:ReleaseScheduleAssessment|null
   assist_resource?:{capacity:number;busy:number;required:number;waves:number|null}
   geometry_issues?:Array<{edge_id:string;name:string;reason:string}>
   metrics:{ north:number;south:number;unreachable:number;arrived:number;exposed:number;queue_seconds:number;score:number;score_delta:number;cumulative_exposure?:number;last_arrival_at?:number|null;all_arrived?:boolean }
+}
+export interface ReleaseScheduleAssessment {
+  kind:'queue_free_schedule'|'bounded_simulation'
+  complete:boolean;estimated_completion_at:number|null;notice:string
+  evaluated_until?:number;budget_exhausted?:boolean;remaining_waves?:number
+  waves:Array<{wave:number;building_id:string|null;building_name?:string;resident_id?:string|null;
+    residents?:number;released?:number;arrived?:number;state?:'arrived'|'moving'|'waiting';reason?:string;
+    release_at:number|null;arrival_at:number|null}>
+  deadline_risks:Array<{task_id:string;title:string;deadline_at:number;estimated_ready_at:number;delay_seconds:number}>
 }
 export interface AgentStepExecution {
   total:number;arrived:number;blocked:number;queued:number;remaining_details:number
@@ -77,7 +88,7 @@ export interface AgentRun {
   created_at_us?:number
   approval_guard?:{can_approve:boolean;needs_replan:boolean;age_seconds:number;reason:string}|null
   id:string; goal:string; status:string; reason:string; revision:number;approved_revision:number|null;selected_candidate:string|null
-  scope:{resident_ids:string[];building_id:string|null;building_name:string;priority_assist:boolean;robot_broadcast?:boolean;vehicle_suppression?:boolean;completion:string;floors?:number[];objective?:string;forbidden_exits?:string[]}
+  scope:{resident_ids:string[];household_ids?:string[];priority_household_ids?:string[];building_id:string|null;building_name:string;priority_assist:boolean;robot_broadcast?:boolean;vehicle_suppression?:boolean;completion:string;floors?:number[];objective?:string;forbidden_exits?:string[]}
   candidates:AgentCandidate[];steps:AgentStep[];planner:string;planner_notice:string;at_seconds:number
   summary:{total:number;arrived:number;counted:number;assisted:number;exposed:number}
   history:Array<{id:string;kind:string;message:string;at_seconds:number}>
@@ -92,9 +103,16 @@ export interface AgentImpact {
 }
 export interface ResponsibilityIssue {id:string;kind:'task'|'resident'|'household'|'rollcall';target_id:string;label:string;reason:string}
 export interface ResponsibilityView {
+  households?:Array<{id:string;label:string;building_id:string|null;floor:number|null;notification_state:string;residents:number;priority:number}>
+  remaining_households?:number
   version:number;at_seconds:number;scope_label?:string
   counts:{households:number;unconfirmed:number;direct_contact:number;assistance:number;blocked:number;uncounted:number;pending_tasks:number;staff_total:number;staff_available:number}
   issues:ResponsibilityIssue[];remaining_issues:number;notice:string
+}
+export interface HouseholdSchedule {
+  origin:'domain_rule'|'confirmed_target'|'model_proposed';baseline_candidate_id?:string
+  household_order:string[];remaining:number;notice:string
+  actions:Array<{step_id:string;household_id:string;label:string;action:string;residents:number;notification_ready:boolean;prioritized:boolean}>
 }
 export interface TaskDraftNode {
   id:string;label:string;kind:string;depends_on:string[];release_after:string[]
@@ -108,6 +126,10 @@ export interface TaskDraftValidation {
   resources:Array<{key:string;label:string;total:number;available:number;max_batch:number;assignments:number;minimum_batches?:number|null}>
 }
 export interface AgentPlanningReport {
+  knowledge_searches?:Array<{
+    query:string;target:{kind:'household'|'task';id:string;label:string};at_seconds:number;event_sequence:number
+    retrieval_id:string;retrieved_at:string;method:string;notice:string;citation_ids:string[];support_notice:string
+  }>
   knowledge_assessment?:import('./knowledge').KnowledgeAssessment
   version:number;at_seconds:number;event_sequence:number;objective:string;objective_label:string
   recommended_candidate_id:string|null;mode:'deterministic'|'model_tools';notice:string;explanation?:string;citations?:string[];ranking_method?:string

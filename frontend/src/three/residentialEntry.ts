@@ -19,7 +19,8 @@ export function createResidentialEntry(zone:FloorRect&{height:number},passages:P
     }
   }
   const cabinet={x:zone.x-zone.width/2+.17,y:zone.y,width:.25,depth:Math.min(.52,zone.depth-.1)}
-  if(furnitureFits(cabinet,zone.height,passages)){
+  const envelope={...cabinet,width:cabinet.width+.035,depth:cabinet.depth+.02}
+  if(cabinet.depth>.05 && furnitureFits(envelope,zone.height,passages)){
     const finish=materials.surface('wood',0x89704f,1,1)
     box('entry-shoe-cabinet',cabinet.width,.78,cabinet.depth,cabinet.x-zone.x,.39,0,finish)
     box('cabinet-top',cabinet.width+.035,.03,cabinet.depth+.02,cabinet.x-zone.x,.795,0,finish)
