@@ -23,6 +23,7 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
     parameters = {**deepcopy(version.parameters), **deepcopy(parameters_override or {})}
     # Preview and an assessment run must freeze the same default contract.
     parameters.setdefault('training_mode', 'assessment')
+    parameters['initial_time_scale'] = float(parameters.get('initial_time_scale') if parameters.get('initial_time_scale') is not None else 1)
     source_object = resolve_fire_source(session, version.community_version_id, parameters)
     parameters["fire_source"] = fire_source_address(source_object, parameters)
     kitchen = parameters.get('fire_source_type') == 'kitchen'
@@ -45,7 +46,7 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
         from app.services.indoor_layout import kitchen_rooms
         floor, side = parameters['fire_floor'], parameters['fire_room']
         room = kitchen_rooms(source, max(.4, float(source.get('properties', {}).get('stair_width', parameters.get('stair_width', 1.2)))))[side]
-        fire_source.update(name=f"{source['name']} · {floor}层{'东' if side == 'east' else '西'}侧厨房",
+        fire_source.update(name=f"{source['name']} · {floor}层{room['label']}",
                            position={'x': room['x'], 'y': room['y'], 'height': round((floor-1)*3.2+.18,4)})
     buildings = [o for o in objects if o["type"] == "building"]
     home = source if kitchen else min(buildings, key=lambda o: math.dist((source["x"], source["y"]), (o["x"], o["y"]))) if buildings else source
@@ -99,6 +100,8 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
     from app.services.training_journey import build_briefing
     from app.services.scoring_reference import build_scoring_reference
     world['scoring_reference'] = build_scoring_reference(world)
+    world['scoring_policy'] = {'version': 5, 'clock': 'simulation_seconds',
+                               'initial_time_scale': parameters.get('initial_time_scale')}
     world['training_briefing'] = build_briefing(world)
     from app.services.model_manifest import freeze_model_manifest
     freeze_model_manifest(world)

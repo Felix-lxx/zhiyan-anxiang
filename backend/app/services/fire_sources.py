@@ -19,15 +19,18 @@ def resolve_fire_source(session: Session, community_version_id: str, parameters:
         if kitchen:
             raise InvalidFireSource('请选择该场景底图中的住宅楼。')
         raise InvalidFireSource("起火点不存在、已删除或不属于该底图的充电棚，请重新选择。")
+    from app.services.map_validation import validate_map_object
+    try:
+        validate_map_object(source.object_type, source.geometry, source.properties)
+    except ValueError as exc:
+        raise InvalidFireSource(str(exc)) from exc
     try:
         floors = int(source.properties.get('floors', 6)) if kitchen else 1
         if kitchen and not 1 <= floors <= 20: raise ValueError()
     except (TypeError, ValueError, AttributeError) as exc:
         raise InvalidFireSource('住宅楼层数据无效，请先在底图修正楼层。') from exc
-    if kitchen and (type(parameters.get('fire_floor')) is not int or not 1 <= parameters['fire_floor'] <= floors or parameters.get('fire_room') not in {'east', 'west'}):
+    if kitchen and (type(parameters.get('fire_floor')) is not int or not 1 <= parameters['fire_floor'] <= floors):
         raise InvalidFireSource('起火楼层或房间无效，请选择该住宅楼实际存在的楼层与厨房。')
-    if kitchen and parameters.get('resident_count',0) > floors*8:
-        raise InvalidFireSource('室内人口超过当前示例户型容量（每层最多8人），请减少人口或选择更多楼层的住宅。')
     geometry = source.geometry if isinstance(source.geometry, dict) else {}
     coordinates = [geometry.get(key) for key in ("x", "y")]
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 100 for value in coordinates):
@@ -39,8 +42,12 @@ def resolve_fire_source(session: Session, community_version_id: str, parameters:
                           float(source.properties.get('stair_width', parameters.get('stair_width', 1.2)))]
             if not all(math.isfinite(value) for value in dimensions):
                 raise ValueError('建筑尺寸必须为有限数值。')
-            kitchen_rooms({'x': coordinates[0], 'y': coordinates[1],
-                           'width': max(2, min(20, dimensions[0])), 'depth': max(2, min(20, dimensions[1]))}, max(.4, dimensions[2]))
+            rooms = kitchen_rooms({'x': coordinates[0], 'y': coordinates[1], 'properties': source.properties,
+                                   'width': dimensions[0], 'depth': dimensions[1]}, dimensions[2])
+            if parameters.get('fire_room') not in rooms:
+                raise ValueError('起火房间不在该住宅房间表中，请重新选择。')
+            if parameters.get('resident_count', 0) > floors * sum(room['capacity'] for room in rooms.values()):
+                raise ValueError('室内人口超过底图房间表容量，请调整人口或房间配置。')
         except (TypeError, ValueError) as exc:
             raise InvalidFireSource(str(exc)) from exc
     return source

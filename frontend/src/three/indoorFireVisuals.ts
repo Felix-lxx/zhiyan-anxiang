@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { IndoorState } from '../domain/indoor'
-import { cutFloor, stairOpenings, furnitureFits, doorPortal, doorWallPanels, type Passage } from './indoorGeometry'
+import { cutFloor, stairOpenings, furnitureFits, doorPortal, doorWallPanels, fireRoomSelection, type Passage } from './indoorGeometry'
 import { createKitchenAssembly } from './kitchenAssembly'
 import { kitchenWindowWall } from './interiorArchitecture'
 import { createGasValve, type GasValveVisual } from './gasValve'
@@ -110,14 +110,14 @@ export class IndoorFireVisuals {
       // Keep the entire annotation above the 2.45 m wall, not intersecting it.
       label.position.set(0,2.53+label.scale.y/2,-zone.depth*.3);kitchen.add(label);this.labels.add(label);this.roomSigns.set(zone.id,sign)
       this.register(kitchen, { zoneId:zone.id, title: zone.name, type: '厨房房间', detail: '房门、人员路径与分区烟气使用同一空间节点。',
-        fireRoom: { floor: zone.floor, room: zone.id.endsWith(':east') ? 'east' : 'west' }, x: zone.x, y: zone.y })
+        fireRoom: fireRoomSelection(zone), x: zone.x, y: zone.y })
       if (layout?.gas_valve && furnitureFits(counter, zone.height, this.passages)) {
         const device=layout.gas_valve,hardware=createGasValve(counter.depth),valve=hardware.group
         valve.position.copy(this.point(device.position.x,device.position.y,device.position.height));layer.add(valve)
         this.valves.set(device.id,hardware)
         this.register(valve,{title:device.label,type:'燃气阀',action:'indoor-device',deviceId:device.id,
           detail:'打开 · 尚未收到有效关闭处置记录。点击进入处置任务。',x:device.position.x,y:device.position.y,
-          fireRoom:{floor:zone.floor,room:zone.id.endsWith(':east')?'east':'west'}})
+          fireRoom:fireRoomSelection(zone)})
       }
     }
     for (const door of this.initial.doors.filter(door => door.floor === floor)) {

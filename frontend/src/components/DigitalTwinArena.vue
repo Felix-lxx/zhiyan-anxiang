@@ -320,6 +320,8 @@ function addBuilding(name: string, x: number, z: number, width: number, depth: n
   const hour = Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0] ?? '20', 10)
   const seed = [...name].reduce((sum,char) => sum + char.charCodeAt(0),0)
   const lod = createApartment(width, depth, floors, seed, hour >= 18 || hour < 6, sceneMaterials)
+  lod.userData.staticBuilding=true
+  if(quality.value==='low'){lod.autoUpdate=false;lod.levels.forEach((level,index)=>level.object.visible=index===lod.levels.length-1)}
   fitStaticFootprint(lod,width,depth)
   lod.position.set(x,0,z); scene.add(lod)
   register(lod, { title: name, type: `${floors} 层老旧住宅`, detail: '点击定位楼栋；使用楼内剖面查看居民与楼梯通行', x:x+50, y:z+50 })
@@ -588,6 +590,10 @@ function applyQuality(): void {
   renderer.shadowMap.enabled=quality.value!=='low'
   let lampCount=0
   scene.traverse(object=>{
+    if(object instanceof THREE.LOD&&object.userData.staticBuilding){
+      object.autoUpdate=quality.value!=='low'
+      if(quality.value==='low')object.levels.forEach((level,index)=>level.object.visible=index===object.levels.length-1)
+    }
     if(object instanceof THREE.DirectionalLight)object.castShadow=quality.value!=='low'
     if(object instanceof THREE.PointLight && object!==fireLight)object.visible=object.userData.indoor?indoorView.value:!indoorView.value&&lampCount++<(quality.value==='high'?10:quality.value==='medium'?5:2)
     if(object instanceof THREE.LOD && object.levels[1] && !object.parent?.userData.actorLod)object.levels[1].distance=object.parent?.userData.limbs ? (quality.value==='high'?32:quality.value==='medium'?22:14) : (quality.value==='high'?150:quality.value==='medium'?100:55)
@@ -1820,7 +1826,7 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
           <p v-else-if="robot.state === 'blocked'">先解除道路封锁，或重新规划路线。</p>
           <span>后续排队 {{ robot.task_queue?.filter(task => task.status === 'queued').length ?? 0 }} 项</span>
         </section>
-        <p v-if="selected.residentId && activeResident?.household_label">{{activeResident.household_label}} · {{activeResident.profile_label}} · {{activeResident.notification_state==='confirmed'?'已回执收到通知':activeResident.notification_state==='sent'?'已覆盖，待确认':'尚未通知'}}</p><dl v-if="selected.residentId && activeResident" class="resident-vitals"><div class="resident-vitals__behavior"><dt>行为</dt><dd>{{ activeResident.behavior ?? '等待指令' }}</dd></div><div v-if="activeResident.walking_speed!==undefined"><dt>基础步速</dt><dd>{{activeResident.walking_speed}} 米/秒</dd></div><div v-if="activeResident.preparation_seconds!==undefined"><dt>通知后准备</dt><dd>{{activeResident.preparation_seconds}} 秒</dd></div><div><dt>烟气暴露</dt><dd>{{ (activeResident.smoke_exposure ?? 0).toFixed(2) }}</dd></div><div><dt>拥堵指数</dt><dd>{{ activeResident.congestion ?? 0 }}</dd></div></dl>
+        <p v-if="selected.residentId && activeResident?.household_label">{{activeResident.household_label}} · {{activeResident.profile_label}} · {{activeResident.notification_state==='confirmed'?'已回执收到通知':activeResident.notification_state==='sent'?'已尝试通知，待确认':'尚未通知'}}</p><dl v-if="selected.residentId && activeResident" class="resident-vitals"><div class="resident-vitals__behavior"><dt>行为</dt><dd>{{ activeResident.behavior ?? '等待指令' }}</dd></div><div v-if="activeResident.walking_speed!==undefined"><dt>基础步速</dt><dd>{{activeResident.walking_speed}} 米/秒</dd></div><div v-if="activeResident.preparation_seconds!==undefined"><dt>通知后准备</dt><dd>{{activeResident.preparation_seconds}} 秒</dd></div><div><dt>烟气暴露</dt><dd>{{ (activeResident.smoke_exposure ?? 0).toFixed(2) }}</dd></div><div><dt>拥堵指数</dt><dd>{{ activeResident.congestion ?? 0 }}</dd></div></dl>
         <button v-if="selected.vehicleId" type="button" @click="emit('dispatchVehicle', selected.vehicleId); selected = null">安排车辆 / 查看行程</button>
         <section v-if="assemblyCounts" class="assembly-attendance" aria-label="集合点到达与核验">
           <dl class="resident-vitals"><div><dt>真实到达</dt><dd>{{ assemblyCounts.arrived }} 人</dd></div><div><dt>已清点</dt><dd>{{ assemblyCounts.counted }} 人</dd></div><div><dt>分配此出口、尚未到达</dt><dd>{{ assemblyCounts.inbound }} 人</dd></div></dl>

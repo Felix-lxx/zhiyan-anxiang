@@ -31,8 +31,8 @@
 
 ## 最新证据
 
-- [全功能检查与缺陷复验](reports/functional-acceptance.md)：2026-12-03全量回归、40个端到端脚本、两案例完整实跑、5174来源修复与社区口语检索对照。
-- [当前交付与验证](reports/current-release.md)：2026-12-02两案例真实时钟实跑、目标与任务草案、流式问答、本地中文语义检索及前向执行预报；分别说明全量、专项、浏览器和外部服务验证范围。
+- [全功能检查与缺陷复验](reports/functional-acceptance.md)：2026-12-11后端全量与失败复验、40个端到端脚本、两案例完整实跑、页面与三维选点修复。
+- [当前交付与验证](reports/current-release.md)：2026-12-11交付摘要、两案例成绩、本地语义检索与预测核对；保留12月10日流式问答专项并区分外部服务证据。
 - [三维材质与资源](reports/model-assets.md)：资源来源、许可及材质落地记录。
 
 界面以[现行设计规范](../DESIGN.md)、[助手职责](scene-assistant/DESIGN.md)及[实际运行证据](reports/current-release.md)为准。旧ImageGen图稿已由真实页面截图替代，不再随当前版本交付。

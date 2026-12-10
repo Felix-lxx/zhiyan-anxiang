@@ -48,16 +48,39 @@ def split_departures(groups, data, routes):
     return ready + waiting, list(gates.values())
 
 
+def capacity_batches(groups, data, routes):
+    """Bound incoming waves before graph compilation; the live gate checks again."""
+    policy = (data['simulation'].get('world', {}).get('community_training') or {}).get('release_policy', {})
+    if policy.get('mode') != 'shared_corridor' or policy.get('version', 1) < 2:
+        return groups
+    edges = {edge['id']: edge for edge in data['simulation'].get('spatial_network', {}).get('edges', [])}
+    result = []
+    for group in groups:
+        capacities = [max(1, int(edges[eid]['capacity_persons'] * policy.get('density_limit', 55) / 100))
+                      for eid in group.get('route_edge_ids', []) if edges.get(eid, {}).get('capacity_persons', 0) > 0]
+        size = min(capacities, default=1)
+        for offset in range(0, len(group['resident_ids']), size):
+            part = deepcopy(group)
+            ids = group['resident_ids'][offset:offset+size]
+            part.update(id=f"{group['id']}-capacity-{offset//size+1}", resident_ids=ids,
+                        label=group['label'].rsplit(' · ', 1)[0] + f' · {len(ids)} 人',
+                        route_edge_ids=sorted({eid for pid in ids for eid in routes[group['exit']][pid].get('route_edge_ids', [])}))
+            result.append(part)
+    return result
+
+
 def notice_state(step, data):
     houses = (data['simulation'].get('community') or {}).get('households', [])
     house = next((house for house in houses if house['id'] == step['household_id']), None)
     if house is None:
         return {'status': 'blocked', 'progress': 0, 'reason': '本场住户身份不匹配，请重新比较计划。'}
     done = house['notification_state'] == 'confirmed'
+    sent = house['notification_state'] == 'sent'
     return {
-        'status': 'completed' if done else 'waiting', 'progress': 1 if done else 0,
+        'status': 'completed' if done else 'waiting', 'progress': 1 if done else .5 if sent else 0,
         'reason': '已取得本户收到回执，后续行动仍需满足通道与资源条件。' if done else
-                  '等待本户收到回执；请电话或派员到户核查，不将广播覆盖当作已收到。',
+                  ('通知已发出，但尚无收到回执；无人应答时记录联系结果并安排核查，不代签收到。' if sent else
+                   '本户尚无通知记录；请先电话或派员到户核查，不将广播覆盖当作已收到。'),
     }
 
 

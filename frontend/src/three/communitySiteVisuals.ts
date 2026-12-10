@@ -14,6 +14,7 @@ export class CommunitySiteVisuals {
   private sources:THREE.Object3D[]=[]
   private controllers=new Set<AbortController>()
   private closed=false
+  private quality:'low'|'medium'|'high'='high'
 
   constructor(input:SiteInput,materials:SceneMaterials,private changed:()=>void) {
     this.group.name='community-site-context'
@@ -86,6 +87,11 @@ export class CommunitySiteVisuals {
         } else if(job.kind==='parking') {
           const model=fitSiteAsset(source,2.35,5.1,1.75,true)
           model.name='parked-community-car';root.add(model)
+          const low=new THREE.Group();low.name='parked-car-low'
+          const bodyMaterial=new THREE.MeshStandardMaterial({color:0x687c79,roughness:.85})
+          const body=new THREE.Mesh(new THREE.BoxGeometry(1.85,.65,4.3),bodyMaterial);body.position.y=.65;low.add(body)
+          const cabin=new THREE.Mesh(new THREE.BoxGeometry(1.65,.65,2.25),bodyMaterial);cabin.position.set(0,1.22,-.15);low.add(cabin)
+          root.add(low)
         } else if(job.kind==='garden') {
           if(index%2 || index>=12)continue
           const model=fitSiteAsset(source,3.3,3.3,5.6)
@@ -100,6 +106,7 @@ export class CommunitySiteVisuals {
         }
       }
       this.group.traverse(object=>{if(object instanceof THREE.Mesh){object.castShadow=true;object.receiveShadow=true}})
+      this.applyQuality()
       this.changed()
       return true
     }))
@@ -107,7 +114,18 @@ export class CommunitySiteVisuals {
       failed:results.filter(r=>r.status==='rejected').length}
   }
 
-  setQuality(quality:'low'|'medium'|'high') {this.details.visible=quality==='high'}
+  setQuality(quality:'low'|'medium'|'high') {this.quality=quality;this.applyQuality()}
+
+  private applyQuality() {
+    this.details.visible=this.quality==='high'
+    let trees=0
+    this.group.traverse(object=>{
+      if(object.name==='community-tree')object.visible=this.quality==='high'||trees++<(this.quality==='medium'?6:2)
+      if(object.name==='parked-community-car')object.visible=this.quality!=='low'
+      if(object.name==='parked-car-low')object.visible=this.quality==='low'
+      if(object instanceof THREE.Mesh)object.castShadow=this.quality==='high'
+    })
+  }
 
   private release(roots:THREE.Object3D[]) {
     const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>()

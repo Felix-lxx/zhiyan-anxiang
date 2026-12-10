@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.domain import MapObjectType
 
@@ -11,6 +11,13 @@ class MapPoint(BaseModel):
 
     x: float = Field(ge=0, le=100)
     y: float = Field(ge=0, le=100)
+
+    @field_validator('x', 'y', mode='before')
+    @classmethod
+    def numeric_coordinate(cls, value):
+        if isinstance(value, bool):
+            raise ValueError('坐标不能是布尔值。')
+        return value
 
 
 class MapObjectCreate(BaseModel):

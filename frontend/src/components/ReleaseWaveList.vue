@@ -14,7 +14,7 @@ const clock=(seconds:number)=>`${String(Math.floor(seconds/60)).padStart(2,'0')}
 <template>
   <section class="release-wave-list" aria-label="楼栋放行与通道条件">
     <h4>楼栋放行进展</h4>
-    <p>{{conditional?'前批行动受理后，按通知、供水、车辆与通道负载持续核对；不必等待前批全员到场。':'逐栋等待前批实际到场，每批再次核对有效喷水。'}}</p>
+    <p>{{conditional?'按本场冻结规则核对前批、通知、供水、车辆和批次容量。前批受理不代表到场，具体等待原因见下方检查。':'逐栋等待前批实际到场，每批再次核对有效喷水。'}}</p>
     <ol class="release-wave-list__waves">
       <li v-for="wave in waves" :key="wave.wave" :data-state="wave.state">
         <header><strong>第 {{wave.wave}} 批 · {{wave.buildings?.map(b=>b.name).join('、')||'本批居民'}}</strong><span>{{labels[wave.state]||wave.state}}</span></header>

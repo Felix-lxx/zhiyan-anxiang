@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import type { ExerciseTask, TaskActionKind } from '../domain/task'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import TaskGuidance from './TaskGuidance.vue'
 import '../exercise.css'
 
 interface TaskAssignee { id: string; name: string; online: boolean }
-const props = defineProps<{ task: ExerciseTask; running: boolean; busy: boolean; readonly?: boolean; director?: boolean; assignees?: TaskAssignee[]; apiBaseUrl?:string;accessToken?:string;drillId?:string;elapsedSeconds?:number;guidanceOpen?:boolean }>()
+const props = defineProps<{ task: ExerciseTask; running: boolean; busy: boolean; readonly?: boolean; director?: boolean; assignees?: TaskAssignee[]; apiBaseUrl?:string;accessToken?:string;drillId?:string;elapsedSeconds?:number;guidanceOpen?:boolean;draftScope?:string }>()
 const emit = defineEmits<{ action: [action: TaskActionKind, evidence: string]; assign: [participantId: string]; locate: []; dispatch: [] }>()
 const evidence = ref('')
+watch([()=>props.task.id,()=>props.draftScope],()=>{
+  try{evidence.value=props.draftScope?localStorage.getItem(`zhiyan_task_draft:${props.draftScope}:${props.task.id}`)??'':''}catch{evidence.value=''}
+},{immediate:true})
+watch(evidence,value=>{try{if(props.draftScope)localStorage.setItem(`zhiyan_task_draft:${props.draftScope}:${props.task.id}`,value)}catch{/* Submission retains the visible text if local storage is unavailable. */}})
 const label = computed(() => props.task.status==='verifying'&&props.task.action_report_required?(props.task.action_reported_at!=null?'待提交核验':'现场操作与报告'):({ waiting: '等待火情确认', pending: '待接收', executing: '前往目标', verifying: '处置与核验', completed: '已完成' }[props.task.status] ?? '历史任务'))
 const urgency = computed(() => props.task.status === 'completed' ? 'done' : props.task.overdue ? 'overdue' : (props.task.remaining_seconds ?? Number.POSITIVE_INFINITY) <= 10 ? 'critical' : (props.task.remaining_seconds ?? Number.POSITIVE_INFINITY) <= 30 ? 'warning' : 'normal')
 const visibleBlockers=computed(()=>(props.task.blockers??[]).filter(reason=>!(props.task.operation?.phase==='working'&&/^处置还需 \d+ 秒$/.test(reason))))

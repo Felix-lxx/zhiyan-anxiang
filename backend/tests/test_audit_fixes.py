@@ -75,7 +75,8 @@ def complete_case(client, headers, root, tick, indoor=False):
     assert choices
     chosen = next((c for c in choices if c['allocation']['rule']=='containment'), choices[0]) if indoor else choices[0]
     call('POST', '/agent/runs/'+run['id']+'/actions', {'action':'approve','revision':run['revision'],'candidate_id':chosen['id']})
-    call('POST', '/participant-actions', {'role':'应急指挥人员','action':'acknowledge','message':'确认火情并启动响应'})
+    for role in {task['responsible_role'] for task in state['tasks']}:
+        call('POST', '/participant-actions', {'role':role,'action':'acknowledge','message':'本责任角色确认火情并启动响应'})
     start = state['elapsed_seconds']
     for at in range(start + 2, start + 650, 3):
         state = tick(at)

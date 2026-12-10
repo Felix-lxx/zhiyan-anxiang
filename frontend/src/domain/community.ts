@@ -3,6 +3,7 @@ export interface TrainingHousehold {
   dwelling_id?:string;unit_number?:number;apartment_number?:string;entrance_node_id?:string;door_id?:string;kitchen_door_id?:string
   resident_ids:string[]; notification_state:'unnotified'|'sent'|'confirmed'
   channels:Array<'broadcast'|'phone'|'knock'>; direct_contact_required:boolean
+  contact_outcome?:'sent'|'no_answer'|'received'|null
   arrived:number; priority:number; profiles:string[]; last_report_at:number|null; evidence:string
   priority_remaining?:number;assistance_pending?:number
   members?:Array<{id:string;label:string;traits:string[];profile_label:string;walking_speed?:number;preparation_seconds?:number;needs_assistance:boolean;status:string}>
@@ -23,6 +24,7 @@ export interface CommunityTraining {
 }
 export interface DutyStaff {id:string;name:string;state:string;resident_id?:string|null;task_id?:string;responsible?:string;activity?:string}
 export interface HouseholdNotice {
+  contact_outcome?:'sent'|'no_answer'|'received'
   action:'household_notified'|'household_confirmed'|'household_visit'|'household_visit_cancel';household_id:string
   channel:'broadcast'|'phone'|'knock';message:string
 }

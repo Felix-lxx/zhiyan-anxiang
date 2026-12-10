@@ -42,6 +42,30 @@ def test_real_stream_parser_handles_fragmented_utf8_and_provider_protocol(monkey
     assert ''.join(v['text'] for k, v in events if k == 'delta') == '现场已核对'
 
 
+@pytest.mark.parametrize('terminal', ['stop', 'done', 'ollama'])
+def test_delta_is_emitted_before_completion_and_terminal_does_not_wait_for_http_close(monkeypatch, terminal):
+    settings = Settings(_env_file=None, assistant_provider='ollama' if terminal == 'ollama' else 'compatible',
+        assistant_model='test', assistant_base_url='https://model.example/v1', assistant_api_key=SecretStr('test-only'))
+    events, closed = [], []
+    first = ('{"message":{"content":"先显示"},"done":false}\n' if terminal == 'ollama'
+             else 'data: {"choices":[{"delta":{"content":"先显示"}}]}\n\n')
+    ending = ('{"message":{},"done":true}\n' if terminal == 'ollama' else 'data: [DONE]\n\n' if terminal == 'done'
+              else 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
+    class Chunks(httpx.SyncByteStream):
+        def __iter__(self):
+            yield first.encode()
+            assert events == [('delta', {'text': '先显示'})], 'Text must be emitted before the next provider packet'
+            yield (ending+'ignored after completion\n').encode()
+            raise AssertionError('The parser must not wait for HTTP EOF after a terminal marker')
+        def close(self):
+            closed.append(True)
+    real_client = httpx.Client
+    monkeypatch.setattr('app.services.assistant_stream.httpx.Client', lambda **kwargs: real_client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=Chunks())), **kwargs))
+    assert stream_model(settings, '现场情况', [], {'residents': []}, lambda k,v: events.append((k,v)), Event()) == '先显示'
+    assert closed
+
+
 def test_offline_stream_saves_once_and_retry_reads_same_final_receipt(exercise):
     client, headers, _, root, *_ = exercise
     body = {'message': '现场情况', 'request_id': 'stream-offline-001', 'conversation_generation': 0}

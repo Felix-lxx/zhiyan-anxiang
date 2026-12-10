@@ -50,6 +50,7 @@ try{
         controller.enqueue(encode('stage',{stage:'knowledge',label:'正在检索适用的已发布资料'}))
         controller.enqueue(encode('stage',{stage:'model',label:'模型正在依据快照与检索资料生成，内容待核对'}))
         controller.enqueue(encode('delta',{text:'当前仍有住户等待收到回执。应先核对责任人与岗位占用，再比较接应安排；此段尚未取得最终回执。'}))
+        window.__appendStream=()=>controller.enqueue(encode('delta',{text:'第二段已经到达，第一段继续保留。'}))
         window.__finishStream=()=>{controller.enqueue(encode('done',{...reply,answer:'流式协议最终回执已收到。[S1]'}));controller.close()}
         options.signal.addEventListener('abort',()=>{window.__streamCancelled=true;controller.error(new DOMException('cancelled','AbortError'))},{once:true})
       }})
@@ -60,6 +61,10 @@ try{
   await assistant.getByRole('button',{name:'离线解读',exact:true}).click()
   const progress=assistant.getByLabel('本次回答进度',{exact:true})
   await progress.waitFor()
+  await progress.getByText(/当前仍有住户等待收到回执/).waitFor()
+  await page.evaluate(()=>window.__appendStream())
+  await progress.getByText(/此段尚未取得最终回执。第二段已经到达，第一段继续保留。/).waitFor()
+  assert.equal(await assistant.locator('.scene-assistant__message[data-role="assistant"]').count(),1,'Partial text is not a completed message')
   const sizes=[]
   for(const [width,height]of [[1440,900],[1366,650],[768,1024],[390,844]]){
     await page.setViewportSize({width,height});await progress.scrollIntoViewIfNeeded()
@@ -73,6 +78,8 @@ try{
   await assistant.getByRole('button',{name:'离线解读',exact:true}).click()
   await progress.waitFor();await page.evaluate(()=>window.__finishStream())
   await assistant.getByText('流式协议最终回执已收到。',{exact:false}).waitFor()
+  await progress.waitFor({state:'hidden'})
+  assert.equal(await assistant.locator('.scene-assistant__message[data-role="assistant"]').count(),2,'Final receipt replaces the draft once')
   assert.equal((await request(root+'/assistant/conversation')).items.length,1,'Browser protocol fixture must not write real exchanges')
   assert.deepEqual(errors,[])
   const report={realApi:{stream:true,mode:'offline',saved:1,reload:true},browserProtocol:{stages:true,partialText:true,cancel:true,finalReceipt:true,sizes},externalModelCalls:0,errors}

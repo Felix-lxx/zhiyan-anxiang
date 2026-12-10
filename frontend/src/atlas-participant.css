@@ -14,3 +14,10 @@
 /* Keep the map key and its location disclaimer in document flow. */
 .atlas-participant .atlas-task-map{display:grid;grid-template-rows:minmax(0,1fr) auto;height:320px}
 .atlas-participant .atlas-task-map>span{position:static;display:block;margin:0;font-size:14px;line-height:1.6;padding:8px 14px;border-radius:0}
+.participant-outbox { display:grid; gap:12px; margin-block:16px; padding:16px; border:1px solid var(--line, #c8d4ce); border-radius:12px; min-width:0; }
+.participant-outbox h2 { margin:0; font-size:18px; }
+.participant-outbox p,.participant-outbox li { font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+.participant-outbox ul { display:grid; gap:12px; padding:0; list-style:none; margin:0; }
+.participant-outbox li { display:grid; gap:8px; }
+.participant-outbox li>div { display:flex; flex-wrap:wrap; gap:8px; }
+.participant-outbox button { min-height:44px; padding:8px 12px; font-size:14px; }

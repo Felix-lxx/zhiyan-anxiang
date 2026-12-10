@@ -15,5 +15,5 @@ export function indoorPlanFrame(zones:IndoorZone[],points:Array<{x:number;y:numb
 export function shortRoomName(zone:IndoorZone) {
   if(zone.id.endsWith(':east')||zone.name.includes('东侧'))return '东侧厨房'
   if(zone.id.endsWith(':west')||zone.name.includes('西侧'))return '西侧厨房'
-  return zone.kind==='stairs'?'楼梯':'房间'
+  return zone.kind==='stairs'?'楼梯':zone.name.split('层').pop()?.trim()||'房间'
 }

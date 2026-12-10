@@ -22,11 +22,15 @@ def assign_residents(runtime, session, drill, payload, identity):
     exit_name = '北门' if payload.exit == 'north' else '南门'
     action_name = '重点护送' if payload.action == 'priority_assist' else '分流疏散'
     before = runtime.simulation(session, drill, events, runtime.elapsed(drill))
+    waiting_ids = set()
+    receipt_gated = bool(world and (world.get('community_training') or {}).get('release_policy', {}).get('version', 1) >= 2)
     if world and world.get('community_training'):
         confirmed = {h['id'] for h in (before.get('community') or {}).get('households', []) if h['notification_state']=='confirmed'}
         waiting = [p['label'] for p in before['residents'] if p['id'] in payload.resident_ids
                    and p.get('household_id') not in confirmed and p['status']!='evacuated']
-        if waiting:
+        waiting_ids = {p['id'] for p in before['residents'] if p['id'] in payload.resident_ids
+                       and p.get('household_id') not in confirmed and p['status'] != 'evacuated'}
+        if waiting and not receipt_gated:
             raise CommandRejected(409, '请先在当前任务中核实住户收到通知：'+'、'.join(waiting[:5]))
     from app.services.agent_claims import manual_takeover, staff_assignments
     origin = session.info.get('command_origin')
@@ -38,6 +42,7 @@ def assign_residents(runtime, session, drill, payload, identity):
         selected = [p for p in before['residents'] if p['id'] in payload.resident_ids and p['status'] != 'evacuated']
         if any(not p['vulnerable'] for p in selected):
             raise CommandRejected(422, '重点护送仅用于重点人员；普通居民请使用分流疏散。')
+        selected = [p for p in selected if p['id'] not in waiting_ids]
         active = {h['resident_id'] for h in before['helpers'] if h['state'] != 'completed'}
         if len(active | {p['id'] for p in selected}) > staff_capacity(world):
             raise CommandRejected(409, '本场可用值守员均有在途任务，请等待护送完成或调整人员安排。')
@@ -57,8 +62,10 @@ def assign_residents(runtime, session, drill, payload, identity):
             if len(points) < 2:
                 raise CommandRejected(409, f"{person['label']} 无法沿当前道路到达{exit_name}，请选择另一出口。")
     event = runtime.append_event(session, drill, 'resident.command', '应急指挥人员',
-        f'已指挥 {len(payload.resident_ids)} 名居民向{exit_name}{action_name}。',
-        {**payload.model_dump(), **({'staff_assignments': bindings} if bindings else {})})
+        f'已记录 {len(payload.resident_ids)} 名居民向{exit_name}{action_name}。' +
+        (f'{len(waiting_ids)} 人单独等待通知回执；未确认的重点人员回执后仍须重新安排接应，不预占岗位。' if waiting_ids else ''),
+        {**payload.model_dump(), **({'staff_assignments': bindings} if bindings else {}),
+         **({'waiting_resident_ids': sorted(waiting_ids)} if waiting_ids else {})})
     if not agent_id:
         # The approved agent candidate already owns a forecast and observation
         # check. Re-running two future worlds for every group delays the next

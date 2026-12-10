@@ -1,4 +1,4 @@
-export interface IndoorZone { id:string; name:string; kind:string; floor:number; x:number; y:number; height:number; width:number; depth:number; smoke_density:number; visibility:number; temperature:number }
+export interface IndoorZone { id:string; room_key?:string; name:string; kind:string; floor:number; x:number; y:number; height:number; width:number; depth:number; smoke_density:number; visibility:number; temperature:number }
 export interface IndoorDoorOccupant { id:string; kind:'resident'|'helper'; label:string; reason:string }
 export interface DoorPortal { x:number; y:number; height:number; width:number; normal_x:number; normal_y:number; clearance_radius:number; wall_depth:number }
 export interface IndoorDoor { id:string; label:string; room_id:string; floor:number; kind?:'kitchen'|'apartment_entry';dwelling_id?:string;state:'open'|'closed'; portal?:DoorPortal; can_close?:boolean; blocked_reason?:string|null; occupants?:IndoorDoorOccupant[] }

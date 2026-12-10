@@ -124,10 +124,14 @@ def score_frozen_world(world: dict[str, Any], history: list[Any], simulation: di
                               "下一分支应比较提前部署消防车或延后受烟羽影响楼栋放行。")
             recommendations = [item for item in recommendations if not item.startswith("烟气与失联控制：")]
             recommendations.insert(0, timing)
-    return {
+    report = {
         "version": 4,
         "total_score": sum(item["score"] for item in details),
         "details": details,
         "metrics": metrics,
         "recommendations": recommendations or ["本轮所有结果指标已达标，可调整扰动重新验证。"],
     }
+    if world.get('scoring_policy', {}).get('version') == 5:
+        from app.services.scoring_policy import apply_policy
+        return apply_policy(report, world, history, simulation)
+    return report

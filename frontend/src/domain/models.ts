@@ -70,6 +70,7 @@ export interface SceneTemplate {
 }
 
 export interface MapObjectSummary {
+  rooms?: Array<{id:string;label:string;capacity:number}>
   id: string
   name: string
   object_type: string

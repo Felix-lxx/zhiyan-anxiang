@@ -58,7 +58,8 @@ def participant_identity(session: Session, drill: DrillSession, token: str | Non
             record.last_seen_at = datetime.now(UTC)
         return {"participant_id": record.id, "role": record.role, "name": record.display_name}
     # Events are audit evidence, never a fallback authentication database.
-    raise HTTPException(403, "参演身份已退出或失效，请重新登记。")
+    raise HTTPException(403, {'code': 'participant_rejoin_required',
+                              'message': '参演身份已退出、失效或不属于本场分支，请用本场邀请重新登记。'})
 
 
 def participant_presence_revision(session: Session, drill_id: str) -> int:
@@ -210,6 +211,9 @@ def leave_participant(drill_id: str, code: str, payload: ParticipantHeartbeat, s
 
 @serialized_command
 def perform_task(session: Session, drill: DrillSession, task_id: str, payload: TaskAction, member: dict) -> dict:
+    from app.services.participant_receipts import receipt_replayed, receipt_fields
+    if receipt_replayed(session, drill, payload, member, task_id):
+        return snapshot(session, drill)
     if drill.status != "running":
         raise HTTPException(409, "只有运行中的场次可以处置任务。")
     advance_engine(session, drill)
@@ -254,7 +258,8 @@ def perform_task(session: Session, drill: DrillSession, task_id: str, payload: T
     staff_id = select_staff(session, drill, data, task, member) if payload.action=='accept' else task.get('staff_id')
     kind = {"accept": "accepted", "arrive": "arrived", "submit": "completed", 'release':'released', 'report':'action_reported'}[payload.action]
     label = {"accept": "已接收", "arrive": "已回执到位", "submit": "核验完成", 'release':'已撤回接收并释放岗位', 'report':'已报告动作完成，等待核验'}[payload.action]
-    append_event(session, drill, f"task.{kind}", member["name"], f"{task['title']}：{label}", {"task_id": task_id, "kind": task["kind"], "staff_id":staff_id, "participant_id": member["participant_id"], "role": member["role"], "evidence": payload.evidence.strip(), "target_object_id": task["target_object_id"]})
+    append_event(session, drill, f"task.{kind}", member["name"], f"{task['title']}：{label}", {"task_id": task_id, "kind": task["kind"], "staff_id":staff_id, "participant_id": member["participant_id"], "role": member["role"], "evidence": payload.evidence.strip(), "target_object_id": task["target_object_id"],
+                 **receipt_fields(payload, member, task_id)})
     commit_changes(session)
     return snapshot(session, drill)
 
@@ -931,7 +936,7 @@ def create_drill(scene_id: str, payload: DrillCreate, identity: AuthenticatedIde
     version = scene.versions[-1]
     drill = DrillSession(scene_id=scene.id, scene_version_id=version.id, name=payload.name, time_scale=payload.time_scale, participants=PARTICIPANTS, status="ready")
     session.add(drill); session.flush()
-    world = capture_world(session, version, {'training_mode': payload.training_mode})
+    world = capture_world(session, version, {'training_mode': payload.training_mode, 'initial_time_scale': payload.time_scale})
     session.add(RobotAgent(drill_session_id=drill.id, x=world["robot_origin"]["x"], y=world["robot_origin"]["y"], route=[]))
     append_event(session, drill, "drill.created", "系统", "场次已创建，地图、人口与任务已冻结。", {"world": world})
     commit_changes(session)
@@ -1304,6 +1309,10 @@ def compare_editable_branch(drill_id: str, identity: AuthenticatedIdentity = Dep
 @serialized_command
 def participant_action(drill_id: str, payload: ParticipantAction, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     drill = require_drill(session, drill_id, identity.username)
+    from app.services.participant_receipts import receipt_replayed
+    member = {'participant_id': 'director:'+identity.username, 'name': identity.username, 'role': payload.role}
+    if receipt_replayed(session, drill, payload, member):
+        return snapshot(session, drill)
     if drill.status != "running":
         raise HTTPException(status_code=409, detail="只有运行中的演练可以提交参演反馈。")
     if payload.role not in {item["role"] for item in drill.participants} - {"演练总控/导演"}:
@@ -1329,6 +1338,8 @@ def append_feedback(session, drill, payload, member):
               'household_confirmed':'住户收到通知回执', 'household_visit':'已派出到户核查',
               'household_visit_cancel':'已请求结束到户核查'}
     fields['reported_by'] = member['participant_id']
+    from app.services.participant_receipts import receipt_fields
+    fields.update(receipt_fields(payload, member))
     append_event(session, drill, 'participant.'+payload.action, member['name'],
                  labels[payload.action]+'：'+payload.message, fields)
 
@@ -1417,6 +1428,9 @@ def public_participant_action(drill_id: str, code: str, payload: ParticipantActi
     member = participant_identity(session, drill, payload.participant_token)
     if member["role"] != payload.role:
         raise HTTPException(403, "不能以其他身份提交反馈。")
+    from app.services.participant_receipts import receipt_replayed
+    if receipt_replayed(session, drill, payload, member):
+        return snapshot(session, drill)
     validate_feedback(session, drill, payload)
     append_feedback(session, drill, payload, member)
     commit_changes(session)

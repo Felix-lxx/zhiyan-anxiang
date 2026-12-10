@@ -250,6 +250,12 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 for pid in payload.get("resident_ids", []):
                     p = by_id.get(pid)
                     if not p or p["status"] == "evacuated": continue
+                    if (world.get('community_training', {}).get('release_policy', {}).get('version', 1) >= 2
+                            and p.get('household_id') and p.get('notification_confirmed_at') is None):
+                        p.update(exit=payload['exit'], forced_exit=True, notification_waiting=True,
+                                 pending_departure_action=payload.get('action', 'evacuate'),
+                                 awaiting_escort=payload.get('action') == 'priority_assist')
+                        continue
                     p.update(exit=payload["exit"], forced_exit=True, awaiting_escort=False, release_at=min(p["release_at"], now))
                     if payload.get("action") == "priority_assist": helper_for(p, "护送员 · "+p["label"], payload.get('staff_assignments', {}).get(pid))
             elif kind == "robot.broadcast_completed":
@@ -278,6 +284,10 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 for p in people:
                     if p.get('household_id') == payload.get('household_id'):
                         p.setdefault('notification_confirmed_at', now)
+                        if p.get('notification_waiting'):
+                            p['notification_waiting'] = False
+                            if p.get('pending_departure_action') == 'evacuate':
+                                p['release_at'] = min(p['release_at'], now)
                 for visitor in helpers.values():
                     if visitor.get('household_id') == payload.get('household_id') and visitor['state']!='completed':
                         if not visitor.get('edge_id'):

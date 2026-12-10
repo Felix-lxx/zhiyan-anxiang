@@ -5,6 +5,14 @@ def preceding_releases(step, steps, data):
     """An accepted departure can unblock a wave; arrival is a separate fact."""
     required = set(step.get('release_after', []))
     receipts = {item['id']: item['status'] for item in data.get('commands', [])}
+    if step.get('release_gate', {}).get('version', 1) >= 2:
+        from app.services.agent_notifications import departure_notified
+        people = {p['id']: p for p in data['simulation'].get('residents', [])}
+        shared = set(step.get('route_edge_ids', []))
+        return [item for item in steps if item['id'] in required
+                and shared.intersection(item.get('route_edge_ids', []))
+                and (item.get('command_id') or departure_notified(item, data))
+                and any(people.get(pid, {}).get('status') != 'evacuated' for pid in item.get('resident_ids', []))]
     return [item for item in steps if item['id'] in required and
             receipts.get(item.get('command_id'), item.get('status')) not in
             {'accepted', 'executing', 'completed', 'paused'}]
@@ -30,7 +38,9 @@ def check_release(step, data, steps):
         '等待：' + '、'.join(s.get('label', s['id']) for s in waiting_dependencies))
     prior = preceding_releases(step, steps, data)
     add('previous', '前批行动', not prior,
-        '前批指令已受理，可并行核对本批通道。' if not prior else f'{len(prior)} 项前批行动尚未下达，不以计划文字代替执行。')
+        ('共享通道的前批已到场或无需等待，继续核对本批容量。' if policy.get('version', 1) >= 2 else
+         '前批指令已受理，可并行核对本批通道。') if not prior else
+        f'{len(prior)} 项前批行动尚未满足释放条件；受理与到场分别核对。')
     water_problem = None
     if step.get('release_condition') == 'active_suppression':
         from app.services.agent_release import suppression_blocker
@@ -62,6 +72,19 @@ def check_release(step, data, steps):
         elif edge.get('density_percent', 0) >= limit:
             congested.append({**target, 'density': edge['density_percent'],
                               'waiting': edge.get('waiting_count', 0)})
+        elif policy.get('version', 1) >= 2 and step.get('kind', 'residents.assign') == 'residents.assign':
+            capacity = edge.get('capacity_persons')
+            incoming = sum(person.get('edge_id') != edge_id for person in selected)
+            occupied = edge.get('live_occupancy', 0)
+            selected_ids = {person['id'] for person in selected}
+            reserved_ids = {pid for other in steps if other['id'] != step['id']
+                            and other.get('command_id') and edge_id in other.get('route_edge_ids', [])
+                            for pid in other.get('resident_ids', []) if pid not in selected_ids and pid in people
+                            and people[pid]['status'] != 'evacuated' and people[pid].get('edge_id') != edge_id}
+            if not isinstance(capacity, (int, float)) or capacity <= 0 or occupied + len(reserved_ids) + incoming > max(1, int(capacity * limit / 100)):
+                congested.append({**target, 'density': edge.get('density_percent', 0),
+                                  'waiting': edge.get('waiting_count', 0), 'incoming': incoming,
+                                  'occupied': occupied, 'reserved': len(reserved_ids), 'capacity': capacity})
     add('route', '通道可达', not blocked,
         f'{len(blocked)} 段原方案通道不可用，请核对并修订。' if blocked else '原方案通道没有封锁或几何冲突。',
         edge_id=blocked[0]['edge_id'] if blocked else None)
@@ -69,7 +92,8 @@ def check_release(step, data, steps):
         f"{reserved[0]['name']}正由应急车辆使用，等待管制解除。" if reserved else '本批路线未被应急车辆独占。',
         edge_id=reserved[0]['edge_id'] if reserved else None)
     add('capacity', '通道负载', not congested,
-        f"{congested[0]['name']}占用 {congested[0]['density']}%，{congested[0]['waiting']} 人等待；放行门槛 {limit}%。"
+        (f"{congested[0]['name']}当前 {congested[0]['occupied']} 人，在途预留 {congested[0]['reserved']} 人，本批待放行 {congested[0]['incoming']} 人，容量 {congested[0]['capacity']} 人；超过 {limit}% 预算或容量未知，请分批或重新比较。"
+         if 'incoming' in congested[0] else f"{congested[0]['name']}占用 {congested[0]['density']}%，{congested[0]['waiting']} 人等待；放行门槛 {limit}%。")
         if congested else f'当前路线占用低于本场 {limit}% 放行门槛。',
         edge_id=congested[0]['edge_id'] if congested else None)
     if step.get('action') == 'priority_assist':
@@ -85,5 +109,5 @@ def check_release(step, data, steps):
     return {'mode': 'shared_corridor', 'at_seconds': data['elapsed_seconds'],
             'state': 'blocked' if blocked or water_problem and ready_dependencies else 'waiting' if failed else 'ready',
             'ready': not failed, 'checks': checks,
-            'reason': (urgent or failed[0])['detail'] if failed else '通道条件满足，可在持续压制下放行；无须等待前批到集合点。',
+            'reason': (urgent or failed[0])['detail'] if failed else '本批通知、前置动作、通道及资源条件已核对，可放行。',
             'route_count': len(step.get('route_edge_ids', [])), 'density_limit': limit}

@@ -17,6 +17,15 @@ async function load(name){
 const {SiteClearance,planCommunitySite}=await load('communitySite')
 const {fitSiteAsset}=await load('siteAssetFit')
 const {uncoveredDeck,createPassageDeck}=await load('passageDeck')
+const {fireRoomSelection}=await load('indoorGeometry')
+
+test('indoor picking preserves configured room identities and legacy east/west rooms',()=>{
+ assert.deepEqual(fireRoomSelection({id:'indoor:home:3:kitchen_3',floor:3,room_key:'kitchen_3'}),{floor:3,room:'kitchen_3'})
+ assert.deepEqual(fireRoomSelection({id:'indoor:home:2:kitchen_north',floor:2}),{floor:2,room:'kitchen_north'})
+ assert.deepEqual(fireRoomSelection({id:'indoor:home:2:east',floor:2}),{floor:2,room:'east'})
+ assert.deepEqual(fireRoomSelection({id:'indoor:home:2:west',floor:2}),{floor:2,room:'west'})
+ assert.deepEqual(fireRoomSelection({id:'historical-zone-id',floor:1,room_key:'unit_101'}),{floor:1,room:'unit_101'})
+})
 
 test('route decks subtract owned floor surfaces instead of rendering coplanar slabs',()=>{
   const start={x:-5,y:0},end={x:5,y:0}

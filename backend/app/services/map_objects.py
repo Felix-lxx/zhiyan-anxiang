@@ -28,6 +28,8 @@ def create_map_object(
     geometry: dict[str, float],
     properties: dict,
 ) -> MapObject:
+    from app.services.map_validation import validate_map_object
+    validate_map_object(object_type, geometry, properties)
     map_object = MapObject(
         community_version_id=community_version_id,
         object_type=object_type,
@@ -58,6 +60,10 @@ def update_map_object(
     geometry: dict[str, float] | None,
     properties: dict | None,
 ) -> MapObject:
+    from app.services.map_validation import validate_map_object
+    validate_map_object(object_type if object_type is not None else map_object.object_type,
+                        geometry if geometry is not None else map_object.geometry,
+                        properties if properties is not None else map_object.properties)
     if object_type is not None:
         map_object.object_type = object_type
     if name is not None:

@@ -54,6 +54,9 @@ def get_map_objects(
         return [serialize_map_object(item) for item in list_map_objects(session, version.id)]
     except HTTPException:
         raise
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(422, str(exc)) from exc
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -81,6 +84,9 @@ def post_map_object(
         return serialize_map_object(map_object)
     except HTTPException:
         raise
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(422, str(exc)) from exc
     except SQLAlchemyError as exc:
         session.rollback()
         raise HTTPException(
@@ -113,6 +119,9 @@ def patch_map_object(
         return serialize_map_object(updated)
     except HTTPException:
         raise
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(422, str(exc)) from exc
     except SQLAlchemyError as exc:
         session.rollback()
         raise HTTPException(

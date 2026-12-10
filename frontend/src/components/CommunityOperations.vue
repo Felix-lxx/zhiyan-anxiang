@@ -11,7 +11,7 @@ watch(()=>props.focusHouseholdId,id=>{
   if(id&&props.community.households.some(h=>h.id===id)){tab.value='households';selection.value=id}
 },{immediate:true})
 const channel=ref<HouseholdNotice['channel']>('phone'),evidence=ref('')
-const stateLabels={unnotified:'待通知',sent:'已覆盖 · 待确认',confirmed:'已确认收到'}
+const stateLabels={unnotified:'待通知',sent:'已尝试通知 · 待确认',confirmed:'已确认收到'}
 const channelLabels={broadcast:'入口广播',phone:'电话联系',knock:'敲门核查'}
 const filtered=computed(()=>props.community.households.filter(h=>(filter.value==='all'||filter.value==='pending'&&h.notification_state!=='confirmed'
   ||filter.value==='direct'&&h.direct_contact_required&&h.notification_state!=='confirmed'
@@ -36,12 +36,17 @@ function dispatchVisit(){
   emit('notice',{action:'household_visit',household_id:selected.value.id,channel:'knock',
     message:`安排值守员前往${selected.value.label}，核查通知接收情况`})
 }
+function noAnswer(){
+  if(!selected.value||!props.running||props.busy||channel.value!=='phone'||!props.canReport)return
+  emit('notice',{action:'household_notified',household_id:selected.value.id,channel:'phone',contact_outcome:'no_answer',
+    message:evidence.value.trim().length>=6?evidence.value.trim():'已拨打本户联系电话，无人应答，需继续核查'})
+}
 </script>
 
 <template>
   <section class="community-operations" aria-label="社区分户通知与夜班岗位">
     <header class="community-operations__heading"><AppIcon name="users"/><div><h2>通知到户，责任到人</h2><p>住户通知、到户核查与夜班岗位协同</p></div></header>
-    <p class="community-operations__summary">{{community.summary.confirmed}} / {{community.summary.total}} 户已确认收到，{{community.summary.awaiting_confirmation}} 户待核实。</p>
+    <p class="community-operations__summary">{{community.summary.confirmed}} / {{community.summary.total}} 户已确认收到，{{community.summary.awaiting_confirmation}} 户已尝试待确认，{{community.summary.unnotified}} 户尚未通知。</p>
     <nav class="community-operations__tabs" aria-label="社区协同分区">
       <button type="button" :aria-pressed="tab==='households'" @click="tab='households'">分户通知</button>
       <button type="button" :aria-pressed="tab==='staff'" @click="tab='staff'">夜班岗位 {{available}}/{{staff?.length??0}}</button>
@@ -55,6 +60,7 @@ function dispatchVisit(){
       <section v-if="selected" class="community-operations__detail" aria-label="选中住户">
         <header><h3>{{selected.label}}</h3><button v-if="canLocate" type="button" @click="emit('locate',selected.resident_ids[0]!)"><AppIcon name="target"/>定位现场</button></header>
         <p>{{stateLabels[selected.notification_state]}}。收到回执后，由总控安排撤离或接应。</p>
+        <p v-if="selected.contact_outcome==='no_answer'" role="status">上次联系无人应答，仍未确认收到。请重试联系或派员核查，不代表家中无人。</p>
         <p v-if="selected.apartment_number">到户目标为 {{selected.apartment_number}} 户入户门外的公共走廊；厨房门与入户门分别核对。</p>
         <ul v-if="selected.members?.length" class="community-operations__members" aria-label="本户成员的通知与接应需求"><li v-for="person in selected.members" :key="person.id"><strong>{{person.label}}</strong><span>{{person.profile_label}}</span><small v-if="person.walking_speed!==undefined">基础步速 {{person.walking_speed}} 米/秒 · 通知后准备 {{person.preparation_seconds}} 秒</small></li></ul>
         <details class="community-operations__context"><summary>住户情况与回执记录</summary><p>{{selected.arrived}} / {{selected.resident_ids.length}} 人到场；{{selected.priority}} 名需重点接应。</p>
@@ -79,6 +85,7 @@ function dispatchVisit(){
         <template v-if="canReport&&running&&selected.notification_state!=='confirmed'">
           <label>本次联系渠道<select v-model="channel"><option value="phone">电话联系</option><option value="knock" :disabled="!knockReady">敲门核查{{knockReady?'':'（等待到户）'}}</option><option value="broadcast">入口广播</option></select></label>
           <label>现场回执<textarea v-model="evidence" rows="3" maxlength="240" placeholder="记录联系过程与结果，至少六个字。未联系到请勿确认收到。"/></label>
+          <button v-if="channel==='phone'" type="button" :disabled="busy" @click="noAnswer">记录电话无人应答</button>
           <div class="community-operations__actions"><button type="button" :disabled="busy||evidence.trim().length<6||channel==='knock'&&!knockReady" @click="submit('household_notified')">记录已发出通知</button><button type="button" :disabled="busy||evidence.trim().length<6||!selected.channels.includes(channel)||selected.direct_contact_required&&channel==='broadcast'||channel==='knock'&&!knockReady" @click="submit('household_confirmed')">记录收到回执</button></div>
           <small>先记录通知，再核实收到。回执是参演人员报告，不是系统自动定位。</small>
         </template>

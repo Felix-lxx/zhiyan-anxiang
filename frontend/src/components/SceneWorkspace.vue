@@ -111,6 +111,14 @@ const activeScene = computed(() => scenes.value.find((scene) => scene.id === sel
 const activeCanRun = computed(() => Boolean(activeScene.value?.capabilities?.can_run))
 const isKitchen = computed(() => activeScene.value?.capabilities?.code === 'kitchen_fire')
 const sourceFloors = computed(() => sceneFireSources.value.find(source=>source.id===parameterForm.value.fire_source_object_id)?.floors ?? 1)
+const sourceRooms = computed(() => sceneFireSources.value.find(source=>source.id===parameterForm.value.fire_source_object_id)?.rooms ?? [])
+watch(sourceRooms, rooms => {
+  if (rooms.length && !rooms.some(room=>room.id===parameterForm.value.fire_room)) {
+    parameterForm.value.fire_room=rooms[0]!.id
+    locationNotice.value=`当前房间不在所选楼栋房间表中，已将草稿选为${rooms[0]!.label}；请核对并保存。`
+    handleParameterChange()
+  }
+})
 const selectedTemplate = computed(() => templates.value.find(template=>template.id===selectedTemplateId.value))
 const canCreateOnMap = computed(() => selectedTemplate.value?.code === 'kitchen_fire' ? hasHousing.value : chargingSheds.value.length > 0)
 const activeVersion = computed(() => activeScene.value ? latestVersion(activeScene.value) : null)
@@ -357,7 +365,7 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
           <p id="fire-source-help">{{isKitchen?'选择楼栋、楼层与厨房，三维自动进入对应楼内剖面。':'可直接点选三维中的高亮充电棚，也可使用此列表选择。'}}预览只试算，已有演练不受影响。</p>
           <template v-if="isKitchen">
             <label for="fire-floor">起火楼层</label><select id="fire-floor" v-model.number="parameterForm.fire_floor"><option v-for="floor in sourceFloors" :key="floor" :value="floor">{{floor}} 层</option></select>
-            <label for="fire-room">起火厨房</label><select id="fire-room" v-model="parameterForm.fire_room"><option value="east">东侧厨房</option><option value="west">西侧厨房</option></select>
+            <label for="fire-room">起火厨房</label><select id="fire-room" v-model="parameterForm.fire_room"><option v-for="room in sourceRooms" :key="room.id" :value="room.id">{{room.label}} · 每层容量 {{room.capacity}} 人</option></select>
             <label for="room-door-state">起火房门初始状态</label><select id="room-door-state" v-model="parameterForm.room_door_state"><option value="open">打开 · 人员可通行、烟气交换较快</option><option value="closed">关闭 · 阻断通行、减少烟气交换</option></select>
             <p>关闭房门会影响房内人员撤离，演练中可在「楼内烟气与门控」查看本层人员并调整房门。</p>
           </template>

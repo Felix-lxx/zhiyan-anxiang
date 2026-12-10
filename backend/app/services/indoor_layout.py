@@ -1,8 +1,15 @@
 """Geometry for newly frozen kitchen worlds, shared by fire and walking nodes."""
 import math
+import re
 
 
 CORRIDOR_CLEAR_WIDTH = 1.5
+
+
+def standing_grid(width, depth):
+    # Leave a 0.30 m body radius at every wall and explicit spacing between bodies.
+    return (min(2, max(1, int((width-.6)//.64)+1)),
+            min(2, max(1, int((depth-.6)//.7)+1)))
 
 
 def door_portal(room: dict, hall: dict, width: float) -> dict:
@@ -30,10 +37,39 @@ def kitchen_rooms(building: dict, stair_width: float = 1.2) -> dict:
     corridor_front = y - CORRIDOR_CLEAR_WIDTH / 2 - .10
     rear_wall = y - depth / 2 + .10
     room_depth = min(depth * .4, corridor_front - rear_wall)
+    configured = building.get('properties', {}).get('room_layout')
+    if configured is not None:
+        if not isinstance(configured, list) or not 1 <= len(configured) <= 12:
+            raise ValueError('房间表必须包含1–12个面向公共走廊的房间。')
+        rooms = {}
+        for item in configured:
+            if not isinstance(item, dict) or not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_-]{0,31}', str(item.get('id', ''))):
+                raise ValueError('房间编号格式无效。')
+            if item['id'] in rooms or not isinstance(item.get('label'), str) or not 1 <= len(item['label'].strip()) <= 60:
+                raise ValueError('房间编号须唯一，名称须为1–60字。')
+            values = [item.get(key) for key in ('x_offset', 'y_offset', 'width', 'depth')]
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in values):
+                raise ValueError('房间位置与尺寸必须为有限数值。')
+            dx, dy, rw, rd = values
+            capacity = item.get('capacity')
+            if type(capacity) is not int or not 1 <= capacity <= 4:
+                raise ValueError('当前房间站位模型支持每间1–4人；请配置更多房间表达更大容量。')
+            columns, rows = standing_grid(rw, rd)
+            if capacity > columns*rows:
+                raise ValueError('房间净尺寸不足以容纳所填容量，请扩大房间或降低容量。')
+            room = dict(x=x+dx, y=y+dy, width=rw, depth=rd, capacity=capacity, label=item['label'].strip())
+            if (rw < 1.2 or rd < 1.12 or room['x']-rw/2 < left or room['x']+rw/2 > right
+                    or room['y']-rd/2 < rear_wall or abs(room['y']+rd/2-corridor_front) > .02):
+                raise ValueError('房间须位于建筑内、避开楼梯且前沿对齐公共走廊，不能穿墙或穿过其他房间。')
+            if any(abs(room['x']-other['x']) < (rw+other['width'])/2+.19 for other in rooms.values()):
+                raise ValueError('房间之间至少保留0.2米墙体间隔。')
+            rooms[item['id']] = room
+        return rooms
     if room_width < 1.2 or room_depth < 1.12:
         raise ValueError('住宅平面过小或楼梯过宽，无法容纳两间厨房及独立通道；请调整建筑宽深或楼梯宽度。')
     rooms = {
-        side: {'x': left + room_width / 2 + index * (room_width + .2),
+        side: {'label': '西侧厨房' if side == 'west' else '东侧厨房', 'capacity': 4,
+               'x': left + room_width / 2 + index * (room_width + .2),
                'y': corridor_front - room_depth / 2, 'width': room_width, 'depth': room_depth}
         for index, side in enumerate(('west', 'east'))
     }
@@ -50,4 +86,7 @@ def kitchen_rooms(building: dict, stair_width: float = 1.2) -> dict:
                 'x': room['x'], 'y': original_front - .425,
                 'width': room_width, 'depth': .85,
             }
+    for room in rooms.values():
+        columns, rows = standing_grid(room['width'], room['depth'])
+        room['capacity'] = min(4, columns*rows)
     return rooms

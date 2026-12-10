@@ -87,10 +87,16 @@ def get_fire_sources(scene_id: str, identity: AuthenticatedIdentity = Depends(ge
     for obj in session.scalars(select(MapObject).where(MapObject.community_version_id == version.community_version_id,
                                                       MapObject.object_type == (MapObjectType.BUILDING if kitchen else MapObjectType.CHARGING_SHED)).order_by(MapObject.created_at)):
         try:
-            resolve_fire_source(session, version.community_version_id, {"fire_source_object_id": obj.id, 'fire_source_type': 'kitchen' if kitchen else 'charging_shed', 'fire_floor': 1, 'fire_room': 'east'})
-        except InvalidFireSource:
+            from app.services.indoor_layout import kitchen_rooms
+            rooms = kitchen_rooms({**obj.geometry, 'properties': obj.properties,
+                                   'width': obj.properties.get('width', 5), 'depth': obj.properties.get('depth', 3)},
+                                  obj.properties.get('stair_width', 1.2)) if kitchen else {}
+            resolve_fire_source(session, version.community_version_id, {"fire_source_object_id": obj.id, 'fire_source_type': 'kitchen' if kitchen else 'charging_shed', 'fire_floor': 1, 'fire_room': next(iter(rooms), 'east')})
+        except (InvalidFireSource, ValueError, TypeError):
             continue
-        result.append({"id": obj.id, "name": obj.name, "object_type": obj.object_type.value, 'floors': max(1, min(20, int(obj.properties.get('floors', 6)))) if kitchen else 1})
+        result.append({"id": obj.id, "name": obj.name, "object_type": obj.object_type.value,
+                       'floors': int(obj.properties.get('floors', 6)) if kitchen else 1,
+                       'rooms': [{'id': key, 'label': room['label'], 'capacity': room['capacity']} for key, room in rooms.items()]})
     return result
 
 

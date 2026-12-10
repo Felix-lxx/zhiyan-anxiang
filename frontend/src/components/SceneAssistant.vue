@@ -39,7 +39,7 @@ function previewPlan(people: AgentAssignment[]) {
 }
 function showSettings() { activeView.value = 'chat'; void toggleHelp('settings') }
 const messages = ref<Message[]>([]), question = ref(''), error = ref(''), pending = ref(false)
-const pendingText=ref(''), pendingStage=ref('正在连接助手'), completedStages=ref<string[]>([])
+const pendingText=ref(''), pendingStage=ref('正在连接助手')
 let streamScrollFrame=0
 function followStream(){
   const view=log.value
@@ -173,7 +173,7 @@ async function revealSource(event: MouseEvent, id: string) {
   source.focus({ preventScroll: true })
 }
 function trapFocus(event: KeyboardEvent) { if (!mobile.value || event.key !== 'Tab') return; const targets = [...(panel.value?.querySelectorAll<HTMLElement>('button:not(:disabled), textarea, input, summary, [tabindex="0"]') ?? [])].filter(e => e.getClientRects().length > 0); const first = targets[0], last = targets[targets.length - 1]; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() } }
-function cancel() { generation++; controller?.abort(); controller = null; pending.value = false;pendingText.value='';completedStages.value=[];cancelAnimationFrame(streamScrollFrame);streamScrollFrame=0 }
+function cancel() { generation++; controller?.abort(); controller = null; pending.value = false;pendingText.value='';cancelAnimationFrame(streamScrollFrame);streamScrollFrame=0 }
 async function clear() {
   if(historyLoading.value||!historyReady.value)return
   cancel();historyLoading.value=true;historyError.value=''
@@ -199,7 +199,7 @@ async function send(text = question.value) {
   const request = ++generation; const requestController = new AbortController(); controller = requestController
   const timeout = window.setTimeout(() => requestController.abort(), 100_000)
   try {
-    pendingText.value='';pendingStage.value='正在连接助手';completedStages.value=[]
+    pendingText.value='';pendingStage.value='正在连接助手'
     let reply:Reply|undefined
     if(provider.value?.streaming){
       const response=await api.postStream(`/drills/${props.drillId}/assistant/stream`,requestBody,{signal:requestController.signal})
@@ -207,7 +207,6 @@ async function send(text = question.value) {
         if(request!==generation)return
         if(event==='stage'&&typeof data.label==='string'){
           pendingStage.value=data.label
-          if(typeof data.stage==='string'&&!completedStages.value.includes(data.stage))completedStages.value.push(data.stage)
         }else if(event==='delta'&&typeof data.text==='string'){
           if(pendingText.value.length+data.text.length>8000)throw new Error('生成内容过长，请缩短问题。')
           pendingText.value+=data.text
@@ -222,7 +221,7 @@ async function send(text = question.value) {
       if(!reply)throw new Error('本次回答未取得最终回执，请重试或重新读取对话。')
     }else reply=await api.post<Reply>(`/drills/${props.drillId}/assistant/chat`, requestBody, { signal: requestController.signal })
     if (request !== generation) return
-    messages.value.push({ role: 'assistant', content: reply.answer, reply });retryRequest=null; await revealReply()
+    messages.value.push({ role: 'assistant', content: reply.answer, reply });retryRequest=null; pending.value=false;pendingText.value='';await revealReply()
   } catch (cause) {
     if (request === generation) { question.value = content; error.value = cause instanceof DOMException && cause.name === 'AbortError' ? '等待已超时，请重试或切换离线解读。' : cause instanceof TypeError ? '暂时无法连接助手服务，请检查后端后重试。' : cause instanceof Error ? cause.message : '发送失败，请重试。' }
   } finally { window.clearTimeout(timeout); if (request === generation) { pending.value = false;pendingText.value='';controller = null; if (!mobile.value && props.open) void nextTick(() => input.value?.focus({ preventScroll: true })) } }
@@ -261,7 +260,7 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
 
 <template>
   <aside v-show="open" ref="panel" class="scene-assistant" :class="{ 'is-compact': compact }" :style="viewportStyle" :role="mobile ? 'dialog' : undefined" :aria-modal="mobile ? true : undefined" aria-label="场景 AI 助手" @keydown="trapFocus" @keydown.esc.stop="confirmClear ? confirmClear = false : emit('close')">
-    <div class="scene-assistant__top"><header class="scene-assistant__header"><div class="scene-assistant__identity"><AppIcon name="brain" :size="25" /><div><h2>安巷指挥助手</h2><p>{{ atSeconds === null ? '实时现场' : '历史 ' + clock(atSeconds) }} · {{ activeView === 'plan' ? '目标计划' : useModel && provider?.configured ? '模型问答' : '离线解读' }}</p></div></div><div><button type="button" aria-label="模型设置" title="模型设置" :aria-expanded="settingsOpen" aria-controls="scene-assistant-settings" @click="showSettings"><AppIcon name="settings" :size="18" /></button><button type="button" :disabled="!messages.length" aria-label="清空本场对话" title="清空本场对话" @click="toggleClear"><AppIcon name="refresh" :size="18" /></button><button type="button" aria-label="关闭 AI 助手" @click="emit('close')"><AppIcon name="close" /></button></div></header><nav class="scene-assistant__views" aria-label="助手工作视图"><button type="button" :aria-pressed="activeView==='chat'" @click="activeView='chat';emit('planPreview',[])"><AppIcon name="brain" :size="18" />场景对话</button><button type="button" :aria-pressed="activeView==='plan'" @click="activeView='plan'"><AppIcon name="route" :size="18" />目标计划</button></nav></div>
+    <div class="scene-assistant__top"><header class="scene-assistant__header"><div class="scene-assistant__identity"><AppIcon name="brain" :size="25" /><div><h2>安巷指挥助手</h2><p>{{ atSeconds === null ? '实时现场' : '历史 ' + clock(atSeconds) }} · {{ activeView === 'plan' ? (configurationLoading ? '目标计划 · 检查能力中' : provider?.configured ? '目标计划 · 模型已配置' : '目标计划 · 离线规划') : useModel && provider?.configured ? '模型问答' : '离线解读' }}</p></div></div><div><button type="button" aria-label="模型设置" title="模型设置" :aria-expanded="settingsOpen" aria-controls="scene-assistant-settings" @click="showSettings"><AppIcon name="settings" :size="18" /></button><button type="button" :disabled="!messages.length" aria-label="清空本场对话" title="清空本场对话" @click="toggleClear"><AppIcon name="refresh" :size="18" /></button><button type="button" aria-label="关闭 AI 助手" @click="emit('close')"><AppIcon name="close" /></button></div></header><nav class="scene-assistant__views" aria-label="助手工作视图"><button type="button" :aria-pressed="activeView==='chat'" @click="activeView='chat';emit('planPreview',[])"><AppIcon name="brain" :size="18" />场景对话</button><button type="button" :aria-pressed="activeView==='plan'" @click="activeView='plan'"><AppIcon name="route" :size="18" />目标计划</button></nav></div>
     <button v-if="atSeconds===null" type="button" class="director-workspace-back" @click="emit('navigate',{kind:'training',label:'返回当前任务'})"><AppIcon name="back" :size="18" />返回当前任务</button>
     <div v-if="mobile && atSeconds===null && ['running','paused'].includes(drillStatus??'')" class="scene-assistant__run-controls">
       <span>{{clock(liveSeconds)}} · {{drillStatus==='paused'?'已暂停':'进行中'}}</span>
@@ -321,9 +320,9 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
         </template>
       </article>
       <section v-if="pending" class="scene-assistant__stream" aria-label="本次回答进度">
-        <p class="scene-assistant__pending" role="status">{{provider?.streaming?pendingStage:useModel?'正在请模型解读本场快照…':'正在读取场景依据…'}}</p>
-        <p v-if="provider?.streaming" class="scene-assistant__notice">已进入 {{completedStages.length}} 个处理阶段；最终回执前的文字为待核对草稿。</p>
-        <p v-if="pendingText" class="scene-assistant__text" aria-live="off">{{pendingText}}</p>
+        <div class="scene-assistant__speaker"><strong>安巷教练</strong><span role="status">{{provider?.streaming?pendingStage:useModel?'正在生成回答…':'正在读取场景依据…'}}</span></div>
+        <p v-if="pendingText" class="scene-assistant__text" aria-live="off">{{pendingText}}<span class="scene-assistant__stream-cursor" aria-hidden="true">▍</span></p>
+        <p class="scene-assistant__notice">{{pendingText?'回答正在逐段生成，可随时停止；完整回答核对后显示引用。':'先核对现场和资料；有新内容时会直接显示。'}}</p>
       </section>
       </div>
       <div v-if="error" class="scene-assistant__error" role="alert"><p>{{ error }}</p><button type="button" :disabled="pending" @click="send(lastQuestion)">重试本次问题</button></div>
@@ -353,4 +352,5 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
 .scene-assistant__history button{min-height:44px;white-space:normal;font-size:14px;}
 .scene-assistant__history p{flex-basis:100%;margin:0;color:#ffbe9c;overflow-wrap:anywhere;}
 .scene-assistant__stream{padding-block:12px;border-top:1px solid #41675b;min-width:0;overflow-wrap:anywhere;}
+.scene-assistant__stream-cursor{display:inline-block;margin-inline-start:3px;color:#cce8ba;}
 </style>

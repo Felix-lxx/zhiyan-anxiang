@@ -14,11 +14,12 @@ from test_exercise_world import exercise  # noqa: F401
 
 
 @pytest.fixture
-def community_run(exercise):
+def community_run(exercise, request):
     client, headers, demo, old_root, _, _, clock, _, _ = exercise
     original = client.get(old_root, headers=headers).json()
     params = {**original['simulation']['world']['parameters'], 'resident_count':8,
-              'community_profile':'night_shift', 'duty_staff_count':2, 'simulation_seed':37}
+              'community_profile':'night_shift', 'duty_staff_count':2, 'simulation_seed':37,
+              **getattr(request, 'param', {})}
     changed = client.patch('/api/v1/scenes/'+demo['scene_id']+'/parameters', headers=headers, json=params)
     assert changed.status_code == 200, changed.text
     with operations.SessionLocal() as db:

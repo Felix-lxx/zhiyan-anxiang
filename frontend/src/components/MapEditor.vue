@@ -83,6 +83,7 @@ const actionNotice = ref('')
 const networkError = ref('')
 const networkNotice = ref('')
 const form = ref({ object_type: 'building' as MapObjectType, name: '', x: 50, y: 50, note: '' })
+const buildingForm=ref({floors:6,width:16,depth:9,stair_width:1.2,rooms:''})
 const nodeForm = ref({ name: '', x: 50, y: 50, is_exit: false })
 const edgeForm = ref({ name: '', start_node_id: '', end_node_id: '', width_meters: 4, status: 'open' as RoadEdgeStatus })
 
@@ -139,11 +140,12 @@ function setTool(tool: CanvasTool): void {
   if (tool === 'place-node') networkNotice.value = '在图上点击确定道路节点位置。'
   if (tool === 'connect') networkNotice.value = '依次点击两个道路节点，预览连线后填写道路参数。'
 }
-function resetObjectForm(): void { form.value = { object_type: placementType.value, name: '', x: 50, y: 50, note: '' }; selectedObjectId.value = null; draftPoint.value = null; actionError.value = '' }
+function resetObjectForm(): void { form.value = { object_type: placementType.value, name: '', x: 50, y: 50, note: '' }; buildingForm.value={floors:6,width:16,depth:9,stair_width:1.2,rooms:''};selectedObjectId.value = null; draftPoint.value = null; actionError.value = '' }
 function resetNodeForm(): void { nodeForm.value = { name: '', x: 50, y: 50, is_exit: false }; selectedNodeId.value = null; draftPoint.value = null; networkError.value = '' }
 function selectObject(mapObject: MapObject): void {
   selectedObjectId.value = mapObject.id; draftPoint.value = null
   form.value = { object_type: mapObject.object_type, name: mapObject.name, x: mapObject.geometry.x, y: mapObject.geometry.y, note: typeof mapObject.properties.note === 'string' ? mapObject.properties.note : '' }
+  buildingForm.value={floors:Number(mapObject.properties.floors??6),width:Number(mapObject.properties.width??5),depth:Number(mapObject.properties.depth??3),stair_width:Number(mapObject.properties.stair_width??1.2),rooms:mapObject.properties.room_layout?JSON.stringify(mapObject.properties.room_layout,null,2):''}
   actionError.value = ''; actionNotice.value = ''
 }
 function selectNode(node: RoadNode): void {
@@ -175,6 +177,13 @@ async function loadNetwork(): Promise<void> {
 function objectPayload(): Record<string, unknown> {
   // The property form edits the note, not the frozen model/fixture metadata.
   const properties = { ...selectedObject.value?.properties }
+  if(form.value.object_type==='building'){
+    const {rooms,...dimensions}=buildingForm.value
+    Object.assign(properties,dimensions)
+    if(rooms.trim()){
+      try{properties.room_layout=JSON.parse(rooms)}catch{throw new Error('房间表JSON格式不正确，请核对括号、引号与逗号。')}
+    }else delete properties.room_layout
+  }
   if (form.value.note.trim()) properties.note = form.value.note.trim()
   else delete properties.note
   return {
@@ -387,6 +396,14 @@ onMounted(async () => { await Promise.all([loadObjects(),loadNetwork()]);await l
             <div class="coordinate-fields"><div><label for="object-x">横坐标 X</label><input id="object-x" v-model.number="form.x" type="number" required min="0" max="100" step="any" /></div><div><label for="object-y">纵坐标 Y</label><input id="object-y" v-model.number="form.y" type="number" required min="0" max="100" step="any" /></div></div>
             <p class="form-hint">坐标可精确输入，也可直接拖动图上对象。</p>
             <label for="object-note">现场备注 <span>可选</span></label><textarea id="object-note" v-model="form.note" rows="3" maxlength="500" placeholder="例如：六层住宅，东侧有疏散楼梯。"></textarea>
+            <details v-if="form.object_type==='building'" class="map-building-properties"><summary>住宅尺寸与房间表</summary>
+              <label>楼层数<input v-model.number="buildingForm.floors" type="number" min="1" max="20" step="1" required/></label>
+              <label>建筑宽度（米）<input v-model.number="buildingForm.width" type="number" min="2" max="20" step="0.1" required/></label>
+              <label>建筑进深（米）<input v-model.number="buildingForm.depth" type="number" min="2" max="20" step="0.1" required/></label>
+              <label>楼梯净宽（米）<input v-model.number="buildingForm.stair_width" type="number" min="0.6" max="3" step="0.1" required/></label>
+              <label>每层房间表（JSON，可留空采用现有双房模板）<textarea v-model="buildingForm.rooms" rows="6" maxlength="16000" spellcheck="false" placeholder='[{"id":"kitchen_a","label":"101户厨房","x_offset":-2.1,"y_offset":-2.35,"width":3.6,"depth":3,"capacity":4}]'/></label>
+              <p>房间位置相对楼栋中心，前沿须对齐公共走廊并避开楼梯；示例适用16×9米建筑。当前支持走廊式、每间1–4人的站位模型，保存时校验净空与总容量。</p>
+            </details>
             <p v-if="actionError" class="message message--error" role="alert">{{ actionError }}</p><p v-if="actionNotice" class="message message--success" role="status">{{ actionNotice }}</p>
             <button class="primary-button" type="submit" :disabled="isSaving || isDeleting || (!selectedObject && !draftPoint)">{{ isSaving ? '正在保存…' : selectedObject ? '保存对象属性' : '确认放置对象' }}</button>
             <button v-if="selectedObject" class="danger-button" type="button" :disabled="isSaving || isDeleting" @click="requestDelete">删除此对象</button>

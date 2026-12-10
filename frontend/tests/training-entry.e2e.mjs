@@ -16,8 +16,20 @@ try {
     assert.ok(response.ok(), `${path}: ${response.status()}`)
     return response.json()
   }
+  async function create(path,data={}) {
+    const response=await context.request.post(api+path,{headers,data})
+    assert.ok(response.ok(),`${path}: ${response.status()}`)
+    return response.json()
+  }
+  // A fresh isolated database may contain only an unfinished community draft.
+  // Prepare an explicit resumable run rather than relying on another test.
+  const prepared=await create('/communities/demo-ready')
+  await create(`/scenes/${prepared.scene_id}/drills`,{name:'入口恢复与刷新检查',training_mode:'teaching'})
   const page = await context.newPage()
   await page.goto(base + '/projects')
+  const communitySelect=page.getByLabel('社区',{exact:true})
+  if(await communitySelect.isVisible())await communitySelect.selectOption(prepared.community.id)
+  await page.getByLabel('更换场景',{exact:true}).selectOption(prepared.scene_id)
   const home = page.locator('.training-home')
   await home.getByText(/进度读取至/).waitFor({ timeout: 30000 })
   await home.getByRole('button', { name: /进入现场 · 查看当前任务|核对简报并进入/ }).click()

@@ -149,7 +149,7 @@ class StagedPreview:
             step['reason'] = '等待：' + '、'.join(s['label'] for s in dependencies if s['status'] != 'completed')
             return False
         if preceding_releases(step, self.steps, data):
-            step['reason'] = '等待前批指令受理。'
+            step['reason'] = '等待前批满足本场冻结的放行条件。'
             return False
         gate = check_release(step, data, self.steps)
         if gate and not gate['ready']:

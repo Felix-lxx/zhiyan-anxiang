@@ -199,6 +199,7 @@ def build_candidates(session, drill, data, scope, run=None):
         if kitchen:
             groups.sort(key=lambda group: (group['action'] != 'priority_assist',
                 floor_order(group['floor']), group['exit']))
+        groups = agent_notifications.capacity_batches(groups, data, routes)
         groups, notice_steps = agent_notifications.split_departures(groups, data, routes)
         from app.services.agent_household_schedule import order_departures, schedule_view
         groups = order_departures(groups, data, scope, routes)
@@ -294,7 +295,7 @@ def build_candidates(session, drill, data, scope, run=None):
                         "release_policy": {'mode': 'conditional_waves' if staged and any(g.get('release_gate') for g in groups) else 'building_waves' if staged else 'immediate',
                             'waves': max((g.get('release_wave', 1) for g in groups), default=0),
                             'requires_active_suppression': staged,
-                            'notice': '按通道条件放行；前批指令受理后持续核对住户、车辆管制及负载，不等待前批全员到集合点。' if staged and any(g.get('release_gate') for g in groups) else '逐栋放行；后一栋等待前栋实际到场，每批核对有效喷水。' if staged else '已确认住户批准后分流；未确认住户等待收到回执，护送仍按岗位容量执行。' if notice_steps else '批准后立即分流；护送仍按岗位容量执行。'},
+                            'notice': '按冻结版本核对前批与通道条件；新场次按本批人数预留容量，共享通道前批到场后再放行，未确认住户单独等待。' if staged and any(g.get('release_gate') for g in groups) else '逐栋放行；后一栋等待前栋实际到场，每批核对有效喷水。' if staged else '已确认住户批准后分流；未确认住户等待收到回执，护送仍按岗位容量执行。' if notice_steps else '批准后立即分流；护送仍按岗位容量执行。'},
                         "schedule_assessment": forecast_schedule if staged else None,
                         "can_apply": release_in_window and not unresolved and (not assist_required or capacity > 0) and (not support or support["can_apply"]) and (not staged or suppression["can_apply"]),
                         "assist_resource": {"capacity": capacity, "busy": busy_staff, "required": assist_required,
@@ -599,7 +600,7 @@ def _advance_run(session, run, identity, controlled):
         if not receipt and step.get('release_after'):
             previous = preceding_releases(step, steps, data)
             if previous:
-                step.update(status='waiting', reason='等待前批行动实际受理：'+'、'.join(s['label'] for s in previous))
+                step.update(status='waiting', reason='等待前批满足通道释放条件：'+'、'.join(s['label'] for s in previous))
                 continue
         needs_departure = step.get('kind')!='residents.assign' or any(
             people[pid]['status']!='evacuated' for pid in step.get('resident_ids', []))

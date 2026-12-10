@@ -128,13 +128,14 @@ class FireSourceCandidateRead(BaseModel):
     name: str
     object_type: Literal['charging_shed', 'building']
     floors: int = 1
+    rooms: list[dict] = Field(default_factory=list)
 
 
 class KitchenParametersUpdate(CommunityTrainingParameters):
     fire_source_type: Literal['kitchen']
     fire_source_object_id: str = Field(min_length=1, max_length=64)
     fire_floor: int = Field(ge=1, le=20)
-    fire_room: Literal['east', 'west']
+    fire_room: str = Field(min_length=1, max_length=32, pattern=r'^[a-zA-Z][a-zA-Z0-9_-]*$')
     room_door_state: Literal['open', 'closed'] = 'open'
     start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     wind_direction: str = Field(min_length=1, max_length=32)

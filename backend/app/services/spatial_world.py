@@ -5,7 +5,7 @@ No surveyed building or life-safety accuracy is implied by this example layout.
 from copy import deepcopy
 import math
 from app.services.navigation_geometry import building_obstacles, outdoor_connector
-from app.services.indoor_layout import kitchen_rooms, CORRIDOR_CLEAR_WIDTH
+from app.services.indoor_layout import kitchen_rooms, CORRIDOR_CLEAR_WIDTH, standing_grid
 
 
 def add_spatial_layout(world: dict, home: dict) -> dict:
@@ -81,11 +81,10 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
             link(hall, landing, "corridor", CORRIDOR_CLEAR_WIDTH)
             link(landing, f"{prefix}:stair:{floor-1}", "stairs", stair_width)
             if room_geometry:
-                for side in ('east', 'west'):
-                    geometry = room_geometry[side]
-                    room_id = node(f'indoor:{active_building}:{floor}:{side}', f"{name} · {floor}层{'东' if side == 'east' else '西'}侧厨房",
+                for side, geometry in room_geometry.items():
+                    room_id = node(f'indoor:{active_building}:{floor}:{side}', f"{name} · {floor}层{geometry['label']}",
                                    geometry['x'], geometry['y'], floor_height(floor), 'room', floor)
-                    nodes[-1].update(width=geometry['width'], depth=geometry['depth'])
+                    nodes[-1].update(width=geometry['width'], depth=geometry['depth'], room_key=side)
                     portal = node(f'{room_id}:entry', f'{name} · {floor}层厨房门前走廊', geometry['x'], y, floor_height(floor), 'corridor', floor)
                     nodes[-1].update(width=.9, depth=max(.3, d*.1))
                     if geometry.get('entrance'):
@@ -114,13 +113,20 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
         for index, person in enumerate(p for p in world["residents"] if p.get("building_id") == active_building):
             floor = max(1, min(floors, person["floor"]))
             if room_geometry:
-                first_side=world['parameters'].get('fire_room','east')
-                side=first_side if (index//floors)%2==0 else ('west' if first_side=='east' else 'east')
+                first_side = world['parameters'].get('fire_room', 'east')
+                preferred = first_side if building.get('properties', {}).get('room_layout') or (index//floors)%2 == 0 else ('west' if first_side == 'east' else 'east')
+                order = sorted(room_geometry, key=lambda key: key != preferred)
+                available = [(level, key) for level in [floor, *[f for f in range(1, floors+1) if f != floor]]
+                             for key in order if room_occupants.get(f'indoor:{active_building}:{level}:{key}', 0) < room_geometry[key]['capacity']]
+                if not available:
+                    raise ValueError('居民超过底图房间容量，请调整配置。')
+                floor, side = available[0]
                 room_id = f"indoor:{active_building}:{floor}:{side}"
                 fixed = next(n for n in nodes if n['id'] == room_id)
                 slot=room_occupants.get(room_id,0);room_occupants[room_id]=slot+1
-                px = fixed['x'] + ((-.64, 0, .64)[slot % 3] if room_geometry[side].get('entrance') else (-.32 if slot%2==0 else .32))
-                py = fixed['y'] + .15 + .45*((slot//3) % 2) if room_geometry[side].get('entrance') else fixed['y']+(.35 if slot//2==0 else -.35)
+                columns, rows = standing_grid(fixed['width'], fixed['depth'])
+                px = fixed['x'] + (slot % columns-(columns-1)/2)*.64
+                py = fixed['y'] + ((rows-1)/2-slot//columns)*.7
                 berth=node(f"room-berth:{person['id']}",fixed['name']+' · '+person['label'],px,py,floor_height(floor),'room_berth',floor)
                 nodes[-1]['zone_id']=room_id
                 link(berth,room_id,'room',.9)

@@ -11,9 +11,10 @@ def freeze_model_manifest(world):
         'orchestration': 'notice_gates_v1' if community.get('version', 0) >= 4 else 'commands_v1',
         'height_coordinates': world.get('spatial_units', {}).get('height_mode', 'schematic'),
         'indoor_geometry': indoor.get('geometry_revision'),
+        'room_configuration': 1 if world.get('parameters', {}).get('fire_source_type') == 'kitchen' else None,
         'kitchen_equipment': indoor.get('equipment_layout_version'),
         'residential_units': (world.get('residential_units') or {}).get('version'),
-        'scoring': 4,
+        'scoring': world.get('scoring_policy', {}).get('version', 4),
         'task_workflow': 'action_report_v2' if world.get('task_workflow_version', 1) >= 2 else 'receipt_v1',
     }
 

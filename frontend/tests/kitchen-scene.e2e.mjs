@@ -15,14 +15,21 @@ const browser=await playwright.chromium.launch({headless:true,...(process.env.QA
 const output=resolve('../output/playwright/kitchen-scene');mkdirSync(output,{recursive:true})
 try{
  const page=await browser.newPage();await page.emulateMedia({reducedMotion:'reduce'});const errors=[];page.on('pageerror',error=>errors.push(error.message))
- let saved={...kitchenDefaults},writes=0
+ let saved={...kitchenDefaults},writes=0,customRoom=false
+ function preview(parameters){
+  if(!customRoom)return kitchenPreview(parameters)
+  const result=JSON.parse(JSON.stringify(kitchenPreview({...parameters,fire_room:parameters.fire_room==='kitchen_north'?'east':parameters.fire_room})).replaceAll(':east',':kitchen_north'))
+  result.simulation.world.parameters={...parameters}
+  return result
+ }
  const scene=()=>({id:'kitchen-scene',name:'厨房案例 · 布局验收',status:'draft',capabilities:kitchenCapabilities,versions:[{version_number:1,parameters:saved}]})
  await page.route('**/__scenario_layout__/**',route=>{
   const path=new URL(route.request().url()).pathname
   if(path.endsWith('/scene-templates'))return route.fulfill({json:[{id:'kitchen',code:'kitchen_fire',name:'住宅厨房火灾',description:'厨房室内案例',defaults:{},capabilities:kitchenCapabilities}]})
   if(path.endsWith('/scenes'))return route.fulfill({json:[scene()]})
-  if(path.endsWith('/map-objects')||path.endsWith('/fire-sources'))return route.fulfill({json:[{id:'home',name:'示例住宅楼',object_type:'building',floors:4}]})
-  if(path.endsWith('/preview'))return route.fulfill({json:kitchenPreview(route.request().method()==='POST'?route.request().postDataJSON():saved)})
+  if(path.endsWith('/map-objects')||path.endsWith('/fire-sources'))return route.fulfill({json:[{id:'home',name:'示例住宅楼',object_type:'building',floors:4,
+    rooms:[{id:customRoom?'kitchen_north':'east',label:customRoom?'北侧厨房':'东侧厨房',capacity:4},{id:'west',label:'西侧厨房',capacity:4}]}]})
+  if(path.endsWith('/preview'))return route.fulfill({json:preview(route.request().method()==='POST'?route.request().postDataJSON():saved)})
   if(path.endsWith('/parameters')){saved=route.request().postDataJSON();writes++;return route.fulfill({json:scene()})}
   return route.fulfill({status:404,json:{detail:'Fixture route not defined'}})
  })
@@ -72,5 +79,21 @@ try{
   await page.getByRole('button',{name:'返回室内现场'}).click()
   await panel.waitFor()
  }
- assert.deepEqual(errors,[]);console.log(JSON.stringify({writes,checks:['厨房楼层房间配置','保存恢复','真实三维厨房与分区渲染','门控面板状态交互','桌面短屏手机布局'],errors,output},null,2))
+ customRoom=true;saved={...kitchenDefaults,fire_floor:3,fire_room:'west'}
+ await page.setViewportSize({width:1440,height:900});await page.goto(base+'/tests/scenario-preparation.html?scene=kitchen-scene&preparation=2')
+ await page.getByLabel('起火厨房',{exact:true}).selectOption('west')
+ const customCanvas=page.locator('.scene-live-preview canvas').last();await customCanvas.scrollIntoViewIfNeeded()
+ const customBounds=await customCanvas.boundingBox(),elevation=3*3.2-3.02
+ const customCamera=new PerspectiveCamera(48,customBounds.width/customBounds.height,.1,400)
+ customCamera.position.copy(indoorCameraOffset(16,10,customCamera.aspect)).add(new Vector3(0,elevation,0));customCamera.lookAt(0,elevation,0);customCamera.updateMatrixWorld()
+ const north=preview(saved).simulation.environment.indoor.zones.find(zone=>zone.id===`indoor:home:3:kitchen_north`)
+ const customPoint=new Vector3(north.x-50,elevation+.03,north.y-50).project(customCamera)
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+ await page.mouse.click(customBounds.x+(customPoint.x+1)*customBounds.width/2,customBounds.y+(1-customPoint.y)*customBounds.height/2)
+ await page.waitForFunction(()=>document.querySelector('#fire-room')?.value==='kitchen_north')
+ await page.getByRole('button',{name:'保存场景参数',exact:true}).click()
+ await page.getByText('参数已保存，新场次将冻结此火点。',{exact:true}).waitFor()
+ assert.equal(saved.fire_room,'kitchen_north')
+ await page.screenshot({path:resolve(output,'custom-room-picking.png'),fullPage:true})
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({writes,checks:['厨房楼层房间配置','保存恢复','真实三维厨房与分区渲染','门控面板状态交互','桌面短屏手机布局','自定义房间三维点击保留编号'],errors,output},null,2))
 }finally{await browser.close()}

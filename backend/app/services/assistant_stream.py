@@ -71,9 +71,16 @@ def stream_model(settings, question, history, context, emit, cancelled):
                 while '\n' in buffer:
                     value, buffer = buffer.split('\n', 1)
                     line(value)
-            buffer += decoder.decode(b'', final=True)
-            if buffer.strip():
-                line(buffer)
+                    if complete:
+                        break
+                if complete:
+                    # The provider's terminal marker completes the answer even
+                    # when its HTTP connection stays open. Do not wait for EOF.
+                    break
+            if not complete:
+                buffer += decoder.decode(b'', final=True)
+                if buffer.strip():
+                    line(buffer)
     if cancelled.is_set():
         raise StreamCancelled()
     if not complete or not text.strip():

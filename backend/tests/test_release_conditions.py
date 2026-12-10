@@ -128,10 +128,10 @@ def test_acceptance_dependencies_are_validated_for_missing_nodes_and_cycles(step
     with pytest.raises(ValueError): validate_graph(steps)
 
 
-def test_new_world_freezes_policy_and_releases_before_previous_assembly(community_run):
+def test_new_world_freezes_capacity_policy_and_releases_only_after_shared_batch_arrives(community_run):
     client,headers,root,data,tick,clock,_ = community_run
     policy = data['simulation']['world']['community_training']['release_policy']
-    assert policy == {'mode':'shared_corridor','density_limit':55,'version':1}
+    assert policy == {'mode':'shared_corridor','density_limit':55,'version':2}
     selected = {}
     for p in data['simulation']['residents']:
         if not p['vulnerable']: selected.setdefault(p['building_id'],p['id'])
@@ -158,8 +158,8 @@ def test_new_world_freezes_policy_and_releases_before_previous_assembly(communit
     first_wave = next(g for g in candidate['groups'] if g.get('release_wave')==1)
     second_wave = next(g for g in candidate['groups'] if g.get('release_wave')==2)
     tick(clock['t']+candidate['vehicle_support']['duration_seconds']+2)
-    for _ in range(8):
-        data = tick(clock['t']+5)
+    for _ in range(20):
+        data = tick(clock['t']+15)
         with operations.SessionLocal() as db:
             record = db.get(AgentRun,run['id'])
             advance_run(db,record,SimpleNamespace(username='admin'))
@@ -169,9 +169,10 @@ def test_new_world_freezes_policy_and_releases_before_previous_assembly(communit
         second = next(s for s in live['steps'] if s['id']==second_wave['id'])
         if second['status'] in {'accepted','executing','completed'}:
             first = next(s for s in live['steps'] if s['id']==first_wave['id'])
-            assert first['status']!='completed'
+            if set(first.get('route_edge_ids', [])).intersection(second.get('route_edge_ids', [])):
+                assert all(p['status']=='evacuated' for p in data['simulation']['residents'] if p['id'] in first['resident_ids'])
             break
     else:
-        pytest.fail('Second wave did not release while the first was still en route: '+live['reason'])
+        pytest.fail('Second wave did not release after checking shared batch arrival: '+live['reason'])
     restored = client.get(root,headers=headers).json()
     assert restored['simulation']['world']['community_training']['release_policy']==policy

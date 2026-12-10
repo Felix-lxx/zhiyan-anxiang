@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScoreBasis from './ScoreBasis.vue'
 import { computed, ref } from 'vue'
 import type { CommandReceipt, Score } from '../domain/drill'
 import AppIcon from './AppIcon.vue'
@@ -41,7 +42,7 @@ const time = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2
       </li>
     </ol>
     <button v-if="filtered.length > 4" type="button" class="execution-feedback__more" :aria-expanded="showAll" @click="showAll = !showAll">{{ showAll ? '收起指令' : `展开其余 ${filtered.length - 4} 条指令` }}</button>
-    <div class="execution-feedback__score"><h4>当前评分 {{ score.total_score }}/100</h4><p v-for="item in incomplete" :key="item.name"><strong>{{ item.name }} · {{ item.score }}/{{ item.max_score }}</strong><span>{{ item.evidence }}</span></p><small>人员到达、任务核验和清点后继续更新。行程估计不含后续排队与新扰动。</small></div>
+    <div class="execution-feedback__score"><h4>当前评分 {{ score.total_score }}/100</h4><ScoreBasis :score="score"/><p v-for="item in incomplete" :key="item.name"><strong>{{ item.name }} · {{ item.score }}/{{ item.max_score }}</strong><span>{{ item.evidence }}</span></p><small>人员到达、任务核验和清点后继续更新。行程估计不含后续排队与新扰动。</small></div>
   </section>
 </template>
 

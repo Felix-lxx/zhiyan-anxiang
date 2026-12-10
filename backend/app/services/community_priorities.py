@@ -1,4 +1,5 @@
 """Bounded, read-only responsibility gaps from the authoritative scene projection."""
+import math
 
 
 def responsibility_view(data, resident_ids=None):
@@ -32,7 +33,17 @@ def responsibility_view(data, resident_ids=None):
     for person in blocked:
         issues.append({'id': 'blocked:' + person['id'], 'kind': 'resident', 'target_id': person['id'],
                        'label': person.get('label', person['id']), 'reason': '人员或路线待核查，不能自动记为安全到场'})
-    for house in sorted(unconfirmed, key=lambda h: (not h.get('direct_contact_required'), h.get('label', ''))):
+    by_id = {person['id']: person for person in people}
+    origin = simulation.get('world', {}).get('robot_origin', {})
+    anchors = [person['origin'] for person in available if person.get('origin')] or [origin]
+    def notice_priority(house):
+        members = [by_id[pid] for pid in house.get('resident_ids', []) if pid in by_id]
+        return (not house.get('direct_contact_required'),
+                -sum(bool(p.get('vulnerable')) for p in members),
+                -max((p.get('floor', house.get('floor', 0)) for p in members), default=house.get('floor', 0)),
+                min((math.hypot(p.get('x', 0)-anchor.get('x', 0), p.get('y', 0)-anchor.get('y', 0))
+                     for p in members for anchor in anchors), default=float('inf')), house['id'])
+    for house in sorted(unconfirmed, key=notice_priority):
         issues.append({'id': 'notice:' + house['id'], 'kind': 'household', 'target_id': house['id'],
                        'label': house.get('label', house['id']),
                        'reason': '需直接联系，广播覆盖不能代替收到回执' if house.get('direct_contact_required') else

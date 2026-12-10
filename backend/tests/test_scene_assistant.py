@@ -6,6 +6,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from test_exercise_world import exercise
+from test_community_training import community_run
 from app.api.routes import assistant, operations
 from app.api.routes.auth import AuthenticatedIdentity, get_current_identity
 from app.core.config import Settings
@@ -28,6 +29,63 @@ def test_context_is_real_and_chat_does_not_write(exercise):
     with operations.SessionLocal() as db:
         assert list(db.scalars(select(DrillEvent.id))) == before
     assert 'token_hash' not in json.dumps(response) and 'participant_token' not in json.dumps(response)
+
+
+def test_household_receipts_are_unknown_without_community_records(exercise):
+    client, headers, _, root, *_ = exercise
+    response = client.post(root + '/assistant/chat', headers=headers,
+                           json={'message': '广播、住户通知回执和清点有什么区别？'})
+    assert response.status_code == 200, response.text
+    reply = response.json()
+    snapshot = client.get(root, headers=headers).json()
+    assert scene_assistant.build_context(snapshot, '场景', False)['community'] is None
+    assert not any(source['id'] == 'S20' for source in reply['sources'])
+    rules = next(source for source in reply['sources'] if source['id'] == 'S11')
+    assert '本场未提供逐户收到通知记录' in rules['detail']
+    assert '责任人接收任务' in reply['answer'] and '[S11]' in reply['answer']
+    assert '不能据任务接收或到位推断' in reply['answer']
+
+
+def test_household_answer_uses_real_notice_states_and_valid_navigation(community_run):
+    client, headers, root, data, *_ = community_run
+    house = data['simulation']['community']['households'][0]
+    posted = client.post(root + '/participant-actions', headers=headers, json={
+        'role': '物业/网格员', 'action': 'household_notified', 'channel': 'phone',
+        'household_id': house['id'], 'message': '已发通知，等待该户反馈收到',
+    })
+    assert posted.status_code == 200, posted.text
+    before = client.get(root, headers=headers).json()
+    summary = before['simulation']['community']['summary']
+    assert summary['unnotified'] > 0 and summary['awaiting_confirmation'] > 0
+    reply = client.post(root + '/assistant/chat', headers=headers,
+                        json={'message': '哪户尚未确认收到通知？'})
+    assert reply.status_code == 200, reply.text
+    result = reply.json()
+    assert f"{summary['unnotified']} 户尚无通知记录" in result['answer']
+    assert f"{summary['awaiting_confirmation']} 户已发通知待确认" in result['answer']
+    assert result['actions'] == [{'kind': 'households', 'label': '核实住户通知'}]
+    assert '责任人接收任务' in result['answer'] and '[S11]' in result['answer']
+    after = client.get(root, headers=headers).json()
+    assert after['simulation']['community']['summary'] == summary
+    assert after['events'] == before['events']
+
+
+@pytest.mark.parametrize('stream', [False, True])
+def test_both_model_paths_receive_receipt_rules(stream):
+    context = scene_assistant.build_context({
+        'id': 'test', 'name': '演练', 'status': 'ready', 'elapsed_seconds': 0,
+        'engine_version': 3, 'simulation': {'residents': []},
+    }, '场景', False)
+    _, _, body = scene_assistant.model_request(Settings(
+        _env_file=None, assistant_provider='compatible', assistant_base_url='https://model.example/v1',
+        assistant_model='test', assistant_api_key=SecretStr('test-only'),
+    ), '住户通知回执是什么？', [], context, stream=stream)
+    assert body['stream'] is stream
+    assert scene_assistant.RECEIPT_RULES in body['messages'][0]['content']
+    assert '任务依据 [S3] 不能证明住户收到通知' in body['messages'][0]['content']
+    snapshot = json.loads(body['messages'][-1]['content'].split('\n', 1)[1].split('\n\n我的问题：', 1)[0])
+    assert snapshot['community'] is None
+    assert any(source['id'] == 'S11' for source in snapshot['sources'])
 
 
 def test_selected_scene_object_becomes_grounded_assistant_context(exercise):

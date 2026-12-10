@@ -42,7 +42,14 @@ try{
  const candidate=plan.candidates.find(c=>c.vehicle_support);assert.ok(candidate?.can_apply,JSON.stringify(plan.candidates))
  assert.equal(candidate.schedule_assessment.kind,'bounded_simulation')
  assert.equal(candidate.schedule_assessment.waves.length,2)
- assert.equal(candidate.schedule_assessment.dispatched_groups,2)
+ const assessment=candidate.schedule_assessment
+ assert.ok(assessment.dispatched_groups>=1&&assessment.dispatched_groups<=2)
+ assert.equal(assessment.dispatched_groups+assessment.pending_groups,2)
+ if(assessment.pending_groups){
+  assert.equal(assessment.complete,false)
+  assert.equal(assessment.estimated_completion_at,null)
+  assert.ok(assessment.waves.some(w=>w.state==='waiting'&&w.reason),'Uncovered later waves must retain their wait reason')
+ }
  await page.goto(`${base}/communities/${community.id}/operations?scene=${scene.id}&drill=${drill.id}`)
  await page.locator('[data-director-action="assistant"]').click()
  const assistant=page.getByLabel('场景 AI 助手',{exact:true})

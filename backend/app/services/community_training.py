@@ -17,6 +17,7 @@ def freeze_community(world):
     houses, buildings = {}, {b['id']: b for b in world['objects']}
     dwellings = {item['kitchen_zone_id']: item
                  for item in (world.get('residential_units') or {}).get('dwellings', [])}
+    zone_names = {node['id']: node['name'] for node in world.get('spatial_network', {}).get('nodes', [])}
     for index, person in enumerate(people):
         building = buildings[person['building_id']]
         zone = person.get('start_zone_id', '')
@@ -31,6 +32,8 @@ def freeze_community(world):
             'building_name': building['name'], 'floor': person['floor'],
             'label': f"{building['name']} · {person['floor']}层{side}侧训练户",
             'resident_ids': [], 'source': 'simulation'})
+        if building.get('properties', {}).get('room_layout'):
+            house['label'] = zone_names.get(zone, house['label'])+'训练户'
         if dwelling:
             house.update({field: dwelling[field] for field in (
                 'unit_number', 'apartment_number', 'entrance_node_id', 'entrance_zone_id',
@@ -48,7 +51,7 @@ def freeze_community(world):
         'households':list(houses.values()), 'environment_model':'causal_training_v2',
         'visit_smoke_limit':.15,
         'release_policy': {'mode':params.get('building_release_mode', 'shared_corridor'),
-                           'density_limit':55, 'version':1}}
+                           'density_limit':55, 'version':2}}
 
 
 def project_community(world, events, people):
@@ -59,6 +62,7 @@ def project_community(world, events, people):
     houses = []
     for house in model['households']:
         sent, received, channels, at, evidence = False, False, [], None, ''
+        outcome = None
         for event in events:
             payload = event.payload
             if event.event_type == 'robot.broadcast_completed' and (
@@ -70,13 +74,15 @@ def project_community(world, events, people):
                 continue
             if event.event_type == 'participant.household_notified':
                 sent = True
+                outcome = payload.get('contact_outcome') or 'sent'
                 if payload['channel'] not in channels: channels.append(payload['channel'])
                 at, evidence = event.elapsed_seconds, payload.get('message', '')
             if event.event_type == 'participant.household_confirmed':
+                outcome = 'received'
                 received, at, evidence = True, event.elapsed_seconds, payload.get('message', '')
         members = [residents[pid] for pid in house['resident_ids'] if pid in residents]
         houses.append({**house, 'notification_state':'confirmed' if received else 'sent' if sent else 'unnotified',
-            'channels':channels, 'last_report_at':at, 'evidence':evidence,
+            'channels':channels, 'last_report_at':at, 'evidence':evidence, 'contact_outcome':outcome,
             'direct_contact_required':any(p.get('notification_need') == 'direct_contact' for p in members),
             'arrived':sum(p.get('status')=='evacuated' for p in members),
             'priority':sum(p['vulnerable'] for p in members),
@@ -99,6 +105,10 @@ def project_community(world, events, people):
 
 def validate_notice(world, events, payload):
     from fastapi import HTTPException
+    if payload.action == 'household_notified' and payload.contact_outcome == 'received':
+        raise HTTPException(422, '确认收到须单独提交收到回执，不能用通知记录代替。')
+    if payload.action == 'household_confirmed' and payload.contact_outcome not in {None, 'received'}:
+        raise HTTPException(422, '无人应答不能确认收到通知。')
     if payload.role not in {'物业/网格员', '居民代表', '应急指挥人员'}:
         raise HTTPException(403, '当前角色不能提交住户通知回执。')
     house = next((h for h in (world.get('community_training') or {}).get('households', [])

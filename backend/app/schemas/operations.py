@@ -47,10 +47,12 @@ class ResidentCommand(BaseModel):
 
 
 class ParticipantAction(BaseModel):
+    request_id: str | None = Field(default=None, min_length=8, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')
     role: str = Field(min_length=2, max_length=64)
     action: str = Field(pattern=r"^(acknowledge|arrived|resource_ready|resident_counted|report|household_notified|household_confirmed|household_visit|household_visit_cancel)$")
     household_id: str | None = Field(default=None, max_length=64)
     channel: Literal['broadcast', 'phone', 'knock'] | None = None
+    contact_outcome: Literal['sent', 'no_answer', 'received'] | None = None
     message: str = Field(min_length=2, max_length=240)
     task_id: str | None = Field(default=None, max_length=36)
     resident_ids: list[str] = Field(default_factory=list, max_length=1000)
@@ -67,6 +69,7 @@ class ParticipantHeartbeat(BaseModel):
 
 
 class TaskAction(BaseModel):
+    request_id: str | None = Field(default=None, min_length=8, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')
     action: str = Field(pattern=r"^(accept|arrive|report|submit|release)$")
     evidence: str = Field(default="", max_length=500)
     participant_token: str | None = Field(default=None, max_length=128)

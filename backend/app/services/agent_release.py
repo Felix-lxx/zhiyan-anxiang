@@ -33,6 +33,10 @@ def staged_release(groups, population, resource_steps, spray_id, water_source_id
                 'depends_on': [] if conditional else list(previous),
                 **({'release_after':list(previous)} if conditional else {}),
                 'resident_ids': [], 'route_edge_ids': []})
+            if conditional and release_policy.get('version', 1) >= 2:
+                robot[-1].update(release_gate=deepcopy(release_policy),
+                    route_edge_ids=sorted({eid for prior in result if prior['id'] in previous
+                                           for eid in prior.get('route_edge_ids', [])}))
         wave_groups = {}
         for group, resident_id in members:
             key = group['id']

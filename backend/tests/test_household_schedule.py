@@ -60,6 +60,9 @@ def test_priority_never_puts_unconfirmed_house_ahead_of_ready_escort():
     assert groups == before
 
 
+@pytest.mark.parametrize('community_run', [{'population_profile': {
+    'mobility_count': 3, 'direct_contact_count': 0, 'sleeping_count': 0,
+}}], indirect=True)
 def test_model_computes_new_candidate_then_approval_executes_saved_order(community_run, monkeypatch):
     client, headers, root, data, _, _, _ = community_run
     for house in data['simulation']['community']['households']:
@@ -99,7 +102,7 @@ def test_model_computes_new_candidate_then_approval_executes_saved_order(communi
         json={**payload, 'goal_review_fingerprint': review['fingerprint']})
     assert response.status_code == 201, response.text
     plan = response.json()
-    assert len(calls) == 7, plan['planning']
+    assert len(calls) == 7, calls[-1][-1]['content'] if calls else plan['planning']
     generated = next(c for c in plan['candidates'] if c['id'].startswith('model-order-'))
     assert generated['draft_validation']['valid']
     assert generated['household_schedule']['origin'] == 'model_proposed'

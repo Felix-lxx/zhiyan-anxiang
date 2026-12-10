@@ -9,6 +9,32 @@ const { createApiClient, ApiError, setTokenRefreshHandler, setUnauthorizedHandle
 const streamSource=fs.readFileSync(new URL('../src/api/assistant-stream.ts',import.meta.url),'utf8')
 const streamCode=ts.transpileModule(streamSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText
 const {readAssistantStream}=await import('data:text/javascript;base64,'+Buffer.from(streamCode).toString('base64'))
+const outboxSource=fs.readFileSync(new URL('../src/domain/participant-outbox.ts',import.meta.url),'utf8')
+const outboxCode=ts.transpileModule(outboxSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText
+const {createParticipantOutbox}=await import('data:text/javascript;base64,'+Buffer.from(outboxCode).toString('base64'))
+
+test('mobile receipts persist without credentials and remain scoped to drill and member',()=>{
+  const values=new Map(),store={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)}
+  const queue=createParticipantOutbox(store,'drill:member')
+  queue.put({id:'request-001',kind:'feedback',createdAt:Date.now(),body:{action:'report',message:'楼梯受阻需支援',participant_token:'private-token',code:'invite-secret'}})
+  assert.equal(queue.list().length,1)
+  assert.ok(!JSON.stringify([...values]).includes('private-token'))
+  assert.ok(!JSON.stringify([...values]).includes('invite-secret'))
+  assert.equal(createParticipantOutbox(store,'other:member').list().length,0)
+  assert.equal(createParticipantOutbox(store,'drill:member').list()[0].id,'request-001')
+  queue.remove('request-001');assert.equal(queue.list().length,0)
+})
+
+test('mobile retry storage rejects corruption and expires old records',()=>{
+  let value='invalid-json'
+  const store={getItem:()=>value,setItem:(_key,next)=>value=next,removeItem:()=>value='[]'}
+  const queue=createParticipantOutbox(store,'drill:member')
+  assert.deepEqual(queue.list(),[])
+  queue.put({id:'expired',kind:'feedback',createdAt:Date.now()-86400001,body:{action:'report'}})
+  assert.deepEqual(queue.list(),[])
+  value=JSON.stringify([{id:'unsafe',kind:'feedback',createdAt:Date.now(),body:{participant_token:'unsafe'}}])
+  assert.deepEqual(queue.list(),[])
+})
 
 test('authenticated stream shares the protected transport and keeps tokens out of URLs',async t=>{
   t.mock.method(globalThis,'fetch',async(url,options)=>{
@@ -30,6 +56,21 @@ test('stream reader handles fragmented UTF-8 and CRLF and requires a final recei
   assert.deepEqual(events.map(value=>value.event),['delta','done'])
   assert.equal(events[0].data.text,'现场')
   await assert.rejects(readAssistantStream(new Response('event: delta\ndata: {"text":"未完成"}\n\n',{headers:{'Content-Type':'text/event-stream'}}),()=>{},new AbortController().signal),/最终回答确认前中断/)
+})
+
+test('partial answer reaches the UI before the stream has a final receipt',async()=>{
+  let source,notify
+  const first=new Promise(resolve=>{notify=resolve})
+  const body=new ReadableStream({start(controller){source=controller}})
+  const events=[]
+  let finished=false
+  const read=readAssistantStream(new Response(body,{headers:{'Content-Type':'text/event-stream'}}),value=>{events.push(value);notify()},new AbortController().signal).then(()=>{finished=true})
+  source.enqueue(new TextEncoder().encode('event: delta\ndata: {"text":"第一段"}\n\n'))
+  await first
+  assert.equal(events[0].data.text,'第一段');assert.equal(finished,false)
+  source.enqueue(new TextEncoder().encode('event: delta\ndata: {"text":"第二段"}\n\nevent: done\ndata: {"answer":"第一段第二段"}\n\n'))
+  await read
+  assert.equal(finished,true);assert.deepEqual(events.map(v=>v.event),['delta','delta','done'])
 })
 
 test('cancelling an idle stream releases its reader without accepting partial text',async()=>{

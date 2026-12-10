@@ -4,6 +4,11 @@ export interface SpatialPoint { x: number; y: number; height: number }
 export interface Passage { id?: string; kind: string; width_meters: number; start: SpatialPoint; end: SpatialPoint }
 export interface FloorRect { x: number; y: number; width: number; depth: number }
 
+/** Use the frozen room identity; legacy worlds encode it in the final ID segment. */
+export function fireRoomSelection(zone:{id:string;floor:number;room_key?:string}) {
+  return {floor:zone.floor,room:zone.room_key??zone.id.slice(zone.id.lastIndexOf(':')+1)}
+}
+
 /** Partial front walls around the real doorway, never an unbroken room box. */
 export function doorWallPanels(room: FloorRect, opening: {x:number;y:number;width:number;rotation:number}): FloorRect[] {
   const nx = Math.sin(opening.rotation), ny = Math.cos(opening.rotation)
