@@ -1,3 +1,2 @@
-# These official glTF files are verified byte-for-byte against the asset manifest.
-# Preserve their source bytes on Windows as well as Linux checkouts.
-frontend/public/assets/community-real/**/*.gltf -text
+model/**/*.glb filter=lfs diff=lfs merge=lfs -text
+model/**/*.blend filter=lfs diff=lfs merge=lfs -text

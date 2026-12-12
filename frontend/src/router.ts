@@ -4,6 +4,7 @@ const RouteAnchor = { render: () => null }
 
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/projects' },
+  { path: '/tour', name: 'tour', component: () => import('./components/BlenderTour.vue'), meta: { public: true, title: '三维漫游' } },
   { path: '/login', name: 'login', component: RouteAnchor, meta: { public: true, title: '登录' } },
   { path: '/projects', name: 'projects', component: () => import('./components/ProjectHome.vue'), meta: { title: '社区项目' } },
   { path: '/communities/:communityId/map', name: 'map', component: () => import('./components/MapEditor.vue'), meta: { title: '社区地图' } },

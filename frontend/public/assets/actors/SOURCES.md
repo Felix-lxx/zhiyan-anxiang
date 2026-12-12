@@ -16,13 +16,8 @@
 
 ## 巡检机器人
 
-- 原作者：Clearpath Robotics Inc.，Husky 开源机器人描述网格。
-- 来源：https://github.com/husky/husky/tree/noetic-devel/husky_description/meshes
-- 许可：BSD-3-Clause，版权与免责声明见同目录 `HUSKY-LICENSE.txt`，分发时必须保留。
-- 使用 `base_link.dae`、`wheel.dae`、`top_chassis.dae`、`top_plate.dae`、`bumper.dae`，整理为 `husky-parts.glb`。
-- 采用源 URDF 的轴距 0.512 m、轮距 0.555 m、轮半径 0.1651 m；ROS 坐标统一转换为 Three.js Y-up、-Z 前向。
-- 摄像头、雷达、通讯天线、状态灯、扬声器与电子设备箱由本项目补充。此为消防演练中的巡检机器人视觉组合，不表示原厂家支持消防功能或为本项目背书。
-- 轮胎转动由实际位移驱动；扫描类状态才驱动雷达和云台；阻塞状态灯变为琥珀色。未接入真实机器人硬件。
+- 巡检车来自项目的[无人小区巡检火情通知车](../../../../model/无人小区巡检火情通知车/)，由 `frontend/tools/pack-blender.py` 生成 `blender/patrol.glb`。
+- 漫游跟随环岛轨迹，演练使用服务端下发的位置与朝向。模型仅供演练可视化。
 
 ## 复现与边界
 

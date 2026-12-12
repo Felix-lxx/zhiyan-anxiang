@@ -10,7 +10,7 @@ interface Marker {group:THREE.Group;label:THREE.Sprite;ring:THREE.Mesh;signature
 export class BuildingReleaseVisuals {
   readonly layer=new THREE.Group()
   private markers=new Map<string,Marker>()
-  sync(signals:BuildingReleaseSignal[],buildings:Building[]){
+  sync(signals:BuildingReleaseSignal[],buildings:Building[],exteriors?:ReadonlyMap<string,{x:number;y:number;height:number}>){
     const wanted=new Set(signals.map(signal=>signal.id))
     for(const [id,marker] of this.markers)if(!wanted.has(id)){this.remove(marker);this.markers.delete(id)}
     for(const signal of signals){
@@ -24,7 +24,8 @@ export class BuildingReleaseVisuals {
         ring.rotation.x=-Math.PI/2;group.add(label,ring);this.layer.add(group)
         marker={group,label,ring,signature:''};this.markers.set(signal.id,marker)
       }
-      marker.label.position.set(building.x-50,building.floors*3.2+3.8,building.y-50)
+      const home=exteriors?.get(building.id)
+      marker.label.position.set((home?.x??building.x)-50,(home?.height??building.floors*3.2)+3.8,(home?.y??building.y)-50)
       marker.ring.position.set(building.entry.x-50,.12,building.entry.y-50)
       const signature=JSON.stringify([signal.name,signal.state,signal.arrived,signal.total,signal.wave])
       if(marker.signature===signature)continue
@@ -47,7 +48,7 @@ export class BuildingReleaseVisuals {
     if(!visible)return
     const occupied:Array<{left:number;right:number;top:number;bottom:number}>=[]
     for(const marker of this.markers.values()){
-      const width=marker.label.position.distanceTo(camera.position)*.34
+      const width=marker.label.position.distanceTo(camera.position)*.76/camera.projectionMatrix.elements[5]!
       marker.label.scale.set(width,width*168/640,1)
       const view=marker.label.position.clone().applyMatrix4(camera.matrixWorldInverse)
       const point=marker.label.position.clone().project(camera)

@@ -78,5 +78,13 @@ export function planCommunitySite(input:SiteInput):SiteFeature[] {
     if(buildings.some(b=>Math.hypot(x-b.x,y-b.y)<23))add('garden',{x,y,width:9,depth:6.5})
   }
   for(const x of [6,94])for(const y of [15,23,31])add('parking',{x,y,width:2.7,depth:5.6})
+  // Smaller groups break up empty lawns along the perimeter of the frozen map.
+  if (buildings.length) {
+    for(let i=0;i<190 && features.filter(f=>f.kind==='garden').length<32;i++) {
+      const x=6+(i*37)%88, y=6+(i*53)%89
+      if(Math.min(x,y,100-x,100-y)>17 && i<36)continue
+      add('garden',{x,y,width:6.4,depth:6.2})
+    }
+  }
   return features
 }

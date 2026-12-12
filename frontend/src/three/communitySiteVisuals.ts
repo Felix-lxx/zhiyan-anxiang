@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 import { planCommunitySite, type SiteFeature, type SiteInput } from './communitySite'
-import { createStreetFurniture } from './communityModels'
+import { loadBlenderAsset, type Asset } from './blenderAssets'
+import { batchStaticParts } from './staticMeshBatch'
 import { fitSiteAsset } from './siteAssetFit'
 import type { SceneMaterials } from './sceneMaterials'
-import { batchStaticParts } from './staticMeshBatch'
 
 /** Presentation-only context. Every solid occupies a pre-checked ground reservation. */
 export class CommunitySiteVisuals {
@@ -21,23 +21,12 @@ export class CommunitySiteVisuals {
     this.plan=planCommunitySite(input)
     this.group.userData.sitePlan=this.plan
     this.group.add(this.details)
-    const curb=materials.surface('stone',0xa5a398,2,1)
+    this.boundary(input,materials)
     for(const feature of this.plan) {
       const root=new THREE.Group();root.name=feature.id
       root.position.set(feature.x-50,0,feature.y-50)
       root.userData.siteFootprint={...feature};this.group.add(root);this.roots.set(feature.id,root)
-      if(feature.kind==='garden') {
-        const lawn=new THREE.Mesh(new THREE.PlaneGeometry(feature.width-.18,feature.depth-.18),materials.surface('grass',0xe4ead7,2,1.5))
-        lawn.rotation.x=-Math.PI/2;lawn.position.y=.026;lawn.receiveShadow=true;root.add(lawn)
-        for(const side of [-1,1]) {
-          this.solid(root,feature.width,.12,.1,0,.06,side*(feature.depth/2-.05),curb)
-          this.solid(root,.1,.12,feature.depth-.2,side*(feature.width/2-.05),.06,0,curb)
-        }
-        batchStaticParts(root)
-      } else if(feature.kind==='bench') {
-        const fallback=fitSiteAsset(createStreetFurniture(),3.4,1.25,1.25,true)
-        fallback.name='bench-fallback';root.add(fallback)
-      } else {
+      if(feature.kind==='parking') {
         const paint=new THREE.MeshStandardMaterial({color:0xd6d1b8,roughness:.9})
         for(const side of [-1,1])this.solid(root,.06,.004,feature.depth,side*(feature.width/2-.1),.013,0,paint)
         this.solid(root,feature.width-.2,.004,.06,0,.013,feature.depth/2-.1,paint)
@@ -45,21 +34,48 @@ export class CommunitySiteVisuals {
     }
   }
 
+  private boundary(input:SiteInput,materials:SceneMaterials) {
+    const fence=new THREE.Group()
+    fence.name='社区院墙'
+    const brick=materials.surface('plaster',0xb7a68d,2,1)
+    const coping=materials.surface('stone',0x918679,3,1)
+    const pier=materials.surface('brick',0x9b826b,1,1)
+    // Place the wall outside the navigable map. Leave the nearest side of
+    // each exit clear, including any paths reaching the very edge.
+    const gates=input.objects.filter(o=>o.type==='exit')
+    const endpoints=[...input.roads,...(input.passages??[])].flatMap(e=>[e.start,e.end])
+    for (const side of [-1,1]) for (const eastWest of [false,true]) {
+      const edge=side*50.55
+      for (let at=-47.5;at<50;at+=5) {
+        const open=gates.some(p=>{
+          const dx=p.x-50, dz=p.y-50
+          const along=eastWest?dz:dx, across=eastWest?dx:dz
+          return Math.abs(along-at)<5 && across*side>0 && (eastWest?Math.abs(dx)>Math.abs(dz):Math.abs(dz)>=Math.abs(dx))
+        }) || endpoints.some(p=>Math.abs((eastWest?p.x:p.y)-50-edge)<3 && Math.abs((eastWest?p.y:p.x)-50-at)<5)
+        if (open) continue
+        const part=(w:number,h:number,d:number,u:number,y:number,mat:THREE.Material)=>
+          this.solid(fence,eastWest?d:w,h,eastWest?w:d,eastWest?edge:u,y,eastWest?u:edge,mat)
+        part(5,1.38,.2,at,.69,brick)
+        part(5,.12,.31,at,1.44,coping)
+        part(.38,1.64,.38,at-2.5,.82,pier)
+        part(.46,.12,.46,at-2.5,1.68,coping)
+      }
+    }
+    batchStaticParts(fence)
+    this.group.add(fence)
+  }
+
   private solid(root:THREE.Group,w:number,h:number,d:number,x:number,y:number,z:number,material:THREE.Material) {
     const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material)
     mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;root.add(mesh)
   }
 
-  private async source(relative:string) {
-    const {GLTFLoader}=await import('three/examples/jsm/loaders/GLTFLoader.js')
+  private async source(key: Asset) {
     if(this.closed)throw new Error('Scene closed')
-    const url=`${import.meta.env.BASE_URL}assets/${relative}`
     const controller=new AbortController();this.controllers.add(controller)
     const timeout=window.setTimeout(()=>controller.abort(),15000)
     try {
-      const response=await fetch(url,{signal:controller.signal})
-      if(!response.ok)throw new Error(`Model HTTP ${response.status}`)
-      const loaded=await new GLTFLoader().parseAsync(await response.arrayBuffer(),url.slice(0,url.lastIndexOf('/')+1))
+      const loaded=await loadBlenderAsset(key,controller.signal)
       this.sources.push(loaded.scene)
       if(this.closed){this.release([loaded.scene]);throw new Error('Scene closed')}
       return loaded.scene
@@ -68,10 +84,10 @@ export class CommunitySiteVisuals {
 
   async load() {
     const jobs=[
-      {kind:'bench',url:'community-real/painted_wooden_bench/painted_wooden_bench.gltf'},
-      {kind:'garden',url:'kenney-city-suburban/Models/GLB%20format/tree-large.glb'},
-      {kind:'parking',url:'kenney-car-kit/sedan.glb'},
-      {kind:'shrub',url:'community-real/shrub_02/shrub_02.gltf'},
+      {kind:'bench',url:'bench'},
+      {kind:'garden',url:'tree'},
+      {kind:'parking',url:'car'},
+      {kind:'shrub',url:'shrub'},
     ] as const
     const results=await Promise.allSettled(jobs.map(async job=>{
       if(!this.plan.some(f=>f.kind===(job.kind==='shrub'?'garden':job.kind)))return false
@@ -82,25 +98,20 @@ export class CommunitySiteVisuals {
         if(job.kind==='bench') {
           const model=fitSiteAsset(source,2.1,1.1,1.1,true)
           model.name='scanned-community-bench';root.add(model)
-          const fallback=root.getObjectByName('bench-fallback')
-          if(fallback){root.remove(fallback);this.release([fallback])}
         } else if(job.kind==='parking') {
           const model=fitSiteAsset(source,2.35,5.1,1.75,true)
           model.name='parked-community-car';root.add(model)
-          const low=new THREE.Group();low.name='parked-car-low'
-          const bodyMaterial=new THREE.MeshStandardMaterial({color:0x687c79,roughness:.85})
-          const body=new THREE.Mesh(new THREE.BoxGeometry(1.85,.65,4.3),bodyMaterial);body.position.y=.65;low.add(body)
-          const cabin=new THREE.Mesh(new THREE.BoxGeometry(1.65,.65,2.25),bodyMaterial);cabin.position.set(0,1.22,-.15);low.add(cabin)
-          root.add(low)
         } else if(job.kind==='garden') {
-          if(index%2 || index>=12)continue
-          const model=fitSiteAsset(source,3.3,3.3,5.6)
-          model.position.y=.035;model.name='community-tree';root.add(model)
+          const span = Math.min(feature.width,feature.depth)-.32
+          const crown = span*(.79+(index*17%9)*.024)
+          const model=fitSiteAsset(source,crown,crown,7.8)
+          model.rotation.y = (index%4)*Math.PI/2
+          model.position.y=.01;model.name='community-tree';root.add(model)
         } else {
-          if(index>=6)continue
+          if(index>=18)continue
           for(const side of [-1,1]) {
             const model=fitSiteAsset(source,2.1,1.7,1.05)
-            model.position.set(feature.x-50+side*Math.min(2.5,feature.width/2-1.25),.035,feature.y-50+.7)
+            model.position.set(feature.x-50+side*Math.min(2.8,feature.width/2-1.25),.01,feature.y-50+side*.96)
             model.name='scanned-community-shrub';model.userData.siteFeature=feature.id;this.details.add(model)
           }
         }
@@ -117,13 +128,11 @@ export class CommunitySiteVisuals {
   setQuality(quality:'low'|'medium'|'high') {this.quality=quality;this.applyQuality()}
 
   private applyQuality() {
-    this.details.visible=this.quality==='high'
+    this.details.visible=this.quality!=='low'
     let trees=0
     this.group.traverse(object=>{
-      if(object.name==='community-tree')object.visible=this.quality==='high'||trees++<(this.quality==='medium'?6:2)
-      if(object.name==='parked-community-car')object.visible=this.quality!=='low'
-      if(object.name==='parked-car-low')object.visible=this.quality==='low'
-      if(object instanceof THREE.Mesh)object.castShadow=this.quality==='high'
+      if(object.name==='community-tree')object.visible=this.quality==='high'||trees++<(this.quality==='medium'?24:14)
+      if(object instanceof THREE.Mesh)object.castShadow=this.quality!=='low'
     })
   }
 

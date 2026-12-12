@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import type { VisualRoad } from './roadVisuals'
 import { ROAD_SURFACE_Y, roadWidth } from './roadSurface'
+import { roadContours } from './roadContours'
 import { unionPolygons, type PlanPoint as Point } from './planarGeometry'
 
 /** A single non-overlapping asphalt deck, with world-aligned texture coordinates. */
-export function createRoadPavement(edges:VisualRoad[],junctions:Point[][],material:THREE.Material) {
+export function createRoadPavement(edges:VisualRoad[],junctions:Point[][],material:THREE.Material, finish?:(loops:THREE.Vector2[][])=>void) {
   const footprints:Point[][]=[]
   for(const edge of edges){
     const dx=edge.end.x-edge.start.x,dy=edge.end.y-edge.start.y,length=Math.hypot(dx,dy)
@@ -15,7 +16,10 @@ export function createRoadPavement(edges:VisualRoad[],junctions:Point[][],materi
   }
   for(const junction of junctions)if(junction.length>=3&&junction.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)))footprints.push(junction)
   const positions:number[]=[],uv:number[]=[]
-  for(const piece of unionPolygons(footprints))for(let i=1;i<piece.length-1;i++){
+  const faces=unionPolygons(footprints)
+  const {loops,triangles}=roadContours(faces,edges)
+  finish?.(loops)
+  for(const piece of triangles)for(let i=1;i<piece.length-1;i++){
     // Frozen XY becomes renderer XZ. Reverse winding for an upward normal.
     for(const p of [piece[0]!,piece[i+1]!,piece[i]!]){
       positions.push(p.x-50,0,p.y-50);uv.push((p.x-50)/3,(p.y-50)/3)

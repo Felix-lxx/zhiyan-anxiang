@@ -6,10 +6,13 @@ import { useSceneOverlayLayout } from '../composables/useSceneOverlayLayout'
 
 const sceneUtilities = useSceneOverlayLayout()
 import * as THREE from 'three'
-import { createApartment, createChargingShed, createFireStation, createStreet, createRoadBarrier } from '../three/communityModels'
-import { roadJunctions } from '../three/roadJunctions'
-import { createRoadPavement } from '../three/roadPavement'
-import { ROAD_SURFACE_Y, roadWidth } from '../three/roadSurface'
+import { ContactShading } from '../three/contactShading'
+import { courtyardGround, fitChargingShelter } from '../three/courtyardGround'
+import { residentialLayout, type Residence } from '../three/residentialLayout'
+import { BlenderLibrary, fitResidence } from '../three/blenderAssets'
+import { createFireStation, createRoadBarrier } from '../three/communityModels'
+import { roadDistance } from '../three/roadSurface'
+import { finishedRoads } from '../three/roadFinish'
 import { SceneMaterials, displayHeight as legacyDisplayHeight } from '../three/sceneMaterials'
 import { createPerson, createPatrolRobot, posePerson } from '../three/actors'
 import { CrowdRenderer } from '../three/crowdRenderer'
@@ -151,6 +154,7 @@ const communityContext = new Set<THREE.Object3D>()
 const roomInspection = ref(false)
 const inspectionZoneId = ref<string>()
 let groundPlane: THREE.Mesh
+let courtyardShading: ContactShading | undefined
 let blockageLayer: THREE.Group
 let environmentAssetLayer: THREE.Group
 let communitySite: CommunitySiteVisuals | null = null
@@ -172,6 +176,8 @@ const fps = ref(0)
 const quality = ref<'low' | 'medium' | 'high'>(window.innerWidth < 760 ? 'low' : (navigator.hardwareConcurrency ?? 8) <= 4 ? 'medium' : 'high')
 const residentMeshes = new Map<string, THREE.Group>()
 let crowdRenderer: CrowdRenderer | undefined
+const library = new BlenderLibrary(markRenderDirty, name => flashNotice('模型载入失败 · '+name))
+let residences = new Map<string,Residence>()
 const buildingMeshes = new Map<string, THREE.Object3D>()
 const buildingReleaseVisuals=new BuildingReleaseVisuals()
 const fireSourceMarkers = new Map<string, THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>>()
@@ -316,66 +322,59 @@ function register(object: THREE.Object3D, data: SelectedObject): void {
   interactiveMeshes.push(object)
 }
 
-function addBuilding(name: string, x: number, z: number, width: number, depth: number, floors: number): THREE.LOD {
-  const hour = Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0] ?? '20', 10)
-  const seed = [...name].reduce((sum,char) => sum + char.charCodeAt(0),0)
-  const lod = createApartment(width, depth, floors, seed, hour >= 18 || hour < 6, sceneMaterials)
-  lod.userData.staticBuilding=true
-  if(quality.value==='low'){lod.autoUpdate=false;lod.levels.forEach((level,index)=>level.object.visible=index===lod.levels.length-1)}
-  fitStaticFootprint(lod,width,depth)
-  lod.position.set(x,0,z); scene.add(lod)
-  register(lod, { title: name, type: `${floors} 层老旧住宅`, detail: '点击定位楼栋；使用楼内剖面查看居民与楼梯通行', x:x+50, y:z+50 })
-  return lod
-}
-
-function addRoad(x: number, z: number, width: number, depth: number, rotation = 0): void {
-  const roadGroup = new THREE.Group()
-  const road = new THREE.Mesh(new THREE.BoxGeometry(width, .16, depth), material(0x2c3736, .98))
-  road.position.y = ROAD_SURFACE_Y-.08; road.receiveShadow = true; roadGroup.add(road)
-  const vertical = depth > width
-  const length = vertical ? depth : width
-  for (let offset = -length / 2 + 3; offset < length / 2 - 2; offset += 7) {
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(vertical ? .14 : 2.4, .025, vertical ? 2.4 : .14), new THREE.MeshBasicMaterial({ color: 0xc4c4ad }))
-    stripe.position.set(vertical ? 0 : offset, ROAD_SURFACE_Y+.014, vertical ? offset : 0); roadGroup.add(stripe)
-  }
-  const curbGeometry = new THREE.BoxGeometry(vertical ? .48 : length, .2, vertical ? length : .48)
-  for (const side of [-1, 1]) {
-    const curb = new THREE.Mesh(curbGeometry, material(0x69716c, .9)); curb.position.set(vertical ? side * (width / 2 + .25) : 0, .16, vertical ? 0 : side * (depth / 2 + .25)); curb.receiveShadow = true; roadGroup.add(curb)
-  }
-  roadGroup.position.set(x, 0, z); roadGroup.rotation.y = rotation; scene.add(roadGroup)
+function addBuilding(lot:{name:string;floors:number;x:number;y:number}, residence:Residence):THREE.Group {
+  const {name,floors}=lot
+  const {x,y,width,depth,variant}=residence
+  const building = new THREE.Group()
+  const hour=Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0]??'20',10)
+  library.attach(variant, building, model => {
+    fitResidence(model,width,depth)
+    model.traverse(child => {
+      if (child instanceof THREE.Mesh) {
+        // Cutaway opacity belongs to this building alone.
+        child.material = child.material.clone()
+        const mat = child.material
+        if ((hour>=18||hour<6) && /curtain[14]$/.test(mat.name)) {
+          mat.emissive.set(0xffaa56)
+          mat.emissiveIntensity=2.6
+        }
+        mat.userData.rest = {transparent:mat.transparent,opacity:mat.opacity,depthWrite:mat.depthWrite}
+        if(building.userData.cutaway) Object.assign(mat,{transparent:true,opacity:.13,depthWrite:false})
+      }
+    })
+  })
+  building.position.set(x-50,0,y-50)
+  scene.add(building)
+  register(building, {title:name,type:`${floors} 层老旧住宅`,detail:'点击定位楼栋；使用楼内剖面查看居民与楼梯通行',x:lot.x,y:lot.y})
+  return building
 }
 
 function addStreetLight(x: number, z: number, rotation = 0): void {
   const group = new THREE.Group()
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.1, .14, 5.4, 10), material(0x273b39, .35)); pole.position.y = 2.7; group.add(pole)
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.4, .1, .1), material(0x273b39, .35)); arm.position.set(.62, 5.28, 0); group.add(arm)
-  const lamp = new THREE.Mesh(new THREE.BoxGeometry(.52, .18, .34), new THREE.MeshStandardMaterial({ color: 0xffe6a6, emissive: 0xffd06a, emissiveIntensity: 1.5 })); lamp.position.set(1.25, 5.18, 0); group.add(lamp)
+  library.attach('lamp',group,model=>{
+    const box = new THREE.Box3().setFromObject(model)
+    model.position.y = -box.min.y
+  })
   const hour=Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0]??'20',10)
   if(hour>=18||hour<6){const light=new THREE.PointLight(0xffd091,18,13,2);light.position.set(1.25,4.9,0);group.add(light)}
-  group.position.set(x, 0, z); group.rotation.y = rotation; scene.add(group)
-}
-
-function addParkedVehicle(x: number, z: number, color: number, rotation = 0): void {
-  const group = new THREE.Group()
-  const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, .8, 1.7), material(color, .42)); body.position.y = .72; body.castShadow = true; group.add(body)
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.8, .65, 1.45), new THREE.MeshStandardMaterial({ color: 0x273a3d, roughness: .35, metalness: .2 })); cabin.position.set(-.2, 1.38, 0); group.add(cabin)
-  for (const wheelX of [-1.05, 1.05]) for (const wheelZ of [-.86, .86]) { const wheel = new THREE.Mesh(new THREE.CylinderGeometry(.3, .3, .16, 14), material(0x171c1b)); wheel.rotation.x = Math.PI / 2; wheel.position.set(wheelX, .4, wheelZ); group.add(wheel) }
   group.position.set(x, 0, z); group.rotation.y = rotation; scene.add(group)
 }
 
 async function loadEnvironmentAssets(): Promise<void> {
   const world=props.simulation?.world
   if(!world || destroyed)return
-  const site=new CommunitySiteVisuals({
-    objects:world.objects,
+  const layout={
+    objects:world.objects.map(o=>({...o,...residences.get(o.id)})),
     roads:props.simulation?.road_network?.edges??[],
-    passages:props.simulation?.spatial_network?.edges??[],
+    passages:props.simulation?.spatial_network?.edges.filter(edge=>['outdoor','assembly'].includes(edge.kind))??[],
     protectedPoints:[
       {x:world.fire_origin.x,y:world.fire_origin.y,radius:2},
       ...world.objects.filter(o=>o.type==='building').map(o=>({x:o.entry.x,y:o.entry.y,radius:2})),
       ...(props.simulation?.road_network?.nodes.filter(n=>n.is_exit).map(n=>({x:n.x,y:n.y,radius:4}))??[]),
     ],
-  },sceneMaterials,markRenderDirty)
+  }
+  const site=new CommunitySiteVisuals(layout,sceneMaterials,markRenderDirty)
+  groundPlane.material=courtyardGround(layout,site.plan,sceneMaterials)
   communitySite=site;site.setQuality(quality.value);environmentAssetLayer.add(site.group)
   const result=await site.load()
   if(destroyed)return
@@ -389,18 +388,16 @@ async function loadEnvironmentAssets(): Promise<void> {
 function addHydrant(name: string, x: number, z: number, isEast = false, id?:string): void {
   const group = new THREE.Group()
   const unavailable = isEast && props.simulation?.environment.east_hydrant === 'failed'
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(.55, .7, 1.3, 16), material(isEast ? 0x8f3c32 : 0xb94838))
-  base.position.y = .65; group.add(base)
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(.57, 16, 10), material(0xc75b43)); cap.position.y = 1.35; group.add(cap)
-  const paint = [base.material, cap.material] as THREE.MeshStandardMaterial[]
-  for(const side of [-1,1]) {
-    const outlet=new THREE.Mesh(new THREE.CylinderGeometry(.24,.24,.58,12),material(0xa34131,.45));outlet.rotation.z=Math.PI/2;outlet.position.set(side*.6,.93,0);group.add(outlet)
-    paint.push(outlet.material)
-    const nut=new THREE.Mesh(new THREE.CylinderGeometry(.27,.27,.13,6),material(0xaaa698,.4));nut.rotation.z=Math.PI/2;nut.position.set(side*.92,.93,0);group.add(nut)
-  }
-  const flange=new THREE.Mesh(new THREE.CylinderGeometry(.73,.73,.14,16),material(0x616963,.6));flange.position.y=.12;group.add(flange)
-  for(let i=0;i<6;i++){const bolt=new THREE.Mesh(new THREE.CylinderGeometry(.065,.065,.08,6),material(0xbab9a6,.45));bolt.position.set(Math.sin(i*Math.PI/3)*.61,.23,Math.cos(i*Math.PI/3)*.61);group.add(bolt)}
-  group.scale.setScalar(.65)
+  const paint: THREE.MeshStandardMaterial[] = []
+  library.attach('hydrant', group, model => {
+    model.traverse(child=>{
+      if (!(child instanceof THREE.Mesh)) return
+      const mat = child.material = child.material.clone()
+      mat.userData.originalColor=mat.color.getHex()
+      paint.push(mat)
+      if(warning.visible)mat.color.setHex(0x5b625e)
+    })
+  })
   const warning = new THREE.Mesh(new THREE.RingGeometry(.9, 1.15, 24), new THREE.MeshBasicMaterial({ color: 0xe6a34a, side: THREE.DoubleSide }))
   warning.rotation.x = -Math.PI / 2; warning.position.y = .08; warning.visible=unavailable; group.add(warning)
   paint.forEach(m=>{m.userData.originalColor=m.color.getHex()})
@@ -466,7 +463,7 @@ function refreshEnvironment():void {
   const environment=new RoomEnvironment(),generator=new THREE.PMREMGenerator(renderer)
   try {
     studioEnvironment=generator.fromScene(environment,.04,.1,100)
-    scene.environment=studioEnvironment.texture;scene.environmentIntensity=indoorView.value ? .65 : .45
+    scene.environment=studioEnvironment.texture;scene.environmentIntensity=indoorView.value ? .65 : .09
   } catch {
     scene.environment=null
   } finally { environment.dispose();generator.dispose() }
@@ -476,19 +473,22 @@ function buildScene(): void {
   sceneMaterials.setQuality(quality.value)
   const hour = Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0] ?? '20', 10)
   const night = hour >= 18 || hour < 6
-  const background = night ? 0x142329 : 0xdde3e3
-  scene = new THREE.Scene(); scene.background = new THREE.Color(background); scene.fog = new THREE.FogExp2(background, night ? .008 : .005)
+  const background = night ? 0x061710 : 0x13261f
+  scene = new THREE.Scene(); scene.background = new THREE.Color(background); scene.fog = new THREE.FogExp2(background, night ? .00135 : .0009)
   camera = new THREE.PerspectiveCamera(48, 1, .1, 400); camera.position.copy(targetCameraPosition)
-  renderer = new THREE.WebGLRenderer({ antialias: qualityFactor === 1, powerPreference: 'high-performance' }); renderer.setPixelRatio(Math.min(window.devicePixelRatio, qualityFactor === 1 ? 1.5 : 1)); renderer.shadowMap.enabled = qualityFactor === 1; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.outputColorSpace = THREE.SRGBColorSpace
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = night ? 1.3 : 1.05
+  renderer = new THREE.WebGLRenderer({ antialias: qualityFactor === 1, powerPreference: 'high-performance' }); renderer.setPixelRatio(Math.min(window.devicePixelRatio, qualityFactor === 1 ? 1.5 : 1)); renderer.shadowMap.enabled = quality.value !== 'low'; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = night ? 1.03 : .8
+  if (renderer.extensions.has('EXT_color_buffer_float') && !matchMedia('(pointer:coarse)').matches) {
+    courtyardShading = new ContactShading()
+  }
   refreshEnvironment()
   host.value?.appendChild(renderer.domElement)
   controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.dampingFactor = .075; controls.maxPolarAngle = Math.PI * .47; controls.minDistance = 2.5; controls.maxDistance = 145; controls.target.set(0, 0, 0); controls.addEventListener('change', markRenderDirty)
   controls.addEventListener('start', () => { userOrbiting = true;communityOverview=false })
   controls.addEventListener('end', () => { targetCameraPosition.copy(camera.position); targetLookAt.copy(controls.target); userOrbiting = false; renderDirty = true })
-  ambientLight = new THREE.HemisphereLight(night ? 0x9ebacf : 0xffffff, 0x56624a, props.highContrast ? 3.2 : night ? .85 : 2.7); scene.add(ambientLight)
-  const moon = new THREE.DirectionalLight(night ? 0xc4d4e8 : 0xfff3df, night ? 1.5 : 2.1); moon.position.set(-38, 62, 18); moon.castShadow = qualityFactor === 1; moon.shadow.mapSize.set(2048,2048); moon.shadow.camera.left = -65; moon.shadow.camera.right = 65; moon.shadow.camera.top = 65; moon.shadow.camera.bottom = -65; moon.shadow.normalBias = .045; moon.shadow.radius = 3; scene.add(moon)
-  groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), sceneMaterials.surface('paving',0xc2c0b1,48,48)); groundPlane.rotation.x = -Math.PI / 2; groundPlane.receiveShadow = true; scene.add(groundPlane)
+  ambientLight = new THREE.HemisphereLight(night ? 0xa4bbdc : 0xe0ebff, 0x948572, props.highContrast ? 3.2 : night ? .82 : .56); scene.add(ambientLight)
+  const moon = new THREE.DirectionalLight(night ? 0xd1defa : 0xffead7, night ? 1.74 : 3.35); moon.position.set(42.66, 80.9, 40.45); moon.castShadow = quality.value !== 'low'; moon.shadow.mapSize.setScalar(quality.value==='high'?4096:2048); moon.shadow.camera.left = -65; moon.shadow.camera.right = 65; moon.shadow.camera.top = 65; moon.shadow.camera.bottom = -65; moon.shadow.normalBias = .022; moon.shadow.bias = -.00004; moon.shadow.radius = 3; scene.add(moon)
+  groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(102, 102), sceneMaterials.surface('paving',0xc2c0b1,48,48)); groundPlane.rotation.x = -Math.PI / 2; groundPlane.receiveShadow = true; scene.add(groundPlane)
   blockageLayer = new THREE.Group(); scene.add(blockageLayer)
   environmentAssetLayer = new THREE.Group(); scene.add(environmentAssetLayer)
   roadNetworkLayer = roadVisuals.group; scene.add(roadNetworkLayer)
@@ -498,17 +498,17 @@ function buildScene(): void {
   indoorGeometry = new THREE.Group(); scene.add(indoorGeometry); buildSpatialGeometry()
   const beforeCommunity = new Set(scene.children)
   if (props.simulation?.world) {
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(102,1.25,102),sceneMaterials.surface('stone',0x615449,12,1))
+    plinth.position.y = -.635
+    plinth.name = '小区地块'
+    scene.add(plinth)
     buildFrozenCommunity()
   } else {
-  const court = new THREE.Mesh(new THREE.CircleGeometry(12, 64), material(0x1b3631, .9)); court.rotation.x = -Math.PI / 2; court.position.set(-4, .02, 2); scene.add(court)
-  const assemblyRing = new THREE.Mesh(new THREE.RingGeometry(6.2, 6.55, 64), new THREE.MeshBasicMaterial({ color: 0x69c8b8, transparent: true, opacity: .58, side: THREE.DoubleSide })); assemblyRing.rotation.x = -Math.PI / 2; assemblyRing.position.set(-4, .045, 2); scene.add(assemblyRing)
-  addRoad(0, 0, 10, 104); addRoad(0, 0, 104, 9); addRoad(-26, 21, 8, 44); addRoad(28, -20, 8, 42)
-  addBuilding('1 号楼', -30, -26, 18, 11, 6); addBuilding('2 号楼', -4, -28, 17, 11, 6); addBuilding('3 号楼', 27, -20, 18, 12, 7); addBuilding('4 号楼', -28, 25, 17, 12, 6); addBuilding('5 号楼', 25, 28, 19, 12, 6)
-  const shed = new THREE.Mesh(new THREE.BoxGeometry(12, 2.8, 7), material(0x4b5550)); shed.position.set(13, 1.4, -1); shed.castShadow = true; scene.add(shed)
-  addHydrant('东侧消火栓', 39, -3, true); addHydrant('西侧备用消火栓', -35, 7)
-  addExit('北门出口', 0, -51); addExit('南门出口', 0, 51)
-  ;[[-7,-17,0],[7,-17,Math.PI],[-7,18,0],[7,18,Math.PI],[-36,2,0],[35,4,Math.PI]].forEach(([x,z,rotation]) => addStreetLight(x, z, rotation))
-  addParkedVehicle(-8, -7, 0x6e8f8b, Math.PI / 2); addParkedVehicle(8, 8, 0x9c6d5e, Math.PI / 2); addParkedVehicle(-20, 7, 0x66717b, 0)
+    const courtyard = new THREE.Group()
+    scene.add(courtyard)
+    groundPlane.position.y = -1
+    library.attach('court',courtyard,()=>{})
+    library.attach('canopy',courtyard,()=>{})
   }
   for(const object of scene.children)if(!beforeCommunity.has(object))communityContext.add(object)
   createFireSystem(); createRobot(); createResidents(); updateEntities(); indoorGeometry.visible = false
@@ -557,23 +557,44 @@ function resize(): void {
   }
 }
 
+function normalLens() {
+  communityOverview=false
+  if (camera && camera.fov!==48) {camera.fov=48;camera.updateProjectionMatrix()}
+}
+
 function frameCommunityOverview():boolean {
   if(!camera||!props.simulation?.world)return false
-  const footprints=props.simulation.world.objects.map(object=>({x:object.x-50,y:object.y-50,width:object.width,depth:object.depth,
-    height:object.type==='building'?Math.max(1,object.floors)*3.2+2:4}))
-  for(const edge of props.simulation.road_network?.edges??[])footprints.push({
-    x:(edge.start.x+edge.end.x)/2-50,y:(edge.start.y+edge.end.y)/2-50,
-    width:Math.abs(edge.end.x-edge.start.x)+roadWidth(edge.width_meters),depth:Math.abs(edge.end.y-edge.start.y)+roadWidth(edge.width_meters),height:2,
-  })
-  const valid=footprints.filter(item=>[item.x,item.y,item.width,item.depth,item.height].every(Number.isFinite)&&item.width>0&&item.depth>0)
-  if(!valid.length)return false
-  const frame=fireSourceCamera(valid,camera.aspect),distance=frame.position.distanceTo(frame.target)
-  targetLookAt.copy(frame.target);targetCameraPosition.copy(frame.position)
-  controls.maxDistance=Math.max(145,distance*1.15);camera.far=Math.max(400,distance*2+100);camera.updateProjectionMatrix()
-  communityOverview=true;return true
+  // Use the touring camera's diagonal and frame the plinth, including the
+  // near corner. A longer lens makes the far and near blocks comparable.
+  camera.fov=28
+  const back=new THREE.Vector3(-1,.855,1).normalize()
+  const right=new THREE.Vector3(back.z,0,-back.x).normalize()
+  const up=new THREE.Vector3().crossVectors(back,right)
+  const vertical=Math.tan(THREE.MathUtils.degToRad(camera.fov/2))
+  const horizontal=vertical*camera.aspect
+  targetLookAt.set(0,-7,0)
+  let distance=1
+  function fit(x:number,y:number,z:number) {
+    const p=new THREE.Vector3(x,y,z).sub(targetLookAt)
+    distance=Math.max(distance,p.dot(back)+Math.max(
+      Math.abs(p.dot(right))/(horizontal*.93), Math.abs(p.dot(up))/(vertical*.89),
+    ))
+  }
+  for(const dx of [-1,1])for(const dz of [-1,1]){
+    fit(dx*51,-1.25,dz*51)
+    fit(dx*51,2,dz*51)
+    for(const block of residences.values()) fit(block.x-50+dx*block.width/2,block.height+2,block.y-50+dz*block.depth/2)
+  }
+  targetCameraPosition.copy(targetLookAt).addScaledVector(back,distance)
+  controls.maxDistance=Math.max(145,distance*1.15)
+  camera.far=Math.max(400,distance+180)
+  camera.updateProjectionMatrix()
+  communityOverview=true
+  return true
 }
 
 function frameFireSources(): void {
+  normalLens()
   const candidates = props.simulation?.world?.objects.filter(object => props.fireSourceSelection?.eligibleIds.includes(object.id)) ?? []
   if (!candidates.length || !camera) return
   const frame = fireSourceCamera(candidates.map(object => ({x:object.x-50,y:object.y-50,width:object.width,depth:object.depth})),camera.aspect)
@@ -590,10 +611,6 @@ function applyQuality(): void {
   renderer.shadowMap.enabled=quality.value!=='low'
   let lampCount=0
   scene.traverse(object=>{
-    if(object instanceof THREE.LOD&&object.userData.staticBuilding){
-      object.autoUpdate=quality.value!=='low'
-      if(quality.value==='low')object.levels.forEach((level,index)=>level.object.visible=index===object.levels.length-1)
-    }
     if(object instanceof THREE.DirectionalLight)object.castShadow=quality.value!=='low'
     if(object instanceof THREE.PointLight && object!==fireLight)object.visible=object.userData.indoor?indoorView.value:!indoorView.value&&lampCount++<(quality.value==='high'?10:quality.value==='medium'?5:2)
     if(object instanceof THREE.LOD && object.levels[1] && !object.parent?.userData.actorLod)object.levels[1].distance=object.parent?.userData.limbs ? (quality.value==='high'?32:quality.value==='medium'?22:14) : (quality.value==='high'?150:quality.value==='medium'?100:55)
@@ -607,25 +624,37 @@ function applyQuality(): void {
 
 function buildFrozenCommunity(): void {
   const edges=props.simulation?.road_network?.edges ?? []
-  const junctions=roadJunctions(edges)
-  scene.add(createRoadPavement(edges,junctions.patches,sceneMaterials.surface('asphalt',0xb7bab6,1,1)))
+  residences=residentialLayout({
+    objects:props.simulation?.world?.objects??[],roads:edges,
+    passages:props.simulation?.spatial_network?.edges.filter(edge=>['outdoor','assembly'].includes(edge.kind))??[],
+  })
+  const paths=props.simulation?.spatial_network?.edges.filter(edge=>['outdoor','assembly'].includes(edge.kind))??[]
+  scene.add(finishedRoads(edges,paths,sceneMaterials,markRenderDirty))
   for (const edge of edges) {
-    const distance=Math.hypot(edge.end.x-edge.start.x,edge.end.y-edge.start.y)
-    if(!Number.isFinite(distance)||distance<.001)continue
-    const street=createStreet(distance,roadWidth(edge.width_meters),sceneMaterials,junctions.cuts.get(edge.id),false)
-    street.position.copy(worldPoint((edge.start.x+edge.end.x)/2,(edge.start.y+edge.end.y)/2))
-    street.rotation.y=Math.atan2(edge.end.x-edge.start.x,edge.end.y-edge.start.y);scene.add(street)
-    const length=Math.hypot(edge.end.x-edge.start.x,edge.end.y-edge.start.y)
-    if(length>12) addStreetLight(street.position.x+(edge.end.y-edge.start.y)/length*(edge.width_meters/2+.8),street.position.z-(edge.end.x-edge.start.x)/length*(edge.width_meters/2+.8),street.rotation.y)
+    const dx=edge.end.x-edge.start.x,dz=edge.end.y-edge.start.y
+    const length=Math.hypot(dx,dz)
+    if (length>12) {
+      // At a fork the nominal lamp position may be inside another lane.
+      const offset=(edge.width_meters/2+.8)/length
+      for(const fraction of [.5,.62,.38,.72,.28]){
+        const p={x:edge.start.x+dx*fraction+dz*offset,y:edge.start.y+dz*fraction-dx*offset}
+        if(edges.some(other=>roadDistance(p,other)<other.width_meters/2+.36))continue
+        if(paths.some(path=>roadDistance(p,path)<path.width_meters/2+.24))continue
+        addStreetLight(p.x-50,p.y-50,Math.atan2(dx,dz))
+        break
+      }
+    }
   }
   for (const object of props.simulation?.world?.objects ?? []) {
     const x = object.x - 50, z = object.y - 50
-    if (object.type === 'building') { const building = addBuilding(object.name, x, z, object.width, object.depth, object.floors); buildingMeshes.set(object.id, building) }
+    const home=residences.get(object.id)
+    if (home) buildingMeshes.set(object.id,addBuilding(object,home))
     else if (object.type === 'fire_hydrant') addHydrant(object.name, x, z, /东/.test(object.name), object.id)
     else if (object.type === 'exit') addExit(object.name, x, z,object.entry,object.id)
     else if (['charging_shed', 'micro_fire_station'].includes(object.type)) {
-      const mesh = object.type === 'charging_shed' ? createChargingShed(object.width,object.depth) : createFireStation(object.width,object.depth)
-      fitStaticFootprint(mesh,object.width,object.depth)
+      const mesh = object.type === 'charging_shed' ? new THREE.Group() : createFireStation(object.width,object.depth)
+      if(object.type==='charging_shed')library.attach('shed',mesh,model=>fitChargingShelter(model,object.width,object.depth))
+      else fitStaticFootprint(mesh,object.width,object.depth)
       mesh.position.set(x, 0, z); scene.add(mesh)
       register(mesh, { title: object.name, type: object.type === 'charging_shed' ? '充电棚' : '微型消防站', detail: '本场次冻结地图对象 · 点击可指派机器人到接入点', objectId: object.id, x: object.entry.x, y: object.entry.y })
       if (object.type === 'charging_shed') {
@@ -643,11 +672,16 @@ function buildFrozenCommunity(): void {
     if (['building', 'exit', 'charging_shed'].includes(object.type) || (object.type === 'assembly_point' && !assemblyNodes.value.length)) {
       const canvas = document.createElement('canvas'); canvas.width = 384; canvas.height = 72
       const ctx = canvas.getContext('2d')!
-      ctx.fillStyle = '#17352bed'; ctx.fillRect(0, 0, 384, 72); ctx.fillStyle = '#f4f4df'; ctx.font = '600 40px "Microsoft YaHei", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(object.name, 192, 36, 370)
-      const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: true, transparent: true }))
+      ctx.fillStyle = '#082720ee'; ctx.strokeStyle = '#b6ddcda8'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(2,2,380,68,15); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#f4f4df'; ctx.font = '600 40px "Microsoft YaHei", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(object.name, 192, 36, 370)
+      const labelMap = new THREE.CanvasTexture(canvas)
+      labelMap.colorSpace = THREE.SRGBColorSpace
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({map:labelMap,depthTest:true,depthWrite:false,transparent:true,toneMapped:false}))
       label.userData.buildingLabel = object.id
       const exit=object.type==='exit'?exitModels.find(item=>item.group.userData.exitObjectId===object.id):undefined
-      label.position.set(exit?.group.position.x??x, object.type === 'building' ? object.floors * 3.2 + 2 : object.type==='exit'?6.35:4,exit?.group.position.z??z); label.scale.set(9, 1.7, 1); scene.add(label)
+      if (home) label.position.set(home.x-50,home.height+1.65,home.y-50)
+      else label.position.set(exit?.group.position.x??x,object.type==='exit'?6.35:4,exit?.group.position.z??z)
+      label.scale.set(9,1.7,1)
+      scene.add(label)
       if (object.type === 'charging_shed') register(label, { title: object.name, type: '充电棚', detail: '起火候选对象', objectId: object.id, x: object.entry.x, y: object.entry.y })
     }
   }
@@ -756,6 +790,7 @@ function showIndoor(): void {
     person?.building_id || visibleIndoorBuilding.value || props.simulation?.environment.indoor?.building_id || indoorBuildings.value[0]?.id)
 }
 function toggleIndoor(silent:boolean): void {
+  normalLens()
   indoorView.value = !indoorView.value
   roomInspection.value=false
   syncIndoorContext()
@@ -766,14 +801,20 @@ function toggleIndoor(silent:boolean): void {
   for(const child of scene.children) if(child.userData.buildingLabel) child.visible=true
   for (const [id, object] of buildingMeshes) {
     object.visible=true
+    object.userData.cutaway=indoorView.value && occupiedBuildings.has(id)
     object.traverse(child => {
     const mesh = child as THREE.Mesh
     const materials = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
-    for (const mat of materials) { mat.transparent = indoorView.value && occupiedBuildings.has(id); mat.opacity = mat.transparent ? .13 : 1; mat.depthWrite = !mat.transparent; mat.needsUpdate = true }
+    for (const mat of materials) {
+      Object.assign(mat,object.userData.cutaway?{transparent:true,opacity:.13,depthWrite:false}:mat.userData.rest)
+      mat.needsUpdate=true
+    }
     })
   }
   if (home) {
-    viewMode.value = 'director'; targetLookAt.set(home.x - 50, home.floors * 1.5, home.y - 50)
+    const exterior=indoorView.value?undefined:residences.get(home.id)
+    viewMode.value = 'director'
+    targetLookAt.set((exterior?.x??home.x)-50,(exterior?.height??home.floors*3)*.5,(exterior?.y??home.y)-50)
     targetCameraPosition.copy(targetLookAt).add(new THREE.Vector3(20, 10, 26)); controls.enabled = true
   }
   if(!indoorView.value)for(const child of indoorGeometry.children){child.visible=true;child.userData.sliceVisible=true}
@@ -781,7 +822,7 @@ function toggleIndoor(silent:boolean): void {
   if(!silent)flashNotice(indoorView.value ? '楼内示意剖面：人物按服务端三维通道位置行走，不是真实户型或实测楼梯' : '已恢复建筑外观')
 }
 function focusIndoorFloor(floor:number,buildingId?:string):void {
-  communityOverview=false
+  normalLens()
   const id=buildingId||props.simulation?.environment.indoor?.building_id||visibleIndoorBuilding.value||indoorBuildings.value[0]?.id
   const building=props.simulation?.world?.objects.find(object=>object.id===id)
   if(!building)return
@@ -813,9 +854,9 @@ function syncIndoorContext():void {
   for(const layer of [groundPlane,environmentAssetLayer,roadNetworkLayer,blockageLayer,vehicleVisuals?.layer,rescueVisuals?.layer])if(layer)layer.visible=!interior
   const hour=Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0]??'20',10)
   const night=hour>=18||hour<6
-  scene.background=new THREE.Color(interior?0x223a32:night?0x142329:0xdde3e3)
-  scene.fog=interior?null:new THREE.FogExp2(night?0x142329:0xdde3e3,night ? .008 : .005)
-  scene.environmentIntensity=interior ? .65 : .45
+  scene.background=new THREE.Color(interior?0x223a32:night?0x061710:0x13261f)
+  scene.fog=interior?null:new THREE.FogExp2(night?0x061710:0x13261f,night ? .00135 : .0009)
+  scene.environmentIntensity=interior ? .65 : .09
 }
 function focusKitchen():void {
   const id=props.simulation?.environment.indoor?.source_zone_id
@@ -853,17 +894,18 @@ function indoorActorVisible(person:{height?:number;building_id?:string;indoor_st
   return height===0||floorContainsHeight(height,level,visibleIndoorFloor.value===1?0:floorHeight(visibleIndoorFloor.value-1)+.06)
 }
 function focusPoint(x: number, y: number): void {
-  communityOverview=false
+  normalLens()
   if(indoorView.value)toggleIndoor(true)
   viewMode.value = 'director'; controls.enabled = true
   targetLookAt.copy(worldPoint(x, y)); targetCameraPosition.copy(targetLookAt).add(new THREE.Vector3(15, 28, 26)); renderDirty = true
 }
 function focusBuilding(id:string):void{
-  communityOverview=false
+  normalLens()
   const building=props.simulation?.world?.objects.find(item=>item.id===id&&item.type==='building')
   if(!building)return
-  focusPoint(building.x,building.y)
-  const height=building.floors*3.2
+  const home=residences.get(id)
+  focusPoint(home?.x??building.x,home?.y??building.y)
+  const height=home?.height??building.floors*3.2
   // Keep the roof status and entrance inside the central viewing area on
   // phones, where the view tools occupy the upper part of the canvas.
   targetLookAt.y=height*.8
@@ -984,10 +1026,10 @@ function animate(time = 0): void {
   if(robotGroup?.userData.targetPosition) {
     const distance=actorMotion.step(robotGroup, delta, activelyAnimating)
     for(const wheel of robotGroup.userData.wheels as THREE.Mesh[])wheel.rotation.x-=distance/.23
-    actorAssets.updateRobot(robotGroup, delta, distance, props.robot?.state ?? 'idle', activelyAnimating, visualSeconds, props.robot?.battery ?? 0)
+    actorAssets.updateRobot(robotGroup, distance, props.robot?.state ?? 'idle', activelyAnimating, visualSeconds)
   }
   if (fireLight) fireLight.intensity = (props.simulation?.fire.intensity ?? 0) <= 0 ? 0 : props.effectsEnabled === false ? 2.4 : 5.5 + (reducedMotion ? 0 : Math.sin(time * .011) * 1.3) + fireScale * 2
-  if (roadHeatMesh) (roadHeatMesh.material as THREE.MeshBasicMaterial).opacity = .32 + (reducedMotion ? 0 : Math.sin(time * .0024) * .08)
+  if (roadHeatMesh) (roadHeatMesh.material as THREE.MeshBasicMaterial).opacity = .62 + (reducedMotion ? 0 : Math.sin(time * .0024) * .05)
   for (const heat of stairHeatMeshes.values()) {
     const density = Number(heat.userData.density ?? 0)
     const heatMaterial = heat.material as THREE.MeshBasicMaterial
@@ -1007,12 +1049,14 @@ function animate(time = 0): void {
   controls.update()
   for(const child of scene.children)if(child instanceof THREE.Sprite && child.userData.buildingLabel) {
     const distance=child.position.distanceTo(camera.position)
-    const width=Math.min(7,Math.max(2,distance*.09));child.scale.set(width,width*72/384,1)
+    const width=Math.min(13,Math.max(2,distance*.21*Math.tan(camera.fov*Math.PI/360)));child.scale.set(width,width*72/384,1)
     child.visible=viewMode.value!=='resident' && distance>12 && !indoorView.value && !props.buildingSignals?.some(signal=>signal.id===child.userData.buildingLabel)
   }
   buildingReleaseVisuals.step(camera,!indoorView.value&&viewMode.value!=='resident'&&!props.compact)
   if(indoorFireVisuals?.group.visible)indoorFireVisuals.step(effectTime,camera,qualityFactor,roomInspection.value,delta,activelyAnimating&&!reducedMotion&&props.effectsEnabled!==false)
-  renderer.render(scene, camera)
+  if (courtyardShading && !indoorView.value && quality.value === 'high' && !props.highContrast) {
+    courtyardShading.render(renderer, scene, camera, camera.position.distanceTo(controls.target)>50 ? 2.6 : .9)
+  } else renderer.render(scene, camera)
   frameCount++
   if(time-sampleStarted>=1000) {
     fps.value=activelyAnimating?Math.round(frameCount*1000/(time-sampleStarted)):0
@@ -1116,7 +1160,7 @@ function updateEntities(): void {
   }
   if(scene){
     if(buildingReleaseVisuals.layer.parent!==scene)scene.add(buildingReleaseVisuals.layer)
-    buildingReleaseVisuals.sync(props.buildingSignals??[],props.simulation?.world?.objects.filter(item=>item.type==='building')??[])
+    buildingReleaseVisuals.sync(props.buildingSignals??[],props.simulation?.world?.objects.filter(item=>item.type==='building')??[],residences)
   }
   if (scene && props.simulation?.world) {
     const anchor = props.simulation.world.fire_source?.ignition_position
@@ -1208,9 +1252,9 @@ function updateEntities(): void {
   }
   const hour=Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0] ?? '20',10)
   const night=hour>=18 || hour<6
-  if (ambientLight) ambientLight.intensity = props.highContrast ? 3.2 : night ? 1.5 : 2.8
-  if (scene.fog instanceof THREE.FogExp2) scene.fog.density = props.highContrast ? .001 : night ? .0035 : .0015
-  ;(groundPlane.material as THREE.MeshStandardMaterial).color.setHex(night ? 0x647066 : 0xaaa995)
+  if (ambientLight) ambientLight.intensity = props.highContrast ? 3.2 : indoorView.value ? 1.8 : night ? .82 : .56
+  if (scene.fog instanceof THREE.FogExp2) scene.fog.density = props.highContrast ? .001 : night ? .00135 : .0009
+  ;(groundPlane.material as THREE.MeshStandardMaterial).color.setHex(night ? 0xc5d2d5 : 0xf4f1ea)
   for (const helper of displayedHelpers.value) {
     const id = helperIdentity(helper)
     let mesh = helperMeshes.get(id)
@@ -1374,7 +1418,7 @@ function setView(mode: typeof viewMode.value): void {
   if (mode === 'resident') selectedResident.value = activeResident.value?.id ?? props.simulation?.residents[0]?.id ?? ''
   if(mode==='resident' && activeResident.value?.indoor_stage && activeResident.value.indoor_stage!=='outdoor' && !indoorView.value)showIndoor()
   viewMode.value = mode; controls.enabled = mode === 'director'
-  communityOverview=false
+  normalLens()
   if (mode === 'director') {
     if (indoorView.value && visibleIndoorFloor.value) { focusIndoorFloor(visibleIndoorFloor.value, visibleIndoorBuilding.value); return }
     const origin = props.simulation?.world?.fire_source?.ignition_position ?? props.simulation?.world?.fire_origin
@@ -1640,7 +1684,7 @@ watch(() => props.events?.[0]?.sequence, () => {
   if (!event || !scene) return
   directorCue.value = event.message
   const target = event.payload?.x !== undefined && event.payload?.y !== undefined ? worldPoint(event.payload.x, event.payload.y) : null
-  if (target && !props.compact && !indoorView.value && props.cameraEnabled !== false) { targetLookAt.copy(target); targetCameraPosition.copy(target).add(new THREE.Vector3(18, 24, 22)); renderDirty = true }
+  if (target && !props.compact && !indoorView.value && props.cameraEnabled !== false) { normalLens(); targetLookAt.copy(target); targetCameraPosition.copy(target).add(new THREE.Vector3(18, 24, 22)); renderDirty = true }
   window.setTimeout(() => { if (directorCue.value === event.message) directorCue.value = '' }, 4200)
 })
 onMounted(() => {
@@ -1662,6 +1706,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(animationFrame); resizeObserver?.disconnect(); document.removeEventListener('visibilitychange', onVisibilityChange)
   if (renderer) { renderer.domElement.removeEventListener('pointerdown', onPointerDown); renderer.domElement.removeEventListener('pointerup', onPointerUp); renderer.domElement.removeEventListener('pointermove', onPointerMove); renderer.domElement.removeEventListener('pointercancel', cancelMarquee); renderer.domElement.removeEventListener('webglcontextlost', onContextLost); renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored) }
   controls?.dispose()
+  library.dispose()
   actorAssets.dispose()
   actorMotion.clear()
   roadVisuals.dispose()
@@ -1678,6 +1723,7 @@ onBeforeUnmount(() => {
       item.dispose()
     }
   })
+  courtyardShading?.dispose()
   sceneMaterials.dispose()
   renderer?.renderLists.dispose(); renderer?.dispose(); renderer?.forceContextLoss(); renderer?.domElement.remove()
 })
@@ -1730,6 +1776,7 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
       <div v-if="!compact" ref="sceneUtilities" class="scene-utilities" role="group" aria-label="现场显示与车辆工具" :data-expanded="sceneToolsExpanded">
         <button class="scene-utilities-toggle" type="button" aria-label="现场工具" :aria-expanded="sceneToolsExpanded" :aria-controls="sceneToolsId" @click="sceneToolsExpanded=!sceneToolsExpanded"><AppIcon name="eye" :size="18" />{{sceneToolsExpanded?'收起工具':'现场工具'}}<AppIcon name="chevron" :size="16" /></button>
         <div :id="sceneToolsId" class="scene-utilities-content">
+        <a class="scene-tour" href="/tour" target="_blank" rel="noopener" title="在新标签页打开小区三维漫游"><AppIcon name="compass" :size="18" />小区三维漫游</a>
         <label v-if="displayToolsOpen" class="scene-quality">画面品质<select v-model="quality" aria-label="三维画质"><option value="high">精细</option><option value="medium">均衡</option><option value="low">流畅</option></select><small role="status" :title="actorAssetLabel">{{ modelResourceStatus === 'loading' ? '模型加载中' : modelResourceStatus === 'fallback' ? '轻量模型' : status === 'running' && fps ? fps + ' fps' : '静止省电' }}</small></label>
         <button type="button" :disabled="!indoorBuildings.length" :title="indoorBuildings.length ? '显示楼内通道、楼梯与居民位置' : '当前场次没有可观察的室内通道，请检查场景配置或新建连续空间演练'" :aria-pressed="indoorView" @click="showIndoor"><AppIcon name="building" :size="18" />{{ indoorView ? '恢复建筑外观' : '查看楼内透视' }}</button>
         <button v-if="simulation?.environment.indoor" type="button" @click="emit('inspectIndoor')"><AppIcon name="fire" :size="18"/>楼内烟气与门控</button>

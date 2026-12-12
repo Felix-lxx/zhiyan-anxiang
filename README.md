@@ -2,7 +2,7 @@
 
 面向社区火情初期的住户通知、重点人员接应、有限资源处置与演练复盘。通过两个角色端，把场景准备、三维现场、人工决策、责任任务和结果证据连接起来。
 
-![住宅厨房、成员需求与分户指挥](docs/images/population-operations-1440.png)
+![小区三维漫游，消防车专属车位与环岛巡检](docs/images/blender-tour.jpg)
 
 [操作指南](使用指南.md) · [系统架构](docs/architecture/README.md) · [部署升级](docs/operations/deployment.md) · [当前交付与验证](docs/reports/current-release.md) · [文档导航](docs/README.md)
 
@@ -14,6 +14,10 @@
 | --- | --- |
 | 夜间充电棚火灾 | 熟睡住户通知、多楼栋接应、消防车接近、有效供水、通道保障与条件放行 |
 | 住宅厨房火灾 | 厨房—玄关—入户门—公共走廊的烟气与通行、双门控制、到户核查和重点人员护送 |
+
+登录后可从项目页或三维导演台进入[小区三维漫游](http://127.0.0.1:5173/tour)。漫游提供小区鸟瞰、南侧与西侧车位的[云梯展开](docs/images/blender-ladder.jpg)、巡检车跟随和[南巷厨房](docs/images/blender-kitchen.jpg)。导演台根据本场演练的道路、楼位和出入口放置模型，[路口与路缘石](docs/images/director-streets.jpg)沿实际路网生成，路侧色带显示通行风险。
+
+漫游中按 `F` 在自由视角和当前机位间切换。`WASD` 移动，`Q / E` 升降，按住 `Shift` 加速。鼠标左键拖动转向，右键平移，中键上下拖动或滚轮缩放。固定机位使用 Blender 渲染结果和场景深度，自由视角由 Three.js 实时计算光照与材质，反射和明暗可能不同。
 
 保留组织者端和参演人员端。组织者准备与指挥，参演人员接收责任任务、报告到位、提交处置证据、上报异常和集合清点。
 
@@ -104,6 +108,8 @@
 
 ## 快速启动
 
+浏览器直接加载随仓库交付的三维资源，运行前端无需安装 Blender。编辑模型或重新导出时，请先安装 Git LFS，在仓库根目录执行 `git lfs install --local` 和 `git lfs pull`，再按[模型导出与核验说明](frontend/tools/blender.md)操作。
+
 依赖Python 3.11+、Node.js 22和npm。从仓库根目录开始：
 
 ```powershell
@@ -122,6 +128,8 @@ Set-Location frontend
 npm ci
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
+
+仅查看模型时，启动前端即可直接访问[小区全景](http://127.0.0.1:5173/tour)、[云梯全伸](http://127.0.0.1:5173/tour#extended)、[巡检跟车](http://127.0.0.1:5173/tour#patrol)、[厨房全景](http://127.0.0.1:5173/tour#kitchen)或[餐桌近景](http://127.0.0.1:5173/tour#table)。参加演练需要启动后端并登录。
 
 访问[平台](http://127.0.0.1:5173)、[健康检查](http://127.0.0.1:8000/api/v1/health)和[接口文档](http://127.0.0.1:8000/docs)。开发账号读取本地`.env`的`BOOTSTRAP_ADMIN_USERNAME`、`BOOTSTRAP_ADMIN_PASSWORD`；密钥和运行数据不提交。
 
@@ -155,6 +163,9 @@ Docker部署执行`docker compose up --build`，使用PostgreSQL和前端代理�
 | `frontend/public/assets/`、`frontend/tools/` | 运行资产、许可证与资源处理工具 |
 | `docs/architecture/`、`guides/`、`operations/`、`reports/` | 当前架构、操作、运维和交付证据 |
 | `scripts/` | 仓库检查与选定资源获取 |
+| [`model/`](model/README.md) | 小区场景与独立三维模型。已验收的[四轴云梯消防车](model/消防车/使用说明.md)提供 Blender 工程、带动画的 GLB 和[整车预览](images/消防车/近景精修/实时整车.png) |
+
+模型源文件按用途保留完整小区、四种住宅楼、云梯消防车、巡检车与最新厨房。厨房源工程为 `南巷厨房_1994_餐区降噪.blend`，灶台和完整厨房共用这一份工程。网页使用的压缩模型、原贴图和固定机位图位于 `frontend/public/assets/blender/`。
 
 系统采用模块化单体。权威状态、命令、事件和证据共享演练事务边界；Three.js消费服务端状态。[架构与依赖方向](docs/architecture/README.md) · [贡献指南](CONTRIBUTING.md)。
 

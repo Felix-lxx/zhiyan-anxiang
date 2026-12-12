@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { BlenderVehicle } from './blenderVehicle'
+import { loadBlenderAsset } from './blenderAssets'
 import { fitActorHeight } from './actorFit'
 import { plantFoot, type LegChain } from './footPlacement'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -12,11 +14,7 @@ type PersonRig = {
   forearm?: THREE.Object3D; forearmPose?: THREE.Quaternion;
   legs:Array<LegChain & {sole:number;poses:THREE.Quaternion[];shoe?:THREE.Object3D;shoePosition?:THREE.Vector3}>;
 }
-type RobotRig = {
-  model: THREE.Group; wheels: THREE.Object3D[]; head: THREE.Group; lidar: THREE.Mesh;
-  beacon: THREE.Mesh; lamps: THREE.MeshStandardMaterial; heading: number;
-  wheelAngles: number[]; batteryBars: THREE.MeshStandardMaterial[];
-}
+type RobotRig = { rig: BlenderVehicle; heading: number }
 export type ActorAssetStatus = 'loading' | 'ready' | 'fallback'
 
 /** One owner per arena: skeletons are independent, mesh buffers are shared only within
@@ -60,6 +58,7 @@ export class ActorAssets {
     const timeout = window.setTimeout(() => controller.abort(), 30000)
     const request = import('three/examples/jsm/loaders/GLTFLoader.js')
       .then(async ({ GLTFLoader }) => {
+        if (name === 'patrol') return loadBlenderAsset('patrol',controller.signal)
         const response = await fetch(`${import.meta.env.BASE_URL}assets/actors/${name}.glb`, { signal: controller.signal })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         return new GLTFLoader().parseAsync(await response.arrayBuffer(), '')
@@ -245,80 +244,15 @@ export class ActorAssets {
     this.attaching.add(root)
     root.userData.assetModelStatus = 'loading'
     try {
-      const asset = await this.load('husky-parts')
+      const asset = await this.load('patrol')
       if (this.disposed || this.robots.has(root)) return
-      const model = new THREE.Group(); model.name = 'inspection-ugv'
-      const chassis = new THREE.Group()
-      chassis.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0)))
-      chassis.position.y = .13228; model.add(chassis)
-      const component = (name: string, x = 0, y = 0, z = 0) => {
-        const source = asset.scene.getObjectByName(name)
-        if (!source) throw new Error(`底盘缺少 ${name}`)
-        const instance = source.clone(true); instance.position.set(x, y, z); chassis.add(instance); return instance
-      }
-      component('base_link'); component('top_chassis'); component('top_plate', .0812, 0, .245)
-      component('bumper', .48, 0, .091); component('bumper', -.48, 0, .091).rotation.z = Math.PI
-      const wheels: THREE.Object3D[] = []
-      for (const x of [-.256, .256]) for (const y of [-.2775, .2775]) {
-        const pivot = new THREE.Group(); pivot.position.set(x, y, .03282); chassis.add(pivot)
-        const wheel = component('wheel'); chassis.remove(wheel); pivot.add(wheel); wheels.push(pivot)
-      }
-      const metal = new THREE.MeshStandardMaterial({ color: 0x303b3f, roughness: .48, metalness: .65 })
-      const shell = new THREE.MeshStandardMaterial({ color: 0xdadfd9, roughness: .6, metalness: .2 })
-      const glass = new THREE.MeshStandardMaterial({ color: 0x122a32, roughness: .18, metalness: .55 })
-      const lamps = new THREE.MeshStandardMaterial({ color: 0x91dfc3, emissive: 0x55d5af, emissiveIntensity: .7 })
-      const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = model) => {
-        const mesh = new THREE.Mesh(geometry, material); mesh.position.set(x, y, z); parent.add(mesh); return mesh
-      }
-      add(new RoundedBoxGeometry(.4, .16, .46, 2, .018), shell, 0, .49, .04)
-      // Service hatch, sealed vents and emergency-stop cap stay inside the
-      // existing chassis footprint; these details never widen navigation.
-      add(new RoundedBoxGeometry(.23,.014,.18,2,.008),metal,0,.58,.04)
-      for(const x of [-.09,.09])for(const z of [-.025,.105])
-        add(new THREE.CylinderGeometry(.007,.007,.006,6),metal,x,.591,z)
-      for(const side of [-1,1])for(let i=0;i<6;i++)
-        add(new THREE.BoxGeometry(.006,.008,.025),metal,side*.202,.475+i*.015,.11)
-      const stopBase=add(new THREE.CylinderGeometry(.022,.025,.012,12),metal,.14,.585,-.12)
-      stopBase.name='emergency-stop-base'
-      const stopCap=add(new THREE.CylinderGeometry(.018,.018,.017,12),new THREE.MeshStandardMaterial({color:0xb8362b,roughness:.5}),.14,.599,-.12)
-      stopCap.name='emergency-stop-cap'
-      for (const x of [-.16, .16]) for (const z of [-.12, .2]) add(new THREE.CylinderGeometry(.012, .012, .012, 8), metal, x, .576, z)
-      // Inspection mast, dual cameras, rotating lidar and sealed speaker housing.
-      add(new THREE.CylinderGeometry(.026, .034, .38, 12), metal, 0, .73, -.17)
-      const head = new THREE.Group(); head.position.set(0, .94, -.17); model.add(head)
-      add(new RoundedBoxGeometry(.3, .14, .14, 2, .012), shell, 0, 0, 0, head)
-      for (const x of [-.087, .087]) {
-        const rim = add(new THREE.CylinderGeometry(.045, .045, .026, 20), metal, x, 0, -.084, head); rim.rotation.x = Math.PI / 2
-        const lens = add(new THREE.CylinderGeometry(.033, .033, .028, 20), glass, x, 0, -.092, head); lens.rotation.x = Math.PI / 2
-      }
-      const lidar = add(new THREE.CylinderGeometry(.095, .095, .075, 24), metal, 0, 1.065, -.17)
-      add(new THREE.BoxGeometry(.065, .018, .01), glass, 0, 0, -.094, lidar)
-      add(new THREE.CylinderGeometry(.065, .065, .018, 24), shell, 0, 1.11, -.17)
-      add(new RoundedBoxGeometry(.17, .15, .12, 2, .008), metal, 0, .655, .17)
-      for (let i = 0; i < 5; i++) add(new THREE.BoxGeometry(.125, .009, .006), shell, 0, .611 + i * .021, .234)
-      add(new THREE.CylinderGeometry(.007, .012, .31, 8), metal, .14, .74, .17)
-      const beacon = add(new THREE.CylinderGeometry(.034, .034, .06, 16), lamps, -.135, .62, .16)
-      const batteryBars: THREE.MeshStandardMaterial[] = []
-      for (let i = 0; i < 5; i++) {
-        const segment = new THREE.MeshStandardMaterial({ color: 0x73b9a0, emissive: 0x367660, emissiveIntensity: .4 })
-        batteryBars.push(segment)
-        add(new THREE.BoxGeometry(.042, .012, .025), segment, (i - 2) * .051, .579, .07)
-      }
-      // Reflective bumper strips and a rear service handle are actual geometry.
-      const reflect = new THREE.MeshStandardMaterial({ color: 0xd4a549, roughness: .5, metalness: .2 })
-      for (const x of [-.13, .13]) add(new THREE.BoxGeometry(.06, .04, .01), reflect, x, .49, .275)
-      for (const x of [-.23, .23]) {
-        add(new THREE.CylinderGeometry(.013, .013, .11, 8), metal, x, .39, .39)
-      }
-      const handle = add(new THREE.CylinderGeometry(.013, .013, .46, 8), metal, 0, .445, .39); handle.rotation.z = Math.PI / 2
-      for (const x of [-.2, .2]) add(new THREE.BoxGeometry(.08, .026, .015), new THREE.MeshStandardMaterial({ color: 0xfff2d9, emissive: 0xffddab, emissiveIntensity: .8 }), x, .28, -.505)
-      model.traverse(child => { if (child instanceof THREE.Mesh) { child.castShadow = true; child.receiveShadow = true }; child.userData.selection = root.userData.selection })
-      const fallback = new THREE.Group()
-      for (const child of [...root.children]) if (child !== root.userData.scan) fallback.add(child)
-      const lod = new THREE.LOD(); lod.addLevel(model, 0); lod.addLevel(fallback, this.robotDistance(), .12); root.add(lod)
-      root.userData.actorLod = lod
-      this.robots.set(root, { model, wheels, head, lidar, beacon, lamps, heading: root.rotation.y, wheelAngles: [0, 0, 0, 0], batteryBars })
-      this.mounted.add(model); this.track(model); root.userData.assetModelStatus = 'ready'
+      const rig = new BlenderVehicle(asset,false,true,[2.4,1.25])
+      rig.body.traverse(child => { child.userData.selection = root.userData.selection })
+      for (const child of root.children) if (child !== root.userData.scan) child.visible = false
+      root.add(rig.body)
+      this.robots.set(root, {rig, heading:root.rotation.y})
+      this.mounted.add(rig.body)
+      root.userData.assetModelStatus = 'ready'
       this.changed(this.pending ? 'loading' : this.failed ? 'fallback' : 'ready')
     } catch {
       if (!this.disposed) { root.userData.assetModelStatus = 'fallback'; this.failed = true; this.retryJobs.set(root, () => this.robot(root)); this.changed('fallback') }
@@ -334,39 +268,23 @@ export class ActorAssets {
     if (!this.disposed) this.changed(this.retryJobs.size ? 'fallback' : 'ready')
   }
 
-  updateRobot(root: THREE.Group, delta: number, distance: number, state: string, active: boolean, seconds: number, battery = 100) {
-    const rig = this.robots.get(root)
-    if (!rig) return
-    // Pivot axes stay in ROS coordinates; wheel mesh orientation never accumulates drift.
-    const turn = Math.atan2(Math.sin(root.rotation.y - rig.heading), Math.cos(root.rotation.y - rig.heading))
-    rig.heading = root.rotation.y
-    rig.wheels.forEach((wheel, index) => {
-      if (active) rig.wheelAngles[index] = (rig.wheelAngles[index]! + (distance + (index % 2 ? 1 : -1) * turn * .2775) / .1651) % (Math.PI * 2)
-      wheel.rotation.y = rig.wheelAngles[index]!
-    })
-    rig.batteryBars.forEach((material, index) => {
-      const charged = Math.max(0, Math.min(100, battery)) > index * 20
-      const color = !charged ? 0x293331 : battery < 20 ? 0xdba245 : 0x73b9a0
-      material.color.setHex(color); material.emissive.setHex(charged ? color : 0x000000)
-    })
-    const scanning = ['sensing', 'inspecting', 'scanning', 'verifying'].includes(state)
-    if (active && scanning) { rig.lidar.rotation.y += delta * 7; rig.head.rotation.y = Math.sin(seconds * .7) * .45 }
-    else if(active)rig.head.rotation.y=THREE.MathUtils.damp(rig.head.rotation.y,0,10,delta)
-    const blocked = ['blocked', 'failed', 'low_battery'].includes(state)
-    rig.lamps.color.setHex(blocked ? 0xe9ae4e : 0x91dfc3)
-    rig.lamps.emissive.setHex(blocked ? 0xd88522 : 0x55d5af)
-    rig.lamps.emissiveIntensity = active && scanning ? .9 + Math.sin(seconds * 4) * .35 : .55
+  updateRobot(root: THREE.Group, distance: number, state: string, active: boolean, seconds: number) {
+    const model = this.robots.get(root)
+    if (!model) return
+    const turn = Math.atan2(Math.sin(root.rotation.y-model.heading),Math.cos(root.rotation.y-model.heading))
+    model.heading = root.rotation.y
+    const steering = active && distance > .0001 ? THREE.MathUtils.clamp(Math.atan(1.45*turn/distance),-.48,.48) : 0
+    const scanning = ['sensing','inspecting','scanning','verifying'].includes(state)
+    model.rig.drive(root.userData.walkedDistance ?? 0, steering, seconds, scanning, active && scanning)
   }
 
   private personDistance() { return this.quality === 'high' ? 65 : this.quality === 'medium' ? 40 : 18 }
-  private robotDistance() { return this.quality === 'high' ? 80 : this.quality === 'medium' ? 50 : 22 }
   setQuality(quality: 'high' | 'medium' | 'low') {
     this.quality = quality
     for (const root of this.people.keys()) {
       const lod = root.userData.actorLod as THREE.LOD
       lod.levels[1]!.distance = this.personDistance(); lod.levels[2]!.distance = this.personDistance() * 2
     }
-    for (const root of this.robots.keys()) (root.userData.actorLod as THREE.LOD).levels[1]!.distance = this.robotDistance()
   }
 
   private releaseResources() {
@@ -381,6 +299,7 @@ export class ActorAssets {
     for (const controller of this.transfers) controller.abort()
     this.transfers.clear()
     for (const rig of this.people.values()) { rig.mixer.stopAllAction(); rig.mixer.uncacheRoot(rig.mixer.getRoot()) }
+    for (const {rig} of this.robots.values()) rig.dispose()
     for (const model of this.mounted) model.removeFromParent()
     this.releaseResources(); this.people.clear(); this.robots.clear(); this.mounted.clear(); this.requests.clear(); this.retryJobs.clear(); this.attaching.clear()
   }

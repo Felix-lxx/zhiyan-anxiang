@@ -76,21 +76,16 @@ test('imported asset fitting respects the whole footprint, ground and proportion
   assert.ok(source.matrix.equals(before),'The shared prototype is not transformed by placement')
 })
 
-test('selected photographic assets match their recorded checksums and glTF dependencies remain local',async()=>{
+test('selected photographic surfaces match their recorded checksums',async()=>{
   const root=new URL('../public/assets/',import.meta.url)
   const manifest=JSON.parse(await readFile(new URL('community-real/asset-manifest.json',root),'utf8'))
   assert.equal(manifest.license,'CC0-1.0')
-  assert.equal(manifest.files.length,22)
+  assert.equal(manifest.files.length,12)
   for(const entry of manifest.files){
     assert.ok(!entry.file.includes('..')&&!entry.file.startsWith('/'))
     const bytes=await readFile(new URL(entry.file,root))
     assert.equal(bytes.length,entry.bytes)
     assert.equal(createHash('sha256').update(bytes).digest('hex'),entry.sha256)
-    if(!entry.file.endsWith('.gltf'))continue
-    const gltf=JSON.parse(bytes.toString('utf8'))
-    for(const part of [...gltf.buffers??[],...gltf.images??[]])if(part.uri){
-      assert.ok(!/^(?:\w+:|\/)/.test(part.uri)&&!part.uri.includes('..'),'No CDN or escaping runtime dependency')
-      await readFile(new URL(part.uri,new URL(entry.file,root)))
-    }
+    assert.match(entry.file,/^surfaces\/.+_(diff|nor_gl|rough)_1k\.jpg$/)
   }
 })

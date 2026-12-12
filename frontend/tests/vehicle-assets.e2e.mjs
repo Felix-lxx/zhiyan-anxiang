@@ -7,6 +7,7 @@ try {
   const errors=[];page.on('pageerror',error=>errors.push(error.message))
   await page.goto((process.env.QA_BASE_URL||'http://127.0.0.1:5181')+'/tests/kitchen-director.html')
   await page.locator('.twin-stage canvas').waitFor()
+  await page.route('**/assets/blender/truck.glb',route=>route.abort())
   await page.route('**/kenney-car-kit/Textures/colormap.png',route=>route.abort())
   await page.evaluate(async()=>{
     window.__vehiclePolicyViolations=[]
@@ -19,6 +20,7 @@ try {
   })
   await page.waitForFunction(()=>window.__vehicleAssetCheck.visuals.loadingCount===0)
   assert.equal(await page.evaluate(()=>window.__vehicleAssetCheck.visuals.failedCount),2)
+  await page.unroute('**/assets/blender/truck.glb')
   await page.unroute('**/kenney-car-kit/Textures/colormap.png')
   await page.evaluate(()=>window.__vehicleAssetCheck.visuals.retryFailed())
   const result=await page.evaluate(async()=>{
@@ -28,12 +30,12 @@ try {
     const {createAssemblyPoint}=await import('/src/three/assemblyPoint.ts')
     const {visuals,data}=window.__vehicleAssetCheck
     const records=[...visuals.models.values()].map(root=>{
-      let mapped=true,count=0
+      let mapped=true,count=0,textures=0
       root.userData.body.traverse(mesh=>{
         if(!mesh.isMesh)return
-        for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){count++;mapped=mapped&&material.map?.image?.width>0}
+        for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){count++;if(material.map){textures++;mapped=mapped&&material.map.image?.width>0}}
       })
-      return {status:root.userData.assetStatus,mapped,count,heading:root.rotation.y}
+      return {status:root.userData.assetStatus,mapped:mapped&&textures>0,count,heading:root.rotation.y}
     })
     visuals.update(data.map(v=>({...v,heading_radians:0})),19,false)
     const replay=[...visuals.models.values()].map(root=>root.rotation.y)

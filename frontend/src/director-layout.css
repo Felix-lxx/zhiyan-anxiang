@@ -1,12 +1,13 @@
 /* Single owner of immersive overlay geometry. Skin: atlas-director.css; type: director-readability.css. */
 .scene-utilities { position:absolute; z-index:9; top:16px; left:16px; right:16px; display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:6px; border:1px solid #36594f; border-radius:8px; background:#092720; color:#e9f2ed; }
-.scene-utilities button,.scene-utilities select { min-height:44px; border:1px solid #51766a; border-radius:6px; background:#173e33; color:#e9f2ed; font:inherit; font-size:16px; padding:8px 12px; }
-.scene-utilities button { display:inline-flex; align-items:center; justify-content:center; gap:8px; cursor:pointer; }
+.scene-utilities :is(button,select,.scene-tour) { min-height:44px; border:1px solid #51766a; border-radius:6px; background:#173e33; color:#e9f2ed; font:inherit; font-size:16px; padding:8px 12px; }
+.scene-utilities :is(button,.scene-tour) { display:inline-flex; box-sizing:border-box; text-decoration:none; align-items:center; justify-content:center; gap:8px; cursor:pointer; }
 .scene-utilities button:disabled { opacity:.6; cursor:not-allowed; }
-.scene-utilities button[aria-pressed=true] { background:#245e4d; border-color:#9cd6bd; }
+.scene-utilities .scene-tour, .scene-utilities button[aria-pressed=true] { background:#245e4d; border-color:#9cd6bd; }
+.scene-utilities :is(button:not(:disabled),.scene-tour):hover { background:#2e6756; border-color:#b0e3ce; }
 .scene-utilities .scene-utilities-toggle { display:none; }
 .scene-utilities-content { display:contents; }
-.scene-utilities :is(button,select):focus-visible { outline:2px solid #a1e4c9; outline-offset:2px; }
+.scene-utilities :is(button,select,.scene-tour):focus-visible { outline:2px solid #a1e4c9; outline-offset:2px; }
 .scene-quality { display:flex; align-items:center; gap:8px; padding-inline:6px; font-size:16px; }
 .scene-quality select { width:auto; }
 .scene-quality small { font-size:14px; min-width:64px; color:#b9d5c8; font-variant-numeric:tabular-nums; }
@@ -185,7 +186,7 @@ html .operations-center--immersive .director-drawer>.training-journey { flex:1; 
   html .operations-center--immersive>.director-stage .scene-utilities[data-expanded=true] { max-height:calc(100dvh - var(--director-topbar) - var(--director-timeline) - 88px); overflow-y:auto; }
   .scene-quality { grid-column:1/-1; justify-content:space-between; padding:0; font-size:14px; gap:4px; }
   .scene-quality small { min-width:0; font-size:14px; }
-  .scene-utilities button,.scene-utilities select { font-size:16px; padding:6px; }
+  .scene-utilities :is(button,select,.scene-tour) { font-size:16px; padding:6px; }
   .scene-floor-controls { grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) 88px; order:2; }
   .scene-floor-controls select { width:100%; }
   html .operations-center--immersive>.director-topbar { padding:8px 12px; gap:6px; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:44px 44px; grid-template-areas:'brand brand' 'status actions'; }

@@ -1090,3 +1090,111 @@ test('water effects freeze at historical drill time and stopped actions release 
   assert.equal(disposed,true)
   visuals.dispose()
 })
+
+test('parked Blender ladders keep the basket and all four sections outside both cornices', async () => {
+  const { BlenderVehicle } = await load('blenderVehicle')
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
+  const { MeshoptDecoder } = await import('three/examples/jsm/libs/meshopt_decoder.module.js')
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  // Parse the delivered geometry and animation without needing a browser image decoder.
+  loader.register(parser => ({
+    name:'GeometryOnly',
+    beforeRoot(){ parser.json.materials = parser.json.materials.map(() => ({})) },
+  }))
+  const file = await readFile(new URL('../public/assets/blender/truck.glb',import.meta.url))
+  const truck = await loader.parseAsync(file.buffer.slice(file.byteOffset,file.byteOffset+file.byteLength),'')
+  const south = new BlenderVehicle(truck,true,true)
+  const west = new BlenderVehicle({scene:truck.scene.clone(true),animations:truck.animations},true,true)
+  const box = new THREE.Box3()
+  for (const rig of [south,west]) {
+    const base = new THREE.Group()
+    const isSouth = rig === south
+    base.rotation.y = isSouth ? -Math.PI/2 : Math.PI
+    base.position.set(...(isSouth ? [23.4,.014,42.4] : [-42.4,.014,-23.4]))
+    base.add(rig.body)
+    rig.limitSlewForBay()
+    const tower = rig.body.getObjectByName('转台回转')
+    assert.ok(tower && rig.basket)
+    rig.seek(19)
+    box.setFromObject(base,true)
+    assert.ok(box.getCenter(new THREE.Vector3()).setY(.014).distanceTo(base.position) < .02)
+    const size = box.getSize(new THREE.Vector3())
+    assert.ok((isSouth ? size.z : size.x) < 3.94)
+    assert.ok((isSouth ? size.x : size.z) < 14.94)
+    let height = 0
+    for (let frame=19*60; frame<=40*60; frame++) {
+      rig.seek(frame/60)
+      base.updateMatrixWorld(true)
+      box.setFromObject(tower)
+      const gap = isSouth ? box.min.z - 32.16 : -31.45 - box.max.x
+      assert.ok(gap > 2.5, 'Insufficient roof clearance at frame '+frame)
+      height = Math.max(height,rig.basket.getWorldPosition(new THREE.Vector3()).y)
+    }
+    assert.ok(height > 19.5, 'Full reach should be preserved')
+    rig.dispose()
+  }
+})
+
+test('curved carriageways retain islands, dropped kerbs and independent risk strips',async()=>{
+  const {curbStones}=await load('roadFinish')
+  const {markingSpan,roadDistance}=await load('roadSurface')
+  const points=[{x:20,y:20},{x:50,y:20},{x:50,y:50},{x:20,y:50}]
+  const roads=points.map((start,i)=>({id:String(i),start,end:points[(i+1)%4],width_meters:4}))
+  let loops=[]
+  const deck=createRoadPavement(roads,roadJunctions(roads).patches,new THREE.MeshBasicMaterial(),value=>{loops=value})
+  assert.equal(loops.length,2)
+  assert.ok(loops.every(loop=>loop.length>8),'Both sides of a corner should be curved')
+  const cast=(x,y)=>new THREE.Raycaster(new THREE.Vector3(x-50,5,y-50),new THREE.Vector3(0,-1,0)).intersectObject(deck)
+  assert.equal(cast(36,36).length,0,'No asphalt inside the island')
+  assert.equal(cast(20.3,20.7).length,1)
+  const path={start:{x:32,y:14},end:{x:32,y:20},width_meters:1.4}
+  const curbs=curbStones(loops,roads,[path])
+  assert.ok(curbs.length>100)
+  for(const matrix of curbs){
+    const p={x:matrix.elements[12]+50,y:matrix.elements[14]+50}
+    assert.ok(roadDistance(p,path)>1.1)
+    assert.ok(roads.every(e=>roadDistance(p,e)>2))
+  }
+  const fork={...roads[0],end:{x:50,y:34}}
+  const left=markingSpan(roads[0],[roads[0],fork],1.5)
+  const right=markingSpan(roads[0],[roads[0],fork],-1.5)
+  assert.ok(left.length>right.length+3,'Avoid stripes crossing at the merge')
+})
+
+test('residential exteriors scale uniformly and respect frozen routes',async()=>{
+  const {residentialLayout,residentialSizes}=await load('residentialLayout')
+  const {fitResidence}=await load('blenderAssets')
+  const objects=[{id:'home',type:'building',x:50,y:40,width:8.5,depth:8}]
+  const roads=[{start:{x:20,y:45.6},end:{x:80,y:45.6},width_meters:3}]
+  const original=JSON.stringify(objects)
+  const display=residentialLayout({objects,roads}).get('home')
+  assert.equal(JSON.stringify(objects),original)
+  assert.ok(display.y+display.depth/2<44.1)
+  const [width,height,depth]=residentialSizes[display.variant]
+  const model=new THREE.Group()
+  model.add(new THREE.Mesh(new THREE.BoxGeometry(width,height,depth)))
+  fitResidence(model,display.width,display.depth)
+  assert.equal(model.scale.x,model.scale.y)
+  assert.equal(model.scale.z,model.scale.y)
+  const box=new THREE.Box3().setFromObject(model)
+  assert.ok(Math.abs(box.min.y)<1e-5&&Math.abs(box.max.y-display.height)<1e-4)
+})
+
+test('kitchen retains both wood UV layers, distinct wear masks and textured leaves',async()=>{
+  const file=await readFile(new URL('../public/assets/blender/kitchen.glb',import.meta.url))
+  const doc=JSON.parse(file.subarray(20,20+file.readUInt32LE(12)).toString())
+  const maps=JSON.parse(await readFile(new URL('../public/assets/blender/originals/kitchen.json',import.meta.url),'utf8'))
+  const original=tex=>maps[doc.images[doc.textures[tex.index].extensions.EXT_texture_webp.source].name]
+  const timber=doc.materials.filter(m=>m.name.startsWith('旧红木 · 实色磨损'))
+  assert.equal(timber.length,5)
+  for(const m of timber){
+    const {baseColorTexture:wood,metallicRoughnessTexture:mask}=m.pbrMetallicRoughness
+    assert.equal(wood.texCoord??0,0)
+    assert.equal(mask.texCoord,1)
+    assert.equal(m.emissiveTexture.texCoord,1)
+    const files=[wood,mask,m.emissiveTexture].map(original)
+    assert.ok(files.every(Boolean))
+    assert.equal(new Set(files).size,3)
+  }
+  assert.equal(doc.materials.filter(m=>m.name.startsWith('绿萝叶')&&m.pbrMetallicRoughness?.baseColorTexture).length,6)
+})

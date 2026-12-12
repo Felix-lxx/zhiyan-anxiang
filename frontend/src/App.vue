@@ -210,6 +210,7 @@ watch(() => [route.fullPath, accessToken.value, sessionReady.value] as const, as
 }, { immediate: true })
 
 onMounted(() => {
+  if (route.name === 'tour') return
   void checkHealth()
   const invite = location.hash.match(/^#\/participant\/([^?]+)\?code=([^&]+)/)
   if (invite) void router.replace({ name: 'participant-invite', params: { drillId: decodeURIComponent(invite[1]) }, query: { code: decodeURIComponent(invite[2]) } })
@@ -219,7 +220,8 @@ onMounted(() => {
 
 <template>
   <a class="skip-link" href="#main-content">跳到主要内容</a>
-  <main id="main-content" v-if="activeView !== 'login' && ((!sessionReady && !participantDrillId) || communityLoading || routeError)" class="route-state" aria-live="polite">
+  <RouterView v-if="route.name === 'tour'" />
+  <main id="main-content" v-else-if="activeView !== 'login' && ((!sessionReady && !participantDrillId) || communityLoading || routeError)" class="route-state" aria-live="polite">
     <h1>{{ routeError ? '页面暂时无法打开' : '正在打开工作空间…' }}</h1>
     <p v-if="routeError" role="alert">{{ routeError }}</p>
     <div v-if="routeError"><button class="primary-button" @click="routeError = ''; restoreSession(); syncRouteCommunity()">重新加载</button><button class="secondary-button" @click="routeError = ''; returnToProjects()">返回项目</button></div>

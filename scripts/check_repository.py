@@ -30,6 +30,18 @@ def tracked_paths() -> list[str]:
     return sorted(set(filter(None, result.stdout.decode('utf-8').split('\0'))))
 
 
+def staged_lfs_object(name: str, size: int) -> bool:
+    """A large working copy is safe only when Git holds a small LFS pointer."""
+    entry = ':' + name
+    info = subprocess.run(['git', '-C', str(ROOT), 'cat-file', '-s', entry],
+                          capture_output=True)
+    if info.returncode or int(info.stdout) > 256:
+        return False
+    pointer = subprocess.check_output(['git', '-C', str(ROOT), 'cat-file', 'blob', entry])
+    return bool(re.fullmatch(rb'version https://git-lfs.github.com/spec/v1\n'
+                             rb'oid sha256:[0-9a-f]{64}\nsize ' + str(size).encode() + rb'\n', pointer))
+
+
 def inspect_repository() -> dict:
     issues, duplicates = [], defaultdict(list)
     names = [name for name in tracked_paths() if (ROOT / name).is_file()]
@@ -44,7 +56,8 @@ def inspect_repository() -> dict:
             issues.append({'kind': 'runtime_file', 'path': name})
             continue
         if path.stat().st_size >= 95 * 1024 * 1024:
-            issues.append({'kind': 'oversized_file', 'path': name})
+            if not staged_lfs_object(name, path.stat().st_size):
+                issues.append({'kind': 'oversized_file', 'path': name})
             continue
         if path.suffix not in TEXT_SUFFIXES:
             continue

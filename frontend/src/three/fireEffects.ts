@@ -20,9 +20,15 @@ export class FireEffects {
         float noise(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
         float smoothNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(noise(i),noise(i+vec2(1,0)),f.x),mix(noise(i+vec2(0,1)),noise(i+vec2(1,1)),f.x),f.y);}
         void main(){vec2 p=(vUv-.5)*2.0;float n=smoothNoise(vUv*7.0)*.55+smoothNoise(vUv*17.0)*.25;
-          if(uFire>.5)p.x/=max(.12,1.0-vUv.y*.84);
-          float edge=1.0-smoothstep(.25,1.0,length(p)+n*.28);float alpha=edge*(uFire>.5?.72:.16);
-          if(alpha<.005)discard; gl_FragColor=vec4(vColor,alpha);
+          if(uFire>.5){
+            p.x+=.48*(n-.38)*vUv.y;
+            p.x/=max(.12,1.0-vUv.y*.73);
+          }
+          float edge=1.0-smoothstep(.13,1.0,length(p)+n*.33);
+          float alpha=edge*(uFire>.5 ? .36*smoothstep(.14,.62,n) : .16);
+          if(alpha<.005)discard;
+          vec3 tint=mix(vec3(1.,.23,.08),vec3(1.46,1.28,.95),edge);
+          gl_FragColor=vec4(uFire>.5 ? vColor*tint : vColor,alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`
@@ -42,7 +48,9 @@ export class FireEffects {
       mesh.count=Math.max(1,Math.min(max,Math.round(max*quality)))
       for(let i=0;i<mesh.count;i++) {
         const phase=(seconds*(isFlame?.4:.095)+i*.61803398875)%1
-        const angle=i*2.39996, spread=isFlame?1.25:1.5+phase*Math.min(7,radius*.12)
+        // Independent azimuth and age prevent a diagonal string of identical sparks.
+        const angle=i*1.7982+.42*Math.sin(i*7.1+phase*4)
+        const spread=isFlame?(.18+.55*(i*13%23)/23)*(1-.68*phase):1.1+phase*Math.min(7,radius*.12)
         const drift=isFlame?phase*.3:phase*phase*(3+radius*.18)
         if(indoor&&isFlame){
           const half=Math.max(.025,Math.min(bounds.width,bounds.depth)/2)
@@ -53,13 +61,13 @@ export class FireEffects {
           this.transform.quaternion.copy(indoorFacing)
           this.transform.scale.set(size,height,1)
         }else{
-          this.transform.position.set(Math.sin(angle)*spread+direction.x*drift,(isFlame?.45:3)+phase*(isFlame?2+strength*4:12+strength*9),Math.cos(angle)*spread+direction.z*drift)
+          this.transform.position.set(Math.sin(angle)*spread+direction.x*drift,(isFlame?.63:1.75)+phase*(isFlame?1.5+strength*2.4:12+strength*9),Math.cos(angle)*spread+direction.z*drift)
           this.transform.quaternion.copy(camera.quaternion)
-          const size=isFlame?(1-phase)*(.8+strength*2):1.4+phase*(3+radius*.08)
+          const size=isFlame?(1-phase)*(.52+strength*.83):1.4+phase*(3+radius*.08)
           this.transform.scale.set(size,isFlame?size*1.8:size,1)
         }
         this.transform.updateMatrix();mesh.setMatrixAt(i,this.transform.matrix)
-        if(isFlame)this.color.setRGB(2.4, .12+(1-phase)*.65, .012+(1-phase)*.035)
+        if(isFlame)this.color.setRGB(4.2, .038+(1-phase)*.48, .002+(1-phase)*.018)
         else this.color.setRGB(.035+phase*.065,.041+phase*.065,.043+phase*.065)
         mesh.setColorAt(i,this.color)
       }

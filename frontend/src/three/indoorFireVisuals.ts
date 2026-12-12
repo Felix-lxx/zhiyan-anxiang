@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { IndoorState } from '../domain/indoor'
 import { cutFloor, stairOpenings, furnitureFits, doorPortal, doorWallPanels, fireRoomSelection, type Passage } from './indoorGeometry'
-import { createKitchenAssembly } from './kitchenAssembly'
+import { BlenderLibrary } from './blenderAssets'
 import { kitchenWindowWall } from './interiorArchitecture'
 import { createGasValve, type GasValveVisual } from './gasValve'
 import { ResidentialDoor } from './residentialDoor'
@@ -22,6 +22,7 @@ export class IndoorFireVisuals {
   private doorFrames = new Map<string, THREE.Group>()
   private valves = new Map<string, GasValveVisual>()
   private materials: SceneMaterials
+  private library: BlenderLibrary
   private roomObjects = new Map<string, THREE.Group>()
   private riskMarkers = new Map<string, THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>>()
   private selectedRoom:string|null=null
@@ -29,6 +30,7 @@ export class IndoorFireVisuals {
     private register: (object: THREE.Object3D, data: Record<string, unknown>) => void, private passages: Passage[] = [],
     changed: () => void = () => {}) {
     this.materials = new SceneMaterials(changed)
+    this.library = new BlenderLibrary(changed, name=>console.warn('无法加载厨房模型',name))
   }
 
   setQuality(quality: 'low' | 'medium' | 'high') {
@@ -92,8 +94,16 @@ export class IndoorFireVisuals {
       const counter = layout?.counter ?? { x: zone.x, y: zone.y - zone.depth * .38, width: zone.width * .82, depth: zone.depth * .2 }
       if ((!this.initial.equipment_layout_version || layout) && furnitureFits(counter, zone.height, this.passages)) {
         const stoveX=layout?layout.stove.position.x-counter.x:counter.width*.375
-        const assembly=createKitchenAssembly({width:counter.width,depth:counter.depth,worktopHeight:layout?.stove.height??.92,stoveX},this.materials)
-        assembly.position.set(counter.x-zone.x,0,counter.y-zone.y);kitchen.add(assembly)
+        // In the original stove-wall coordinate frame the pot is at (1.68, .979, .322).
+        // Fit around that point so the server-confirmed ignition stays on the pot.
+        this.library.attach('stove',kitchen,model=>{
+          const bounds=new THREE.Box3().setFromObject(model)
+          const sx=Math.min((counter.width/2+stoveX)/(1.68-bounds.min.x),
+            (counter.width/2-stoveX)/(bounds.max.x-1.68))
+          const sz=counter.depth/Math.max(.01,2*Math.max(.322-bounds.min.z,bounds.max.z-.322))
+          model.scale.set(Math.max(.01,sx),Math.min(2.43/bounds.max.y,(layout?.stove.height??.92)/.979),sz)
+          model.position.set(counter.x-zone.x+stoveX-1.68*model.scale.x,0,counter.y-zone.y-.322*sz)
+        })
       }
       // The ceiling is removed for inspection: mount the luminaire on the
       // retained back wall so its housing never appears suspended in mid-air.
@@ -185,5 +195,5 @@ export class IndoorFireVisuals {
 
   settleTransitions(){for(const door of this.doors.values())door.step(0,false);for(const valve of this.valves.values())valve.step(0,false)}
 
-  dispose() { this.materials.dispose() }
+  dispose() { this.library.dispose(); this.materials.dispose() }
 }

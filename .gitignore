@@ -37,3 +37,13 @@ assets/plates/
 *.log
 *.tsbuildinfo
 .playwright-cli/
+
+# Local Blender work files, test renders and private reference photography
+*.blend[0-9]*
+/model/**/*.lnk
+/model/**/*.pid
+/model/**/*.tmp
+/model/**/可恢复版本/
+/model/消防车/制作/参考图/
+/model/消防车/制作/近景精修/窗口核验.json
+/images/**/sequence/

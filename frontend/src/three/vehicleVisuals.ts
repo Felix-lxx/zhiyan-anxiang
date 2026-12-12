@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import type { Vehicle } from '../domain/drill'
+import { loadBlenderAsset } from './blenderAssets'
+import { BlenderVehicle } from './blenderVehicle'
 import { fitVehicleModel, poseVehicleWheels, poseAmbulanceRearDoors } from './vehicleModel'
 import { VEHICLE_GROUND_Y } from './roadSurface'
 import { ActorMotion } from './actorMotion'
@@ -23,6 +25,7 @@ function dispose(root: THREE.Object3D) {
 export class VehicleVisuals {
   readonly layer = new THREE.Group()
   private models = new Map<string, THREE.Group>()
+  private trucks = new Map<THREE.Group, BlenderVehicle>()
   private motion = new ActorMotion(true)
   private requests = new Set<AbortController>()
   private disposed = false
@@ -47,7 +50,7 @@ export class VehicleVisuals {
       const detail = modelNotice+(vehicle.service ? `${vehicle.service.label} · 剩余 ${vehicle.service.remaining_seconds} 秒。${vehicle.service.reason}` : `${vehicle.reason}${vehicle.passenger ? ` 车内人员：${vehicle.passenger.label}。` : ''}${vehicle.remaining_seconds === null ? '' : ` 剩余 ${vehicle.remaining_seconds} 秒。`}`)
       root.traverse(object => { object.userData.selection = { title: vehicle.name, type: '可调度应急车辆', detail, vehicleId: vehicle.id, x: vehicle.x, y: vehicle.y } })
       root.userData.moving = vehicle.state === 'moving'
-      root.userData.beacon.visible = running && (['moving','yielding','blocked'].includes(vehicle.state) || Boolean(vehicle.service))
+      root.userData.beacon.visible = !this.trucks.has(root) && running && (['moving','yielding','blocked'].includes(vehicle.state) || Boolean(vehicle.service))
       const position = new THREE.Vector3(vehicle.x - 50, VEHICLE_GROUND_Y, vehicle.y - 50)
       const route = vehicle.route_points.map(point => new THREE.Vector3(point.x - 50, VEHICLE_GROUND_Y, point.y - 50))
       const reconciled=this.motion.accept(root, position, route, elapsed, running, performance.now(),
@@ -71,7 +74,10 @@ export class VehicleVisuals {
   get loadingCount(){return [...this.models.values()].filter(root=>root.visible&&root.userData.assetStatus==='loading').length}
   serviceAnchors(id:string) {
     const root=this.models.get(id),equipment=root?.userData.fireEquipment as ReturnType<typeof createFiretruckEquipment>|undefined
-    if(!root||!equipment)return undefined
+    if(!root)return undefined
+    const rig = this.trucks.get(root)
+    if (rig?.basket) return {pump:rig.pump.getWorldPosition(new THREE.Vector3()),muzzle:rig.basket.getWorldPosition(new THREE.Vector3())}
+    if(!equipment)return undefined
     root.updateMatrixWorld(true)
     return {pump:equipment.pump.getWorldPosition(new THREE.Vector3()),muzzle:equipment.muzzle.getWorldPosition(new THREE.Vector3())}
   }
@@ -90,6 +96,15 @@ export class VehicleVisuals {
         const target=distance>.0001?THREE.MathUtils.clamp(Math.atan(2.8*turn/distance),-.45,.45):0
         root.userData.steering=THREE.MathUtils.damp(root.userData.steering??0,target,12,delta)
         poseVehicleWheels(root.userData.wheels??[],distance,root.userData.steering)
+      }
+      const rig = this.trucks.get(root)
+      if (rig) {
+        const vehicle = root.userData.vehicle as Vehicle
+        const service = vehicle.service
+        // The server owns movement and service time, including when seeking a replay.
+        const spraying = service?.action === 'spray' && service.status === 'executing' && vehicle.state !== 'moving'
+        rig.seek(spraying ? 19 + Math.min(13, Math.max(0,service.duration_seconds-service.remaining_seconds), Math.max(0,service.remaining_seconds)*1.6) : 0)
+        rig.drive(root.userData.walkedDistance ?? 0, root.userData.steering ?? 0, time, false, running && effects && (vehicle.state==='moving'||spraying))
       }
       if (root.userData.vehicle?.kind === 'ambulance') {
         const service = (root.userData.vehicle as Vehicle).service
@@ -123,6 +138,22 @@ export class VehicleVisuals {
     let textureUrl:string|undefined
     root.userData.assetStatus='loading';this.dirty()
     try {
+      if(vehicle.kind==='firetruck'){
+        const asset=await loadBlenderAsset('truck',controller.signal)
+        candidate=asset.scene
+        if(this.disposed){dispose(candidate);return}
+        const rig=new BlenderVehicle(asset,true,true,[6.2,Math.min(2.45,vehicle.minimum_width-.2)])
+        rig.body.traverse(node=>{node.userData.selection=root.userData.selection})
+        dispose(root.userData.body)
+        dispose(root.userData.fireEquipment.group)
+        delete root.userData.fireEquipment
+        root.add(rig.body)
+        this.trucks.set(root,rig)
+        Object.assign(root.userData,{body:rig.body,wheels:[],assetStatus:'ready'})
+        root.userData.beacon.visible=false
+        this.dirty()
+        return
+      }
       const url = `${import.meta.env.BASE_URL}assets/kenney-car-kit/${vehicle.kind}.glb`
       const [{ GLTFLoader }, response, texture]=await Promise.all([
         import('three/examples/jsm/loaders/GLTFLoader.js'),
@@ -155,17 +186,13 @@ export class VehicleVisuals {
           }
         }
       })
-      const wheels=fitVehicleModel(scene,vehicle.kind==='firetruck'?6.2:5.2,Math.min(vehicle.kind==='firetruck'?2.45:2.3,vehicle.minimum_width-.2))
+      const wheels=fitVehicleModel(scene,5.2,Math.min(2.3,vehicle.minimum_width-.2))
       scene.traverse(object => {
         object.userData.selection = root.userData.selection
         if ((object as THREE.Mesh).isMesh) { object.castShadow = true; object.receiveShadow = true }
       })
       const modelHeight=new THREE.Box3().setFromObject(scene).max.y
-      if(vehicle.kind==='firetruck'){
-        const previous=root.userData.fireEquipment as ReturnType<typeof createFiretruckEquipment>|undefined
-        if(previous)dispose(previous.group)
-        const equipment=createFiretruckEquipment(modelHeight);root.add(equipment.group);root.userData.fireEquipment=equipment
-      }
+
       dispose(root.userData.body); root.add(scene); root.userData.body = scene;candidate=undefined
       root.userData.wheels=wheels;root.userData.assetStatus='ready'
       root.userData.beacon.position.y=modelHeight+.08
@@ -177,6 +204,8 @@ export class VehicleVisuals {
   dispose() {
     this.disposed = true
     for (const request of this.requests) request.abort()
+    for (const rig of this.trucks.values()) rig.dispose()
+    this.trucks.clear()
     this.motion.clear(); dispose(this.layer); this.models.clear()
   }
 }

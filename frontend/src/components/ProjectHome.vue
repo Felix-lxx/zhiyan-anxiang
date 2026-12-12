@@ -150,6 +150,7 @@ onMounted(load)
   <button class="atlas-sidebar__brand" title="智演安巷——面向老旧小区消防治理的数字孪生与智能决策平台" @click="navigate('home')"><AppIcon name="building" :size="44"/><strong>智演安巷</strong><small>消防治理智能决策平台</small></button>
   <nav aria-label="工作空间导航">
     <button :aria-current="section==='home'?'page':undefined" @click="navigate('home')"><AppIcon name="compass"/>演练首页</button>
+    <button @click="$router.push('/tour')"><AppIcon name="eye"/>三维漫游</button>
     <button @click="prepare"><AppIcon name="tasks"/>场景准备</button>
     <button :aria-current="section==='history'?'page':undefined" @click="navigate('history')"><AppIcon name="clock"/>复盘记录</button>
     <button :aria-current="section==='knowledge'?'page':undefined" @click="navigate('knowledge')"><AppIcon name="book"/>知识与预案</button>

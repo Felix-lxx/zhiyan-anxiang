@@ -36,6 +36,7 @@ try {
   await page.waitForTimeout(100);await page.screenshot({path:output+'robot.png'})
   const fallback = await browser.newPage()
   await fallback.route('**/assets/actors/*.glb',route=>route.abort())
+  await fallback.route('**/assets/blender/patrol.glb',route=>route.abort())
   await fallback.goto(url);await fallback.waitForFunction(()=>window.actorPreview?.ready)
   assert.deepEqual(await fallback.evaluate(()=>[...window.actorPreview.people,window.actorPreview.robot].map(root=>root.userData.assetModelStatus)),['fallback','fallback','fallback','fallback'])
   await fallback.close()
