@@ -50,6 +50,16 @@ export function indoorCameraOffset(width: number, depth: number, aspect: number)
   return direction.multiplyScalar(distance)
 }
 
+/** Keep neighbouring households and their status labels together in the director view. */
+export function kitchenFloorFrame(rooms: FloorRect[], aspect:number) {
+  const left=Math.min(...rooms.map(r=>r.x-r.width/2)),right=Math.max(...rooms.map(r=>r.x+r.width/2))
+  const rear=Math.min(...rooms.map(r=>r.y-r.depth/2)),front=Math.max(...rooms.map(r=>r.y+r.depth/2))
+  const width=right-left,depth=front-rear
+  const direction=new THREE.Vector3(.24,.76,1).normalize()
+  const distance=Math.max(7.3+depth*.84+width*.10,(width+.32*depth+1.4)/(Math.max(.3,aspect)*.8)+1.5)
+  return {x:(left+right)/2, y:(rear+front)/2, offset:direction.multiplyScalar(distance)}
+}
+
 /** Fit all eligible ignition objects, including their visible height and footprint. */
 export function fireSourceCamera(objects: Array<FloorRect & {height?:number}>, aspect: number) {
   const bounds = new THREE.Box3()
@@ -102,10 +112,10 @@ export function cutFloor(rect: FloorRect, holes: FloorRect[]): FloorRect[] {
 }
 
 /** True only when a solid does not intersect any passage's walking envelope. */
-export function furnitureFits(rect: FloorRect, height: number, passages: Passage[]): boolean {
+export function furnitureFits(rect: FloorRect, height: number, passages: Passage[], footprintOnly=false): boolean {
   return passages.every(edge => {
     if (Math.max(edge.start.height, edge.end.height) + 1.8 < height || Math.min(edge.start.height, edge.end.height) > height + 2.1) return true
-    const margin = Math.max(.32, edge.width_meters / 2)
+    const margin = footprintOnly ? .025 : Math.max(.32, edge.width_meters / 2)
     // Sweep the person's headroom as well as their feet: on an ascending flight,
     // feet may still be below a landing whose furniture already intersects the head.
     const box = new THREE.Box3(new THREE.Vector3(rect.x - rect.width / 2 - margin, height - 1.8, rect.y - rect.depth / 2 - margin),
@@ -123,6 +133,22 @@ export function furnitureFits(rect: FloorRect, height: number, passages: Passage
 export function floorContainsHeight(height: number, floorHeight: number, below: number): boolean {
   // Include the complete downward stair flight; no disappearance halfway down.
   return height >= below - .05 && height <= floorHeight + .05
+}
+
+/** Look along the counter from inside the doorway, avoiding a foreground door frame. */
+export function stoveCamera(room: FloorRect & {height:number}, fire: SpatialPoint, aspect:number) {
+  const floor=room.height
+  const back=room.y-room.depth/2
+  const reach=Math.min(3.6,room.depth-.16)
+  const target=new THREE.Vector3(fire.x,fire.height+.20,fire.y)
+  const side=Math.min(.55,Math.max(0,(aspect-1)*.54))
+  target.x-=side*Math.min(1,room.width*.17)
+  const position=new THREE.Vector3(
+    Math.max(room.x-room.width/2+.22, target.x-Math.min(room.width*.27,reach*.32)),
+    floor+Math.min(2.06,1.56+reach*.14),
+    back+reach,
+  )
+  return {target,position}
 }
 
 /** A room inspection camera fits real equipment height, including narrow canvases. */

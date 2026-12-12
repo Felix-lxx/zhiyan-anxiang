@@ -25,7 +25,7 @@ jobs = {
     'truck': (model / '消防车/消防车.glb', 1280, .66),
     'patrol': (model / '无人小区巡检火情通知车/无人小区巡检火情通知车.glb', 1280, .65),
     'kitchen': (kitchen, 2048, 1),
-    'stove': (kitchen, 768, .35),
+    'stove': (kitchen, 512, .045),
     'shed': (site, 768, .7),
     'hydrant': (site, 768, .8),
 
@@ -60,6 +60,59 @@ def name_kitchen_maps(doc):
     # identity across gltfpack pruning and the full-resolution replacement pass.
     for i, image in enumerate(doc['images']):
         image['name'] = f"k{i}-{image['name']}"
+
+
+def kitchen_modules(nodes, wall):
+    """Keep movable assemblies, letting gltfpack merge parts inside each assembly."""
+    def children(name):
+        return next(n['children'] for n in nodes if n.get('name') == name)
+
+    modules = {}
+    def add(key, index):
+        modules.setdefault(key, []).append(index)
+
+    for i in wall['children']:
+        node = nodes[i]
+        name = node['name'].split('.')[0]
+        x, y, _ = node.get('translation', [0, 0, 0])
+        if name in ('墙段', '手贴釉砖', '灶墙底灰', '踢脚'):
+            continue
+        if name == '木凳和菜篮':
+            continue
+        elif name == '油烟机':
+            add('hood', i)
+        elif name == '软线' or x > 1.891 or node['name'] == '柜门 · 合页.005':
+            add('kettle', i)
+        elif y > 1.5:
+            add('upper', i)
+        elif x < .62:
+            # These bottles sit on the adjoining sink return in the original L-shaped kitchen.
+            continue
+        else:
+            add('burner', i)
+    for i in children('窗墙'):
+        name = nodes[i]['name'].split('.')[0]
+        if name == '雪柜':
+            add('fridge', i)
+        elif name == '三开钢窗':
+            add('window', i)
+        elif name in ('侧板', '卷边', '压边', '双层碗架', '地脚', '层板', '弯管', '挡水条', '排水',
+                      '杆', '柜门 · 合页', '水槽台面', '水龙头', '沥水筋', '洗洁精瓶', '洗碗巾',
+                      '米饭碗', '背板', '菜板', '铝盆', '盆壁', '盆底'):
+            add('sink', i)
+    for i in children('餐墙'):
+        if nodes[i]['name'] == '玻璃餐柜':
+            add('dresser', i)
+        elif nodes[i]['name'] in ('一九九四', '年画'):
+            add('prints', i)
+    add('dining', next(i for i, n in enumerate(nodes) if n.get('name') == '餐桌'))
+    # Named parents have identity transforms, even when gltfpack quantizes child meshes.
+    for n in nodes:
+        n.pop('name', None)
+    wall['children'] = []
+    for key, indices in modules.items():
+        wall['children'].append(len(nodes))
+        nodes.append({'name': key, 'children': indices})
 
 
 def extract(source, target, name):
@@ -114,7 +167,7 @@ def extract(source, target, name):
                     raise ValueError(f'Expected 12 parked bikes in the north shelter, got {len(bikes)}')
                 part['children'] = north + bikes
             if name == 'stove':
-                part['children'] = [i for i in part['children'] if not nodes[i]['name'].startswith(('墙段', '手贴釉砖', '灶墙底灰', '踢脚', '木凳'))]
+                kitchen_modules(nodes, part)
             doc['scenes'] = [{'nodes': [idx]}]
             doc['scene'] = 0
             doc.pop('animations', None)
@@ -143,12 +196,23 @@ def extract(source, target, name):
         for i, n in enumerate(nodes):
             if name in ('truck','patrol') and 'name' in n:
                 n['name'] = n['name'].replace('.', '_')
+        baked = None
+        if name == 'stove':
+            from kitchen_lod import bake_modules
+            f.seek(8, 1)
+            baked = bake_modules(doc, f.read())
         data = json.dumps(doc, ensure_ascii=False, separators=(',', ':')).encode()
         data += b' ' * (-len(data) % 4)
         length = source.stat().st_size - size + len(data)
+        if baked is not None:
+            length = 28 + len(data) + len(baked)
         with target.open('wb') as out:
             out.write(struct.pack('<4sIII4s', b'glTF', 2, length, len(data), b'JSON'))
             out.write(data)
+            if baked is not None:
+                out.write(struct.pack('<I4s', len(baked), b'BIN\0'))
+                out.write(baked)
+                return
             while chunk := f.read(2**20):
                 out.write(chunk)
 
@@ -164,9 +228,12 @@ def pack(name):
                 '-tj', '6', '-si', str(ratio), '-se', '0.002', '-v']
         if name in ('court', 'canopy', 'kitchen'):
             args += ['-mi']
-        if name == 'shed':
+        if name in ('shed', 'stove'):
             args += ['-kn']
-        if name in ('kitchen', 'stove', 'truck', 'patrol'):
+        if name == 'stove':
+            args[args.index('-se') + 1] = '0.035'
+            args += ['-sp', '-sv']
+        if name in ('kitchen', 'truck', 'patrol'):
             args += ['-mm']
         print(name, flush=True)
         subprocess.run(args, check=True)

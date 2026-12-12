@@ -29,6 +29,15 @@ test('all shipped Blender GLBs contain renderable meshes and no external depende
     assert.equal(data.readUInt32LE(8), data.length)
     const json = JSON.parse(data.toString('utf8', 20, 20 + data.readUInt32LE(12)).trim())
     assert.ok(json.meshes?.length > 0, name)
+    if (name === 'stove.glb') {
+      const modules = json.scenes[0].nodes.map(i => json.nodes[i].name)
+      for (const key of ['burner','hood','kettle','upper','sink','window','fridge','dresser','prints','dining']) {
+        assert.ok(modules.includes(key), key)
+      }
+      const batches = json.meshes.flatMap(mesh => mesh.primitives)
+      const triangles = batches.reduce((sum,p) => sum + json.accessors[p.indices].count / 3, 0)
+      assert.ok(data.length < 1024 * 1024 && batches.length <= 28 && triangles < 55000)
+    }
     for (const item of [...json.buffers ?? [], ...json.images ?? []]) {
       assert.ok(!item.uri || item.uri.startsWith('data:'), `${name} needs external ${item.uri}`)
     }

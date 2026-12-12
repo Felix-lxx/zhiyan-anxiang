@@ -22,7 +22,7 @@
 
 ## 从工程文件生成资源
 
-脚本读取仓库的 model 和 images 目录，写入 frontend/public/assets/blender。准备 Python 3.10 以上版本、Pillow、支持 WebP 的 gltfpack 1.3 和 Blender 5.3。gltfpack 可由 GLTFPACK 环境变量指定路径。以下命令在 frontend 目录执行。
+脚本读取仓库的 model 和 images 目录，写入 frontend/public/assets/blender。准备 Python 3.10 以上版本、Pillow、NumPy、支持 WebP 的 gltfpack 1.3 和 Blender 5.3。gltfpack 可由 GLTFPACK 环境变量指定路径。以下命令在 frontend 目录执行。
 
 ```powershell
 blender -b --disable-autoexec -P tools/export-kitchen.py
@@ -35,3 +35,5 @@ npm run build
 ```
 
 只更新单项时可用 `python tools/pack-blender.py truck originals`。重新渲染不会保存源 .blend。岗亭机位取自 images 中的验收图。厨房固定机位由 export-kitchen.py 渲染，重新导出后可单独运行 `python tools/pack-blender.py kitchen stove kitchen-maps`。渲染脚本会覆盖同名输出，调整相机时还应更新 entryProjection.ts 的正交相机参数。
+
+导演台按户型摆放 `stove.glb` 中的独立组件。运行 `python tools/pack-blender.py stove` 时，`kitchen_lod.py` 会合并同一组件的零件，把主要底色烘焙到顶点，并保留日历、年画和布料等处的纹理。调整厨房工程的对象名后请核对 `kitchen_modules` 的分组和 `kitchenLayout.ts` 的锅心坐标。完整漫游继续读取 `kitchen.glb`。

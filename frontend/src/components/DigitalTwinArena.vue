@@ -26,7 +26,7 @@ import { VisualClock } from '../three/visualClock'
 import { FireEffects } from '../three/fireEffects'
 import { createStairFlight, stairSurface, stairHeight, type StairSurface } from '../three/stairFlight'
 import { IndoorFireVisuals } from '../three/indoorFireVisuals'
-import { indoorCameraOffset, fireSourceCamera, kitchenCamera } from '../three/indoorGeometry'
+import { indoorCameraOffset, kitchenFloorFrame, fireSourceCamera, kitchenCamera, stoveCamera } from '../three/indoorGeometry'
 import { cutFloor, stairOpenings, floorContainsHeight } from '../three/indoorGeometry'
 import type { IndoorState } from '../domain/indoor'
 import { RoadVisuals } from '../three/roadVisuals'
@@ -177,6 +177,21 @@ const quality = ref<'low' | 'medium' | 'high'>(window.innerWidth < 760 ? 'low' :
 const residentMeshes = new Map<string, THREE.Group>()
 let crowdRenderer: CrowdRenderer | undefined
 const library = new BlenderLibrary(markRenderDirty, name => flashNotice('模型载入失败 · '+name))
+// Keep off-screen buildings and street props off the network until the first exterior view.
+const exteriorJobs: Array<() => void> = []
+let exteriorReady = false
+function attachExterior(...args: Parameters<BlenderLibrary['attach']>) {
+  if (exteriorReady) library.attach(...args)
+  else exteriorJobs.push(() => library.attach(...args))
+}
+function loadExterior() {
+  if (exteriorReady) return
+  exteriorReady=true
+  for (const job of exteriorJobs.splice(0)) job()
+  void loadEnvironmentAssets().catch(() => {
+    if (!destroyed) flashNotice('精细环境资源暂不可用，基础现场和演练操作仍可使用。')
+  })
+}
 let residences = new Map<string,Residence>()
 const buildingMeshes = new Map<string, THREE.Object3D>()
 const buildingReleaseVisuals=new BuildingReleaseVisuals()
@@ -327,7 +342,7 @@ function addBuilding(lot:{name:string;floors:number;x:number;y:number}, residenc
   const {x,y,width,depth,variant}=residence
   const building = new THREE.Group()
   const hour=Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0]??'20',10)
-  library.attach(variant, building, model => {
+  attachExterior(variant, building, model => {
     fitResidence(model,width,depth)
     model.traverse(child => {
       if (child instanceof THREE.Mesh) {
@@ -351,7 +366,7 @@ function addBuilding(lot:{name:string;floors:number;x:number;y:number}, residenc
 
 function addStreetLight(x: number, z: number, rotation = 0): void {
   const group = new THREE.Group()
-  library.attach('lamp',group,model=>{
+  attachExterior('lamp',group,model=>{
     const box = new THREE.Box3().setFromObject(model)
     model.position.y = -box.min.y
   })
@@ -389,7 +404,7 @@ function addHydrant(name: string, x: number, z: number, isEast = false, id?:stri
   const group = new THREE.Group()
   const unavailable = isEast && props.simulation?.environment.east_hydrant === 'failed'
   const paint: THREE.MeshStandardMaterial[] = []
-  library.attach('hydrant', group, model => {
+  attachExterior('hydrant', group, model => {
     model.traverse(child=>{
       if (!(child instanceof THREE.Mesh)) return
       const mat = child.material = child.material.clone()
@@ -463,7 +478,7 @@ function refreshEnvironment():void {
   const environment=new RoomEnvironment(),generator=new THREE.PMREMGenerator(renderer)
   try {
     studioEnvironment=generator.fromScene(environment,.04,.1,100)
-    scene.environment=studioEnvironment.texture;scene.environmentIntensity=indoorView.value ? .65 : .09
+    scene.environment=studioEnvironment.texture;scene.environmentIntensity=indoorView.value ? .34 : .09
   } catch {
     scene.environment=null
   } finally { environment.dispose();generator.dispose() }
@@ -507,8 +522,8 @@ function buildScene(): void {
     const courtyard = new THREE.Group()
     scene.add(courtyard)
     groundPlane.position.y = -1
-    library.attach('court',courtyard,()=>{})
-    library.attach('canopy',courtyard,()=>{})
+    attachExterior('court',courtyard,()=>{})
+    attachExterior('canopy',courtyard,()=>{})
   }
   for(const object of scene.children)if(!beforeCommunity.has(object))communityContext.add(object)
   createFireSystem(); createRobot(); createResidents(); updateEntities(); indoorGeometry.visible = false
@@ -518,9 +533,7 @@ function buildScene(): void {
     scene.add(indoorFireVisuals.group)
     focusIndoorFloor(props.indoorFloor??props.simulation.world?.parameters?.fire_floor??1)
   }
-  void loadEnvironmentAssets().catch(() => {
-    if (!destroyed) flashNotice('精细环境资源暂不可用，基础现场和演练操作仍可使用。')
-  })
+  if (!indoorView.value) loadExterior()
   renderer.domElement.addEventListener('pointerdown', onPointerDown)
   renderer.domElement.addEventListener('pointerup', onPointerUp)
   renderer.domElement.addEventListener('pointermove', onPointerMove)
@@ -608,7 +621,7 @@ function applyQuality(): void {
   qualityFactor=quality.value==='high'?1:quality.value==='medium'?.72:.45
   if(!renderer||!scene)return
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,quality.value==='high'?1.5:quality.value==='medium'?1.25:1))
-  renderer.shadowMap.enabled=quality.value!=='low'
+  renderer.shadowMap.enabled=!indoorView.value && quality.value!=='low'
   let lampCount=0
   scene.traverse(object=>{
     if(object instanceof THREE.DirectionalLight)object.castShadow=quality.value!=='low'
@@ -653,7 +666,7 @@ function buildFrozenCommunity(): void {
     else if (object.type === 'exit') addExit(object.name, x, z,object.entry,object.id)
     else if (['charging_shed', 'micro_fire_station'].includes(object.type)) {
       const mesh = object.type === 'charging_shed' ? new THREE.Group() : createFireStation(object.width,object.depth)
-      if(object.type==='charging_shed')library.attach('shed',mesh,model=>fitChargingShelter(model,object.width,object.depth))
+      if(object.type==='charging_shed')attachExterior('shed',mesh,model=>fitChargingShelter(model,object.width,object.depth))
       else fitStaticFootprint(mesh,object.width,object.depth)
       mesh.position.set(x, 0, z); scene.add(mesh)
       register(mesh, { title: object.name, type: object.type === 'charging_shed' ? '充电棚' : '微型消防站', detail: '本场次冻结地图对象 · 点击可指派机器人到接入点', objectId: object.id, x: object.entry.x, y: object.entry.y })
@@ -694,7 +707,7 @@ function buildSpatialGeometry(): void {
   const finishes:Array<{buildingId:string;height:number;x:number;y:number;width:number;depth:number}>=[]
   const nodesById=new Map(graph.nodes.map(node=>[node.id,node]))
   const connections=new Map<string,{buildingId?:string;passages:FloorPassage[];heights:Set<number>}>()
-  const floorFinish=sceneMaterials.surface('interior_floor',0xc8d2c6,1,1)
+  const floorFinish=sceneMaterials.surface('interior_floor',props.simulation?.environment.indoor?0x7c8881:0xc8d2c6,1,1)
   const floorEdge=material(0x63756a,.86)
   const homeId=props.simulation?.residents.find(p=>p.building_id)?.building_id
   const homes=props.simulation?.world?.objects.filter(o=>o.type==='building') ?? []
@@ -837,7 +850,14 @@ function focusIndoorFloor(floor:number,buildingId?:string):void {
   for(const model of buildingMeshes.values())model.visible=false
   targetLookAt.copy(worldPoint(building.x,building.y,floorHeight(floor)))
   targetLookAt.y+=1.4
-  targetCameraPosition.copy(targetLookAt).add(indoorCameraOffset(building.width,building.depth,camera.aspect))
+  const indoor=props.simulation?.environment.indoor
+  const rooms=indoor?.building_id===id ? indoor.zones.filter(zone=>zone.floor===floor&&zone.kind==='room') : []
+  if (rooms.length && !props.roomSelection && !props.compact) {
+    const frame=kitchenFloorFrame(rooms,camera.aspect)
+    targetLookAt.copy(worldPoint(frame.x,frame.y,rooms[0]!.height))
+    targetLookAt.y+=2.13
+    targetCameraPosition.copy(targetLookAt).add(frame.offset)
+  } else targetCameraPosition.copy(targetLookAt).add(indoorCameraOffset(building.width,building.depth,camera.aspect))
   for(const child of indoorGeometry.children){
     const slice=child.userData.slice
     child.userData.sliceVisible=Boolean(slice&&slice.buildingId===building.id&&slice.high<=floorHeight(floor)+.01&&slice.high>=floorHeight(floor)-.01)
@@ -849,6 +869,9 @@ function focusIndoorFloor(floor:number,buildingId?:string):void {
 function syncIndoorContext():void {
   if(!scene)return
   const interior=indoorView.value
+  if(!interior)loadExterior()
+  controls.minDistance=interior ? .48 : 2.5
+  renderer.shadowMap.enabled=!interior && quality.value!=='low'
   for(const object of communityContext)object.visible=!interior
   for(const marker of assemblyModels.values())marker.group.visible=!interior
   for(const layer of [groundPlane,environmentAssetLayer,roadNetworkLayer,blockageLayer,vehicleVisuals?.layer,rescueVisuals?.layer])if(layer)layer.visible=!interior
@@ -856,7 +879,7 @@ function syncIndoorContext():void {
   const night=hour>=18||hour<6
   scene.background=new THREE.Color(interior?0x223a32:night?0x061710:0x13261f)
   scene.fog=interior?null:new THREE.FogExp2(night?0x061710:0x13261f,night ? .00135 : .0009)
-  scene.environmentIntensity=interior ? .65 : .09
+  scene.environmentIntensity=interior ? .34 : .09
 }
 function focusKitchen():void {
   const id=props.simulation?.environment.indoor?.source_zone_id
@@ -874,7 +897,11 @@ function focusIndoorZone(id:string):void {
   if(zone.kind==='room'){
     roomInspection.value=true
     inspectionZoneId.value=id
-    const frame=kitchenCamera({x:zone.x-50,y:zone.y-50,width:zone.width,depth:zone.depth,height:worldPoint(zone.x,zone.y,zone.height).y},camera.aspect)
+    const room={x:zone.x-50,y:zone.y-50,width:zone.width,depth:zone.depth,height:worldPoint(zone.x,zone.y,zone.height).y}
+    const anchor=indoor.equipment_layouts?.find(item=>item.room_id===zone.id)?.stove.ignition_position
+    const frame=anchor && room.depth>=1.55
+      ? stoveCamera(room,{x:anchor.x-50,y:anchor.y-50,height:displayHeight(anchor.height)},camera.aspect)
+      : kitchenCamera(room,camera.aspect)
     targetLookAt.copy(frame.target);targetCameraPosition.copy(frame.position)
     camera.position.copy(frame.position);controls.target.copy(frame.target);controls.update()
   }
@@ -1028,7 +1055,13 @@ function animate(time = 0): void {
     for(const wheel of robotGroup.userData.wheels as THREE.Mesh[])wheel.rotation.x-=distance/.23
     actorAssets.updateRobot(robotGroup, distance, props.robot?.state ?? 'idle', activelyAnimating, visualSeconds)
   }
-  if (fireLight) fireLight.intensity = (props.simulation?.fire.intensity ?? 0) <= 0 ? 0 : props.effectsEnabled === false ? 2.4 : 5.5 + (reducedMotion ? 0 : Math.sin(time * .011) * 1.3) + fireScale * 2
+  if (fireLight) {
+    const strength=THREE.MathUtils.clamp((props.simulation?.fire.intensity??0)/100,0,1)
+    const pulse=reducedMotion || props.effectsEnabled===false ? 0 : Math.sin(effectTime*11)+.4*Math.sin(effectTime*19)
+    fireLight.intensity=strength<=0 ? 0 : props.simulation?.environment.indoor
+      ? (1.4+strength*4.8)*(1+pulse*.1)
+      : props.effectsEnabled===false ? 2.4 : 5.5+pulse*1.3+fireScale*2
+  }
   if (roadHeatMesh) (roadHeatMesh.material as THREE.MeshBasicMaterial).opacity = .62 + (reducedMotion ? 0 : Math.sin(time * .0024) * .05)
   for (const heat of stairHeatMeshes.values()) {
     const density = Number(heat.userData.density ?? 0)
@@ -1252,7 +1285,7 @@ function updateEntities(): void {
   }
   const hour=Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0] ?? '20',10)
   const night=hour>=18 || hour<6
-  if (ambientLight) ambientLight.intensity = props.highContrast ? 3.2 : indoorView.value ? 1.8 : night ? .82 : .56
+  if (ambientLight) ambientLight.intensity = props.highContrast ? 3.2 : indoorView.value ? 1.24 : night ? .82 : .56
   if (scene.fog instanceof THREE.FogExp2) scene.fog.density = props.highContrast ? .001 : night ? .00135 : .0009
   ;(groundPlane.material as THREE.MeshStandardMaterial).color.setHex(night ? 0xc5d2d5 : 0xf4f1ea)
   for (const helper of displayedHelpers.value) {
@@ -1706,6 +1739,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(animationFrame); resizeObserver?.disconnect(); document.removeEventListener('visibilitychange', onVisibilityChange)
   if (renderer) { renderer.domElement.removeEventListener('pointerdown', onPointerDown); renderer.domElement.removeEventListener('pointerup', onPointerUp); renderer.domElement.removeEventListener('pointermove', onPointerMove); renderer.domElement.removeEventListener('pointercancel', cancelMarquee); renderer.domElement.removeEventListener('webglcontextlost', onContextLost); renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored) }
   controls?.dispose()
+  exteriorJobs.length=0
   library.dispose()
   actorAssets.dispose()
   actorMotion.clear()

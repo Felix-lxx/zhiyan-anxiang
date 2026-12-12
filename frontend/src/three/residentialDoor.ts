@@ -26,7 +26,18 @@ export class ResidentialDoor {
       box(this.frame,'jamb-seal',.012,2.1,.015,side*(width/2+.006),1.05,-.035,seal)
     }
     box(this.frame,'door-lintel',width+.12,.08,.12,0,2.18,0,trim)
-    box(this.frame,'sealed-transom',width+.12,.23,.1,0,2.335,0,materials?.surface('plaster',0xd9d9cf)??trim)
+    const plaster=materials?.surface('plaster',0xd9d0bb)??trim
+    box(this.frame,'sealed-transom',width+.30,.23,.15,0,2.335,.015,plaster)
+    // Keep the reveals and stone threshold with the frame even when the
+    // camera cuts the surrounding wall down to its sill.
+    const jamb=width/2
+    for(const side of [-1,1]){
+      box(this.frame,'door-reveal',.105,2.22,.13,side*(jamb+.109),1.11,.045,plaster)
+      box(this.frame,'door-casing',.07,2.18,.028,side*(jamb+.038),1.09,.116,trim)
+      box(this.frame,'door-plinth',.155,.16,.158,side*(jamb+.084),.08,.06,trim)
+    }
+    box(this.frame,'header-trim',width+.18,.085,.032,0,2.18,.116,trim)
+    box(this.frame,'stone-threshold',width+.34,.014,.27,0,.007,.028,seal)
     // Park both handles beyond the clear aperture when the leaf is open.
     this.leaf.position.x=-width/2-.085;this.frame.add(this.leaf)
     const leafWidth=width+.08
@@ -49,10 +60,10 @@ export class ResidentialDoor {
     batchStaticParts(this.leaf)
     batchStaticParts(this.frame,new Set(['door-occupancy-envelope']))
     // Mount outside the frozen aperture; status hardware must never narrow it.
-    box(this.frame,'door-status-housing',.07,.12,.028,-width/2-.04,1.62,.075,steel)
+    box(this.frame,'door-status-housing',.07,.12,.028,-width/2-.04,1.62,.144,steel)
     const lens=new THREE.MeshStandardMaterial({color:0x6dc6ad,emissive:0x6dc6ad,emissiveIntensity:.35,roughness:.3})
     this.indicator=new THREE.Mesh(new THREE.SphereGeometry(.018,10,8),lens)
-    this.indicator.name='door-passage-status';this.indicator.position.set(-width/2-.04,1.62,.099);this.frame.add(this.indicator)
+    this.indicator.name='door-passage-status';this.indicator.position.set(-width/2-.04,1.62,.168);this.frame.add(this.indicator)
   }
 
   setOpen(open:boolean){

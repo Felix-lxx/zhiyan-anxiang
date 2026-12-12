@@ -6,7 +6,17 @@ export class IndoorSmoke {
   private density=0
   private transform=new THREE.Object3D()
   constructor(private width:number,private depth:number,seed:number){
-    this.mesh=new THREE.InstancedMesh(new THREE.SphereGeometry(1,12,8),new THREE.MeshBasicMaterial({color:0xb7bab2,transparent:true,opacity:0,depthWrite:false}),32)
+    this.mesh=new THREE.InstancedMesh(new THREE.SphereGeometry(1,8,5),new THREE.MeshBasicMaterial({color:0xb7bab2,transparent:true,opacity:0,depthWrite:false}),32)
+    this.mesh.material.onBeforeCompile = shader => {
+      // Fade the silhouette of each volume. No depth prepass or screen texture needed.
+      shader.vertexShader='varying float cloudFade;\n'+shader.vertexShader.replace(
+        '#include <project_vertex>', `#include <project_vertex>
+        vec3 eyeNormal = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+        cloudFade = max(0.,dot(eyeNormal,normalize(-mvPosition.xyz)));`)
+      shader.fragmentShader='varying float cloudFade;\n'+shader.fragmentShader.replace(
+        '#include <opaque_fragment>', `diffuseColor.a *= smoothstep(.06,.98,cloudFade);
+        #include <opaque_fragment>`)
+    }
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     this.mesh.name='zone-smoke-clouds';this.mesh.frustumCulled=false;this.mesh.renderOrder=3
     this.mesh.userData.phase=seed*.73
@@ -16,9 +26,10 @@ export class IndoorSmoke {
     this.density=THREE.MathUtils.clamp(density,0,1)
     this.mesh.visible=this.density>.008
     this.mesh.material.opacity=Math.min(.16,this.density*.19)
-    this.mesh.material.color.setHex(temperature>100?0x666b68:0xb8bcb6)
+    this.mesh.material.color.setHex(temperature>100?0x413934:0x77736e)
   }
   step(seconds:number,quality=1){
+    if (!this.mesh.visible) return
     const count=quality<.6?12:quality<1?20:32
     this.mesh.count=count
     this.mesh.material.opacity=Math.min(.35,this.density*.15*32/count)

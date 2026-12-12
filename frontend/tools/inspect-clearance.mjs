@@ -31,6 +31,7 @@ try{
     return typeof THREE.Box3==='function'
   })
   assert.equal(vehicles,true)
+  await page.route('**/assets/blender/truck.glb',route=>route.abort())
   await page.route('**/assets/kenney-car-kit/**',route=>route.abort())
   await page.evaluate(()=>window.__clearance.visuals.update(window.__clearance.data,20,false))
   await page.waitForFunction(()=>window.__clearance.visuals.loadingCount===0)
@@ -51,6 +52,7 @@ try{
   })
   await page.waitForTimeout(200);await page.screenshot({path:output+'stair-details.png'})
   // The existing kitchen fixture exercises the production room/door component.
+  await page.unroute('**/assets/blender/truck.glb')
   await page.unroute('**/assets/kenney-car-kit/**')
   await page.goto(base+'/tests/kitchen-director.html')
   await page.locator('.twin-stage canvas').waitFor()

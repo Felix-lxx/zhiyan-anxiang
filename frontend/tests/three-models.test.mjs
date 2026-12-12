@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import * as THREE from 'three'
+import {kitchenPreview} from './kitchen-fixture.mjs'
 import {OBB} from 'three/examples/jsm/math/OBB.js'
 
 // Compile pure rendering factories without a browser or generated source files.
@@ -528,27 +529,46 @@ test('fire and smoke are deterministic, bounded, quality-scaled and extinguish a
   assert.equal(effects.group.visible,false)
 })
 
-const {createKitchenAssembly}=await load('kitchenAssembly')
+async function readBlenderGeometry(name) {
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
+  const { MeshoptDecoder } = await import('three/examples/jsm/libs/meshopt_decoder.module.js')
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  // Parse the delivered geometry and animation without needing a browser image decoder.
+  loader.register(parser => ({
+    name:'GeometryOnly',
+    beforeRoot(){ parser.json.materials = parser.json.materials.map(() => ({})) },
+  }))
+  const file = await readFile(new URL('../public/assets/blender/'+name+'.glb',import.meta.url))
+  return loader.parseAsync(file.buffer.slice(file.byteOffset,file.byteOffset+file.byteLength),'')
+}
+
 const {IndoorSmoke}=await load('indoorSmoke')
 const {kitchenWindowWall}=await load('interiorArchitecture')
 
-test('detailed kitchen keeps equipment within the frozen footprint and stove at its fire anchor',()=>{
-  for(const [width,depth] of [[2.296,.64],[4.756,.8]]){
-    const stoveX=width*.375, kitchen=createKitchenAssembly({width,depth,worktopHeight:.92,stoveX})
-    const bounds=new THREE.Box3().setFromObject(kitchen)
-    assert.ok(bounds.min.x>=-width/2-.001 && bounds.max.x<=width/2+.001,'No fittings may extend into an adjacent walking envelope')
-    assert.ok(bounds.min.z>=-depth/2-.001 && bounds.max.z<=depth/2+.001)
-    assert.ok(bounds.min.y>=-1e-6 && bounds.max.y<=2.1, JSON.stringify({min:bounds.min.toArray(),max:bounds.max.toArray()}))
-    assert.ok(Math.abs(kitchen.getObjectByName('cooktop-glass').position.x-stoveX)<1e-8)
-    const opening=new THREE.Vector3(-width/8,.92,0)
-    const ray=new THREE.Raycaster(opening.clone().add(new THREE.Vector3(0,.5,0)),new THREE.Vector3(0,-1,0),0,.8)
+test('delivered kitchen modules fit both households and keep the sink open and wok under the fire',async()=>{
+  const {scene}=await readBlenderGeometry('stove')
+  const {arrangeKitchen,planKitchen}=await load('kitchenLayout')
+  const {simulation}=kitchenPreview(), indoor=simulation.environment.indoor
+  for(const cool of [false,true]) {
+    const room=indoor.zones.find(zone=>zone.id==='indoor:home:2:'+(cool?'west':'east'))
+    const layout=indoor.equipment_layouts.find(item=>item.room_id===room.id)
+    const kitchen=scene.clone(true)
+    arrangeKitchen(kitchen,planKitchen(room,layout,simulation.spatial_network.edges,cool),cool)
     kitchen.updateMatrixWorld(true)
-    const hits=ray.intersectObject(kitchen,true)
-    assert.ok(hits.some(hit=>hit.object.name==='sink-basin'),'Sink opening must expose a recessed basin')
-    assert.ok(hits[0].point.y<.82,'Static batching must not fill the sink cavity')
-    assert.ok(!hits.some(hit=>hit.object.name.startsWith('sink-rim')),'Sink hole must remain physically open')
-    const frontRay=new THREE.Raycaster(new THREE.Vector3(stoveX,.92*.45,depth),new THREE.Vector3(0,0,-1))
-    assert.equal(frontRay.intersectObject(kitchen,true)[0].object.name,'oven-glass','A solid cabinet front must not hide the oven')
+    for(const part of kitchen.children){
+      const bounds=new THREE.Box3().setFromObject(part,true)
+      assert.ok(bounds.min.x>=-room.width/2 && bounds.max.x<=room.width/2,part.name)
+      assert.ok(bounds.min.y>=-.01 && bounds.max.y<=2.46,part.name)
+      if (part.name!=='window')assert.ok(bounds.min.z>=-room.depth/2 && bounds.max.z<=room.depth/2,part.name)
+    }
+    const sink=kitchen.getObjectByName('sink')
+    const ray=new THREE.Raycaster(sink.localToWorld(new THREE.Vector3(.56,1.1,.344)),new THREE.Vector3(0,-1,0))
+    const basin=ray.intersectObject(sink,true)[0]
+    assert.ok(basin && basin.point.y<.75,'A merged worktop must not seal the basin')
+    const fire=layout.stove.ignition_position
+    ray.set(new THREE.Vector3(fire.x-room.x,fire.height-room.height+.2,fire.y-room.y),new THREE.Vector3(0,-1,0))
+    const wok=ray.intersectObject(kitchen.getObjectByName('burner'),true)[0]
+    assert.ok(wok && Math.abs(wok.point.y-(fire.height-room.height))<.15)
   }
 })
 
@@ -1093,16 +1113,7 @@ test('water effects freeze at historical drill time and stopped actions release 
 
 test('parked Blender ladders keep the basket and all four sections outside both cornices', async () => {
   const { BlenderVehicle } = await load('blenderVehicle')
-  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
-  const { MeshoptDecoder } = await import('three/examples/jsm/libs/meshopt_decoder.module.js')
-  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-  // Parse the delivered geometry and animation without needing a browser image decoder.
-  loader.register(parser => ({
-    name:'GeometryOnly',
-    beforeRoot(){ parser.json.materials = parser.json.materials.map(() => ({})) },
-  }))
-  const file = await readFile(new URL('../public/assets/blender/truck.glb',import.meta.url))
-  const truck = await loader.parseAsync(file.buffer.slice(file.byteOffset,file.byteOffset+file.byteLength),'')
+  const truck = await readBlenderGeometry('truck')
   const south = new BlenderVehicle(truck,true,true)
   const west = new BlenderVehicle({scene:truck.scene.clone(true),animations:truck.animations},true,true)
   const box = new THREE.Box3()
@@ -1197,4 +1208,50 @@ test('kitchen retains both wood UV layers, distinct wear masks and textured leav
     assert.equal(new Set(files).size,3)
   }
   assert.equal(doc.materials.filter(m=>m.name.startsWith('绿萝叶')&&m.pbrMetallicRoughness?.baseColorTexture).length,6)
+})
+
+const { planKitchen }=await load('kitchenLayout')
+const { stoveCamera }=await load('indoorGeometry')
+
+test('fitted kitchens have distinct furnishings, keep the wok on the ignition anchor and respect routes',()=>{
+  const {simulation}=kitchenPreview()
+  const indoor=simulation.environment.indoor, paths=simulation.spatial_network.edges
+  for (const side of ['east','west']) {
+    const room=indoor.zones.find(zone=>zone.id==='indoor:home:2:'+side)
+    const layout=indoor.equipment_layouts.find(item=>item.room_id===room.id)
+    const plan=planKitchen(room,layout,paths,side==='west')
+    const names=plan.map(part=>part.name)
+    assert.equal(names.includes('dining'),side==='east')
+    assert.equal(names.includes('dresser'),side==='west')
+    assert.ok(names.includes('fridge') && names.includes('sink'))
+    const burner=plan.find(part=>part.name==='burner')
+    const [x,y,z]=burner.position,[sx,sy,sz]=burner.scale
+    const fire=layout.stove.ignition_position
+    assert.ok(Math.abs(x+room.x+sx*1.68-fire.x)<1e-6)
+    assert.ok(Math.abs(y+room.height+sy*.979-fire.height)<1e-6)
+    assert.ok(Math.abs(z+room.y+sz*.322-fire.y)<1e-6)
+    assert.deepEqual(planKitchen(room,layout,[{start:layout.stove.position,end:layout.stove.position,width_meters:.9}]),[])
+    const compact=planKitchen({...room,width:2.6,depth:2.1},undefined,[])
+    assert.ok(!compact.some(part=>part.name==='dining'||part.name==='dresser'))
+    for(const aspect of [.5,2.2]){
+      const frame=stoveCamera(room,fire,aspect)
+      const camera=new THREE.PerspectiveCamera(48,aspect,.1,400)
+      camera.position.copy(frame.position);camera.lookAt(frame.target);camera.updateMatrixWorld()
+      const p=new THREE.Vector3(fire.x,fire.height,fire.y).project(camera)
+      assert.ok(Math.abs(p.x)<.6 && Math.abs(p.y)<.6)
+    }
+  }
+})
+
+test('door threshold and jambs meet the floor without obstructing the open doorway',()=>{
+  const door=new ResidentialDoor(.9,.28,.1)
+  door.setOpen(true)
+  door.frame.updateMatrixWorld(true)
+  const down=new THREE.Raycaster(new THREE.Vector3(0,.12,.08),new THREE.Vector3(0,-1,0))
+  const threshold=down.intersectObject(door.frame,true).find(hit=>hit.object!==door.clearance)
+  assert.ok(threshold && threshold.point.y>=0 && threshold.point.y<.02)
+  for (const side of [-1,1]) {
+    const base=new THREE.Raycaster(new THREE.Vector3(side*.55,.03,.3),new THREE.Vector3(0,0,-1))
+    assert.ok(base.intersectObject(door.frame,true).length>0)
+  }
 })

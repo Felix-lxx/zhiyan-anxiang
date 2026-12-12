@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import type { IndoorState } from '../domain/indoor'
 import { cutFloor, stairOpenings, furnitureFits, doorPortal, doorWallPanels, fireRoomSelection, type Passage } from './indoorGeometry'
 import { BlenderLibrary } from './blenderAssets'
+import { kitchenFinish, backsplash } from './kitchenFinish'
+import { arrangeKitchen, planKitchen } from './kitchenLayout'
 import { kitchenWindowWall } from './interiorArchitecture'
 import { createGasValve, type GasValveVisual } from './gasValve'
 import { ResidentialDoor } from './residentialDoor'
@@ -15,7 +17,7 @@ export class IndoorFireVisuals {
   readonly group = new THREE.Group()
   private floors = new Map<number, THREE.Group>()
   private volumes = new Map<string, IndoorSmoke>()
-  private cutawayWalls:Array<{object:THREE.Object3D;center:THREE.Vector3;normalX:number;normalZ:number}> = []
+  private cutawayWalls:Array<{object:THREE.Object3D;center:THREE.Vector3;normalX:number;normalZ:number;low?:THREE.Object3D}> = []
   private labels = new Set<THREE.Sprite>()
   private roomSigns = new Map<string,IndoorZoneSign>()
   private doors = new Map<string, ResidentialDoor>()
@@ -25,6 +27,8 @@ export class IndoorFireVisuals {
   private library: BlenderLibrary
   private roomObjects = new Map<string, THREE.Group>()
   private riskMarkers = new Map<string, THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>>()
+  private finishes = new Map<string,THREE.MeshStandardMaterial>()
+  private details = new Map<string, THREE.Object3D[]>()
   private selectedRoom:string|null=null
   constructor(private initial: IndoorState, private point: (x: number, y: number, height: number) => THREE.Vector3,
     private register: (object: THREE.Object3D, data: Record<string, unknown>) => void, private passages: Passage[] = [],
@@ -48,7 +52,9 @@ export class IndoorFireVisuals {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: .85 }))
       mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh
     }
-    for (const zone of this.initial.zones.filter(zone => zone.floor === floor)) {
+    const zones=this.initial.zones.filter(zone => zone.floor === floor)
+    const rooms=zones.filter(zone=>zone.kind==='room').sort((a,b)=>a.x-b.x)
+    for (const zone of zones) {
       const smoke = new IndoorSmoke(zone.width,zone.depth,floor*17+this.volumes.size)
       smoke.mesh.position.copy(this.point(zone.x,zone.y,zone.height));layer.add(smoke.mesh);this.volumes.set(zone.id,smoke)
       if (zone.kind === 'corridor') {
@@ -69,49 +75,78 @@ export class IndoorFireVisuals {
         continue
       }
       if (zone.kind !== 'room') continue
+      const cool = zone.id.endsWith(':west') || (!zone.id.endsWith(':east') && rooms.indexOf(zone)%2===0)
       const kitchen = new THREE.Group(); kitchen.position.copy(this.point(zone.x, zone.y, zone.height)); layer.add(kitchen)
       this.roomObjects.set(zone.id, kitchen)
+      let floorSlab:THREE.Mesh|undefined
       for(const tile of cutFloor({x:zone.x,y:zone.y,width:zone.width,depth:zone.depth},stairOpenings(this.passages,zone.height))) {
         const slab=box(kitchen,tile.width,.015,tile.depth,0xc3bda9,tile.x-zone.x,-.0075,tile.y-zone.y)
-        slab.material.dispose(); slab.material=this.materials.surface('tile',0xe5e1d3,tile.width/.6,tile.depth/.6)
+        if(tile.width===zone.width && tile.depth===zone.depth) floorSlab=slab
+        else {
+          slab.material.dispose()
+          slab.material=this.materials.surface('tile',cool?0x879e96:0xc2926c,tile.width/2.15,tile.depth/2.15)
+        }
       }
       const back={x:zone.x,y:zone.y-zone.depth/2,width:zone.width,depth:.08}
-      if(furnitureFits(back,zone.height,this.passages)) {
-        kitchen.add(kitchenWindowWall(zone.width,zone.depth,this.materials))
-      }
+      const windowWall=furnitureFits(back,zone.height,this.passages)
+        ? kitchenWindowWall(zone.width,zone.depth,this.materials,cool) : undefined
+      if(windowWall) kitchen.add(windowWall)
       for (const side of [-1,1]) {
-        const wall={x:zone.x+side*zone.width/2,y:zone.y,width:.08,depth:zone.depth}
-        if(furnitureFits(wall,zone.height,this.passages)) {
-          const wall=box(kitchen,.08,2.45,zone.depth,0xd5d6cf,side*zone.width/2,1.225,0)
-          wall.material.dispose();wall.material=this.materials.surface('plaster',0xd9d9cf,1,zone.depth/2)
-          this.cutawayWalls.push({object:wall,center:this.point(zone.x,zone.y,zone.height),normalX:side,normalZ:0})
-          box(kitchen,.045,.09,zone.depth-.08,0x727b70,side*(zone.width/2-.05),.065,0)
-        }
+        const x=zone.x+side*zone.width/2
+        // Stop the partition at the walking envelope, rather than discarding
+        // a whole wall because its last few centimetres meet the corridor.
+        let span=zone.depth
+        while(span>.45 && !furnitureFits({x,y:zone.y+(span-zone.depth)/2,width:.08,depth:span},zone.height,this.passages)) span-=.1
+        if (span<=.45) continue
+        const z=(span-zone.depth)/2
+        const wall=box(kitchen,.085,2.45,span,0xd5d6cf,side*zone.width/2,1.225,z)
+        wall.material.dispose()
+        wall.material=this.materials.surface('plaster',cool?0xabbfb5:0xd3b998,1,span/2)
+        const shared=rooms.some(other=>other!==zone && Math.abs(other.x-x)<other.width/2+.28)
+        const rise=shared ? .96 : .45
+        const low=box(kitchen,.1,rise,span,cool?0x73877c:0x957d64,side*zone.width/2,rise/2,z)
+        low.add(box(kitchen,.115,.028,span,0x614b37,0,rise/2,0))
+        this.cutawayWalls.push({object:wall,low,center:this.point(zone.x,zone.y,zone.height),normalX:side,normalZ:0})
+        box(kitchen,.028,.10,span,0x574c3c,side*(zone.width/2-.055),.05,z)
       }
       // Small historical rooms may have no safe cabinet footprint. Keep their
       // selectable marker, never fill the residents' route with decorative furniture.
       const layout = this.initial.equipment_layouts?.find(item => item.room_id === zone.id)
       const counter = layout?.counter ?? { x: zone.x, y: zone.y - zone.depth * .38, width: zone.width * .82, depth: zone.depth * .2 }
       if ((!this.initial.equipment_layout_version || layout) && furnitureFits(counter, zone.height, this.passages)) {
-        const stoveX=layout?layout.stove.position.x-counter.x:counter.width*.375
-        // In the original stove-wall coordinate frame the pot is at (1.68, .979, .322).
-        // Fit around that point so the server-confirmed ignition stays on the pot.
-        this.library.attach('stove',kitchen,model=>{
-          const bounds=new THREE.Box3().setFromObject(model)
-          const sx=Math.min((counter.width/2+stoveX)/(1.68-bounds.min.x),
-            (counter.width/2-stoveX)/(bounds.max.x-1.68))
-          const sz=counter.depth/Math.max(.01,2*Math.max(.322-bounds.min.z,bounds.max.z-.322))
-          model.scale.set(Math.max(.01,sx),Math.min(2.43/bounds.max.y,(layout?.stove.height??.92)/.979),sz)
-          model.position.set(counter.x-zone.x+stoveX-1.68*model.scale.x,0,counter.y-zone.y-.322*sz)
+        const plan=planKitchen(zone,layout,this.passages,cool)
+        if (plan.length) this.library.attach('stove',kitchen,model=>{
+          const details=arrangeKitchen(model,plan,cool)
+          this.details.set(zone.id,details)
+          if (floorSlab) {
+            const key=JSON.stringify([cool,zone.width,zone.depth,plan])
+            let finish=this.finishes.get(key)
+            if (!finish) {
+              finish=kitchenFinish(zone.width,zone.depth,cool,model)
+              this.finishes.set(key,finish)
+            }
+            if (floorSlab.material instanceof THREE.Material) floorSlab.material.dispose()
+            floorSlab.material=finish
+          }
+          if (windowWall && model.getObjectByName('window')) {
+            for (const piece of windowWall.children) {
+              if (/^window-(frame|seal|latch|glass)$/.test(piece.name)) piece.visible=false
+            }
+          }
+          const sink=plan.find(item=>item.name==='sink')
+          if (sink) {
+            const [x,,z]=sink.position, [sx,sy,sz]=sink.scale
+            // The last 56 cm of the sink top rested on the perpendicular return in Blender.
+            box(model,.56*sx,.79*sy,.53*sz,cool?0x467468:0x754531,x+1.4*sx,.395*sy,z+.29*sz).castShadow=false
+          }
         })
       }
-      // The ceiling is removed for inspection: mount the luminaire on the
-      // retained back wall so its housing never appears suspended in mid-air.
-      if (furnitureFits(back,zone.height,this.passages)) {
-        box(kitchen,.38,.18,.065,0x778781,0,2.27,-zone.depth/2+.065)
-        const lamp=new THREE.Mesh(new THREE.BoxGeometry(.32,.115,.018),new THREE.MeshStandardMaterial({color:0xf4efd9,emissive:0xffe5b5,emissiveIntensity:1.2}))
-        lamp.name='wall-mounted-kitchen-light';lamp.position.set(0,2.27,-zone.depth/2+.108);kitchen.add(lamp)
-        const light=new THREE.PointLight(0xffe4b4,5,8,2);light.position.set(0,2.18,-zone.depth/2+.3);light.userData.indoor=true;kitchen.add(light)
+      if (windowWall) {
+        kitchen.add(backsplash(zone.width,zone.depth,cool))
+        const light=new THREE.Mesh(new THREE.BoxGeometry(.46,.05,.06),new THREE.MeshBasicMaterial({color:0xffe6b7}))
+        light.name='wall-mounted-kitchen-light'
+        light.position.set(-zone.width*.12,2.29,-zone.depth/2+.07)
+        kitchen.add(light)
       }
       const marker = new THREE.Mesh(new THREE.RingGeometry(.35, .43, 24), new THREE.MeshBasicMaterial({ color: 0xc5cbb8, side: THREE.DoubleSide }))
       marker.rotation.x = -Math.PI / 2; marker.position.y = .015; kitchen.add(marker)
@@ -141,13 +176,22 @@ export class IndoorFireVisuals {
         hingeX:-door.portal.width/2-.04} : legacy
       const width = opening.width
       for (const panel of doorWallPanels(room, opening)) {
-        if (!furnitureFits(panel, room.height, this.passages)) continue
+        const fullHeight=furnitureFits(panel,room.height,this.passages)
+        if (!fullHeight && room.kind!=='room') continue
+        // A corridor can overlap a historic room outline. Keep the sill at
+        // the portal itself, and use a flush floor strip on a crossing path.
+        const sillHeight=fullHeight || furnitureFits(panel,room.height,this.passages,true) ? .52 : .012
+        const low=box(layer,panel.width,sillHeight,panel.depth+.04,0xb49e80,0,0,0)
+        low.position.copy(this.point(panel.x,panel.y,room.height));low.position.y+=sillHeight/2
+        const lip=box(layer,panel.width+.01,.025,panel.depth+.075,0x69503b,0,sillHeight/2+.0125,0)
+        low.add(lip)
+        if (!fullHeight) continue
         const wall=box(layer,panel.width,2.45,panel.depth,0xc9c9bb,0,0,0)
         wall.position.copy(this.point(panel.x,panel.y,room.height)); wall.position.y+=1.225
         const cap=box(layer,panel.width+.015,.035,panel.depth+.015,0xe0dac9,0,0,0)
         cap.position.copy(this.point(panel.x,panel.y,room.height));cap.position.y+=2.4675
         const center=this.point(room.x,room.y,room.height)
-        for(const object of [wall,cap])this.cutawayWalls.push({object,center,normalX:Math.sin(opening.rotation),normalZ:Math.cos(opening.rotation)})
+        for(const object of [wall,cap])this.cutawayWalls.push({object,low:object===wall?low:undefined,center,normalX:Math.sin(opening.rotation),normalZ:Math.cos(opening.rotation)})
       }
       const visual=new ResidentialDoor(width,door.portal?.clearance_radius??0,door.portal?.wall_depth??.22,this.materials,door.kind==='apartment_entry')
       const frame=visual.frame;frame.position.copy(this.point(opening.x,opening.y,room.height));frame.rotation.y=opening.rotation;layer.add(frame)
@@ -189,11 +233,24 @@ export class IndoorFireVisuals {
     for(const door of this.doors.values())door.step(delta,animate)
     for(const valve of this.valves.values())valve.step(delta,animate)
     for(const label of this.labels)label.visible=!detailed
+    for(const [id,objects] of this.details) {
+      const visible=detailed && id===this.selectedRoom && quality>.5
+      for(const object of objects)object.visible=visible
+    }
+    for(const [id,marker] of this.riskMarkers)marker.visible=!detailed && (id===this.selectedRoom || !this.details.has(id))
     for(const smoke of this.volumes.values())if(smoke.mesh.parent?.visible)smoke.step(seconds,quality)
-    for(const wall of this.cutawayWalls)wall.object.visible=!(camera.position.y>wall.center.y+2.5&&(camera.position.x-wall.center.x)*wall.normalX+(camera.position.z-wall.center.z)*wall.normalZ>.4)
+    for(const wall of this.cutawayWalls){
+      wall.object.visible=!(camera.position.y>wall.center.y+2.5&&(camera.position.x-wall.center.x)*wall.normalX+(camera.position.z-wall.center.z)*wall.normalZ>.4)
+      if(wall.low)wall.low.visible=!wall.object.visible
+    }
   }
 
   settleTransitions(){for(const door of this.doors.values())door.step(0,false);for(const valve of this.valves.values())valve.step(0,false)}
 
-  dispose() { this.library.dispose(); this.materials.dispose() }
+  dispose() {
+    this.finishes.forEach(m=>{m.map?.dispose();m.dispose()})
+    this.finishes.clear()
+    this.library.dispose()
+    this.materials.dispose()
+  }
 }
