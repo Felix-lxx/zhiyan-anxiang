@@ -42,6 +42,11 @@ def kitchen_stairwell(building: dict, stair_width: float) -> dict | None:
                 landing_depth=turn, hall_y=front+1.35)
 
 
+def kitchen_ground_height(building: dict, stair_width: float) -> float:
+    """New raised entrances descend five steps to street level."""
+    return .90 if kitchen_stairwell(building, stair_width) else .18
+
+
 def kitchen_rooms(building: dict, stair_width: float = 1.2) -> dict:
     x, y = building['x'], building['y']
     width, depth = building['width'], building['depth']

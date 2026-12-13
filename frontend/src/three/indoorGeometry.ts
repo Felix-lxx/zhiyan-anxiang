@@ -58,7 +58,8 @@ export function kitchenFloorFrame(rooms: FloorRect[], aspect:number, stairRun?:n
   // A shallow angle hides the descending treads of short return flights.
   const direction=stairRun ? new THREE.Vector3(.14,Math.max(1.08,.67+1.6/stairRun),1).normalize()
     : new THREE.Vector3(.24,.76,1).normalize()
-  const distance=Math.max(7.3+depth*.84+width*.10,(width+.32*depth+1.4)/(Math.max(.3,aspect)*.8)+1.5)
+  const compact=stairRun && width<10
+  const distance=Math.max((compact?6.2:7.3)+depth*.84+width*.10,(width+.32*depth+1.4)/(Math.max(.3,aspect)*.8)+1.5)
   return {x:(left+right)/2, y:(rear+front)/2, offset:direction.multiplyScalar(distance)}
 }
 
@@ -116,6 +117,9 @@ export function cutFloor(rect: FloorRect, holes: FloorRect[]): FloorRect[] {
 /** True only when a solid does not intersect any passage's walking envelope. */
 export function furnitureFits(rect: FloorRect, height: number, passages: Passage[], footprintOnly=false): boolean {
   return passages.every(edge => {
+    // Street and exterior walkway envelopes may overlap the footprint in plan.
+    // Only indoor paths reserve space for walls and furniture inside a dwelling.
+    if(edge.kind==='outdoor'||edge.kind==='assembly')return true
     if (Math.max(edge.start.height, edge.end.height) + 1.8 < height || Math.min(edge.start.height, edge.end.height) > height + 2.1) return true
     const margin = footprintOnly ? .025 : Math.max(.32, edge.width_meters / 2)
     // Sweep the person's headroom as well as their feet: on an ascending flight,

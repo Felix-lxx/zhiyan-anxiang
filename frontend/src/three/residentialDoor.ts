@@ -14,8 +14,8 @@ export class ResidentialDoor {
 
   constructor(width:number,clearance:number,wallDepth:number,materials?:SceneMaterials,entry=false){
     this.frame.name='residential-door';this.leaf.name='door-swing-leaf'
-    const wood=entry?new THREE.MeshStandardMaterial({color:0x53635d,metalness:.35,roughness:.52}):materials?.surface('wood',0x9c8267,1,3)??new THREE.MeshStandardMaterial({color:0x9c8267,roughness:.68})
-    const trim=new THREE.MeshStandardMaterial({color:0x77614e,roughness:.72})
+    const wood=entry?new THREE.MeshStandardMaterial({color:0x53635d,metalness:.35,roughness:.52}):materials?.kitchenSurface('wood',0xffe9c9,1,1)??new THREE.MeshStandardMaterial({color:0x9c8267,roughness:.68})
+    const trim=new THREE.MeshStandardMaterial({color:entry?0x524435:0x70482e,roughness:.72})
     const steel=new THREE.MeshStandardMaterial({color:0x87908a,metalness:.7,roughness:.36})
     const seal=new THREE.MeshStandardMaterial({color:0x393e37,roughness:.95})
     function box(parent:THREE.Group,name:string,w:number,h:number,d:number,x:number,y:number,z:number,material:THREE.Material){

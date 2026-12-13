@@ -7,9 +7,9 @@ export function kitchenPreview(parameters=kitchenDefaults){
   const core={x:50,width:2*(width+.28),span:15.88,front:49.15,back:45.15,landing_depth:Math.max(1.1,width),hall_y:50.5}
   const turn=core.back+core.landing_depth, rear=turn-core.landing_depth/2
   const roomWidth=(core.span-core.width)/2
-  nodes.push({id:'stair-0',name:'首层楼梯出口',x:50,y:core.hall_y+1.7,height:0,floor:0,kind:'stairs',building_id:'home'})
+  nodes.push({id:'stair-0',name:'首层楼梯出口',x:50,y:core.hall_y+2.85,height:0,floor:0,kind:'stairs',building_id:'home'})
   for(let floor=1;floor<=4;floor++){
-    const hall={id:'hall-'+floor,name:floor+'层走廊',x:50,y:core.hall_y,height:(floor-1)*3.2+.18,floor,kind:'corridor',building_id:'home'}
+    const hall={id:'hall-'+floor,name:floor+'层走廊',x:50,y:core.hall_y,height:(floor-1)*3.2+.90,floor,kind:'corridor',building_id:'home'}
     nodes.push(hall);zones.push({...hall,width:core.span,depth:2.7,smoke_density:floor===parameters.fire_floor?.15:.01,temperature:30,visibility:85})
     for(const room of ['east','west']){
       const node={...hall,id:`indoor:home:${floor}:${room}`,name:`示例楼 · ${floor}层${room==='east'?'东':'西'}侧厨房`,x:core.x+(room==='east'?1:-1)*(core.width+roomWidth)/2,y:core.front-2,kind:'room'}
@@ -23,7 +23,7 @@ export function kitchenPreview(parameters=kitchenDefaults){
     }
     const below=nodes.find(node=>node.id===(floor===1?'stair-0':'hall-'+(floor-1)))
     const mid=(hall.height+below.height)/2
-    const points=floor===1?[[0,core.hall_y+1.25,hall.height]]:[
+    const points=floor===1?[[0,core.hall_y+1.35,hall.height]]:[
       [lane,core.front,hall.height],[lane,turn,mid],[lane,rear,mid],
       [-lane,rear,mid],[-lane,turn,mid],[-lane,core.front,below.height]]
     const steps=points.map(([dx,y,height],i)=>({...hall,id:'stair-'+floor+'-'+i,name:floor+'层楼梯',kind:'stairs',
@@ -45,7 +45,7 @@ export function kitchenPreview(parameters=kitchenDefaults){
   const stove=equipment_layouts.find(item=>item.room_id===source.id).stove
   const indoor={building_id:'home',source_zone_id:source.id,source_label:source.name,zones,doors,equipment_layout_version:1,equipment_layouts,devices:equipment_layouts.map(item=>({id:item.gas_valve.id,room_id:item.room_id,state:'open',basis:'initial'}))}
   return {minute:0,fire_level:'初起',smoke_level:'分区发展',risk_level:'关注',route_advice:'查看房门状态并组织居民下楼，燃气任务需核验处置证据。',explanation:'隔离布局验收数据，不连接用户社区。',affected_targets:[source.name],simulation:{
-    world:{schema_version:3,spatial_units:{height_mode:'meters'},parameters,fire_source:{location:{object_id:'home'},device_id:stove.id,ignition_position:stove.ignition_position},fire_origin:source,objects:[{id:'home',name:'示例住宅楼',type:'building',x:50,y:50,width:16,depth:10,floors:4,entry:{x:50,y:58}}]},
+    world:{schema_version:3,spatial_units:{height_mode:'meters',ground_floor_height_meters:.90},parameters,fire_source:{location:{object_id:'home'},device_id:stove.id,ignition_position:stove.ignition_position},fire_origin:source,objects:[{id:'home',name:'示例住宅楼',type:'building',x:50,y:50,width:16,depth:10,floors:4,entry:{x:50,y:58}}]},
     spatial_network:{nodes,edges,stair_width:width,stairwells:{home:core}},road_network:{nodes:[],edges:[]},environment:{indoor,east_hydrant:'available',south_lane:'open',visibility:50},
     fire:{intensity:25,smoke_radius:8,temperature:120},sensors:{temperature:120,smoke_ppm:300,alarm:true},residents:[],helpers:[],vehicles:[],summary:{total:0,evacuated:0,moving:0,vulnerable:0,missing:0},
   }}

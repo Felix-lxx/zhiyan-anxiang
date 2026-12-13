@@ -6,6 +6,7 @@ import { kitchenFinish, backsplash } from './kitchenFinish'
 import { arrangeKitchen, planKitchen } from './kitchenLayout'
 import { kitchenWindowWall } from './interiorArchitecture'
 import { createGasValve, type GasValveVisual } from './gasValve'
+import { renderedDoorways } from './interiorDoorways'
 import { ResidentialDoor } from './residentialDoor'
 import { IndoorSmoke } from './indoorSmoke'
 import { IndoorZoneSign } from './indoorZoneSign'
@@ -65,7 +66,7 @@ export class IndoorFireVisuals {
         const corridor = new THREE.Group(); corridor.position.copy(this.point(zone.x, zone.y, zone.height)); layer.add(corridor)
         for (const tile of cutFloor({x:zone.x,y:zone.y,width:zone.width,depth:zone.depth},stairOpenings(this.passages,zone.height))) {
           const slab=box(corridor,tile.width,.018,tile.depth,0xb9b7aa,tile.x-zone.x,-.009,tile.y-zone.y)
-          slab.material.dispose(); slab.material=this.materials.surface('tile',0xc8c7bd,tile.width/.7,tile.depth/.7)
+          slab.material.dispose(); slab.material=this.materials.kitchenSurface('floor',0xf5f2e8,tile.width/4.5,tile.depth/4.5)
         }
         continue
       }
@@ -112,7 +113,7 @@ export class IndoorFireVisuals {
         const z=(span-zone.depth)/2
         const wall=box(kitchen,.085,2.45,span,0xd5d6cf,side*zone.width/2,1.225,z)
         wall.material.dispose()
-        wall.material=this.materials.surface('plaster',cool?0xabbfb5:0xd3b998,1,span/2)
+        wall.material=this.materials.kitchenSurface('plaster',cool?0xc4d3c6:0xe8d2bd,1,1)
         const shared=rooms.some(other=>other!==zone && Math.abs(other.x-x)<other.width/2+.28)
         const rise=shared ? .96 : .45
         const low=box(kitchen,.1,rise,span,cool?0x73877c:0x957d64,side*zone.width/2,rise/2,z)
@@ -153,7 +154,8 @@ export class IndoorFireVisuals {
         })
       }
       if (windowWall) {
-        kitchen.add(backsplash(zone.width,zone.depth,cool))
+        const tiles=backsplash(zone.width,zone.depth,cool,this.materials.kitchenSurface('tile',cool?0xb2ccc3:0xffe6cc,.53,.42))
+        kitchen.add(tiles)
         const light=new THREE.Mesh(new THREE.BoxGeometry(.46,.05,.06),new THREE.MeshBasicMaterial({color:0xffe6b7}))
         light.name='wall-mounted-kitchen-light'
         light.position.set(-zone.width*.12,2.29,-zone.depth/2+.07)
@@ -176,7 +178,8 @@ export class IndoorFireVisuals {
           fireRoom:fireRoomSelection(zone)})
       }
     }
-    for (const door of this.initial.doors.filter(door => door.floor === floor)) {
+    const floorDoors=this.initial.doors.filter(door=>door.floor===floor)
+    for (const door of renderedDoorways(floorDoors,this.initial.dwellings)) {
       const room = this.initial.zones.find(zone => zone.id === door.room_id)
       const passage = this.passages.find(edge => edge.id === door.id)
       const hall = passage?.end ?? this.initial.zones.find(zone => zone.kind === 'corridor' && zone.floor === floor)

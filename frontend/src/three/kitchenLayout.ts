@@ -41,6 +41,11 @@ export function planKitchen(room: IndoorZone, layout: KitchenEquipmentLayout | u
   }
   if (!cool && baseX+.06*sx > center+width/2+.03) {
     placements.push({name:'upper',position:[baseX,0,baseZ],scale:[sx,sy,sz]})
+  } else if (room.width<3.6) {
+    // Mount the original upper cabinet beside the window, clear of the hood.
+    const cupboard=Math.min(.84,(half+center-width/2-.13)/.98)
+    if(cupboard>.36 && fits(-half+.065,-half+.065+.98*cupboard,baseZ,baseZ+.38*sz))
+      placements.push({name:'upper',position:[-half+.065-.06*cupboard,0,baseZ],scale:[cupboard,sy,sz]})
   }
 
   // A straight run replaces the original L-shaped counter. Reserve the aisle
@@ -73,6 +78,8 @@ export function planKitchen(room: IndoorZone, layout: KitchenEquipmentLayout | u
   }
   if (cool && x-.65*sx > center+width/2+.84 && fits(x-.66*sx-.79,x-.66*sx,rear+.05,rear+.10)) {
     placements.push({name:'prints',position:[x-.66*sx+.67,0,rear+.06],scale:[.82,.94,.9]})
+  } else if (room.width<3.6 && room.depth>=1.95 && fits(cool?-half+.055:half-.11,cool?-half+.11:half-.055,-.23,.71)) {
+    placements.push({name:'prints',position:cool?[-half+.075,0,-1.08]:[half-.075,0,1.55],scale:[1,1,1],yaw:cool?Math.PI/2:-Math.PI/2})
   } else if (!cool && room.depth > 1.95 && fits(-half+.05,-half+.1,-.47,.47)) {
     placements.push({name:'prints',position:[-half+.065,0,-1.32],scale:[1,1,1],yaw:Math.PI/2,closeOnly:true})
   }
@@ -100,7 +107,7 @@ export function arrangeKitchen(model:THREE.Group, plan:Placement[], cool=false) 
       node.castShadow = false
       if (!(node instanceof THREE.Mesh) || node.material.name!=='cabinet') return
       const tint = item.name==='fridge' ? (cool?0xffdb99:0xbad6c6)
-        : item.name==='upper' ? 0xe3b784 : cool ? 0x66aa9c : 0xb27247
+        : item.name==='upper' ? (cool?0xb3c3ac:0xe2c7a0) : cool ? 0x48877a : 0x975530
       const key=String(tint)
       if (!finishes.has(key)) {
         const material = node.material.clone()

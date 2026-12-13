@@ -44,6 +44,31 @@ export class SceneMaterials {
     return texture
   }
 
+  private kitchenMaps=new Map<string,Promise<HTMLImageElement>>()
+
+  kitchenSurface(kind:'plaster'|'tile'|'wood'|'floor',color:number,x=1,y=1) {
+    const key='kitchen:'+kind+':'+color+':'+x+':'+y
+    const old=this.materials.get(key)
+    if(old)return old
+    const material=new THREE.MeshStandardMaterial({color,roughness:kind==='tile'?.55:.83})
+    this.materials.set(key,material)
+    let request=this.kitchenMaps.get(kind)
+    if(!request){
+      request=new THREE.ImageLoader().loadAsync(import.meta.env.BASE_URL+'assets/blender/drill-'+kind+'.webp')
+      this.kitchenMaps.set(kind,request)
+    }
+    request.then(image=>{
+      if(this.closed)return
+      const map=new THREE.Texture(image)
+      map.colorSpace=THREE.SRGBColorSpace
+      map.wrapS=map.wrapT=THREE.RepeatWrapping
+      map.repeat.set(x,y);map.anisotropy=4;map.needsUpdate=true
+      material.map=map;material.needsUpdate=true
+      this.textures.set(key,map);this.changed()
+    }).catch(()=>{ /* Keep the base colour if the image is unavailable. */ })
+    return material
+  }
+
   setQuality(quality: 'low'|'medium'|'high') {
     this.highDetail = quality !== 'low'
     for (const [material, maps] of this.physicalMaterials) {
@@ -139,6 +164,7 @@ export class SceneMaterials {
 
   dispose() {
     this.closed = true
+    this.kitchenMaps.clear()
     const ownedMaterials = new Set([...this.materials.values(), ...this.physicalMaterials.keys()])
     ownedMaterials.forEach(material => material.dispose())
     this.textures.forEach(texture => texture.dispose())

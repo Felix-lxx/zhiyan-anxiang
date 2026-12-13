@@ -4,11 +4,13 @@
 
 ## 厨房工作台（2026-12-13）
 
-[楼层全景](../images/kitchen-workbench.jpg) · [西户近景](../images/kitchen-west.jpg) · [东户近景](../images/kitchen-east.jpg) · [居民第一视角](../images/kitchen-first-person.jpg)
+[楼层全景](../images/kitchen-workbench.jpg) · [首层出口](../images/kitchen-exit.jpg) · [西户近景](../images/kitchen-west.jpg) · [东户近景](../images/kitchen-east.jpg) · [居民第一视角](../images/kitchen-first-person.jpg)
 
 导演台使用南巷厨房工程导出的轻量模型。打包脚本合并同组零件，保留印花和挂历等处的纹理。工作台根据本场户型和通道摆放家具，锅心对齐服务端起火点。分户墙随视角剖开，门槛与门垛随门框保留。模型来源和生成命令见[导出说明](../../frontend/tools/blender.md)。
 
-加入折返楼梯和示例居民后，在 1440 × 900 的 Chromium 窗口中，二楼全景单帧记录到 182 次 WebGL 绘制调用。楼梯间静态构件按材质合批，踏步与栏杆填充件使用实例化绘制。该结果只反映示例视角的绘制工作量，实际帧率取决于设备、画质、住户数量和场景布局。
+双门户型的三维剖面省略厨房和玄关之间的门扇、门框及隔墙，保留入户门。烟气分区、通行规则和门控面板仍使用两道门各自的状态。单门户型保留原有房门。在 1 号楼的二层和五层分别核对了两户的门扇数量，并从背面检查了五层隔墙。
+
+本轮在 1600 × 960 的 Chromium 窗口中使用独立示例，二楼全景和缩小后的首层出口视角分别记录到 182 和 147 次 WebGL 绘制调用。楼梯间静态构件按材质合批，踏步与栏杆填充件使用实例化绘制。该结果只反映示例视角的绘制工作量，实际帧率取决于设备、画质、住户数量和场景布局。
 
 在 `frontend` 运行 `npm test` 可核对交付模型的组件、几何范围、锅心位置、门槛与通行净空。启动本地前端后，配置 Playwright 和 `QA_BASE_URL`，运行 `node tests/kitchen-scene.e2e.mjs` 检查房间选点、门控及任务面板，运行 `node tools/inspect-clearance.mjs` 检查车辆回退和厨房布局。上述检查使用示例数据，不涉及完整演练评分。
 

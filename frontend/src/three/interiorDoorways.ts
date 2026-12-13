@@ -4,6 +4,16 @@ export interface DoorwayNode {id:string;x:number;y:number;height:number;floor:nu
 interface DoorwayEdge {id:string;start_node_id?:string;end_node_id?:string;width_meters:number}
 export interface DwellingDoorways {id:string;label:string;building_id:string;floor:number;door_id:string;kitchen_door_id:string}
 
+/** Keep the kitchen open to its vestibule in 3D. Both controls still exist in
+ * the simulation. A plan with only one door must keep its sole entrance. */
+export function renderedDoorways<T extends {id:string}>(doors:T[],dwellings:DwellingDoorways[]=[]){
+  const ids=new Set(doors.map(door=>door.id))
+  const partitions=new Set(dwellings
+    .filter(unit=>unit.door_id!==unit.kitchen_door_id && ids.has(unit.door_id))
+    .map(unit=>unit.kitchen_door_id))
+  return doors.filter(door=>!partitions.has(door.id))
+}
+
 /** Room/occupant nodes are not proof of a physical door. Draw declared portals only. */
 export function declaredDoorways(nodes:DoorwayNode[],edges:DoorwayEdge[],dwellings:DwellingDoorways[],representedIds:Set<string>){
   const lookup=new Map(nodes.map(node=>[node.id,node])),links=new Map(edges.map(edge=>[edge.id,edge]))

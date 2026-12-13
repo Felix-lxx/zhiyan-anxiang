@@ -43,7 +43,7 @@ try{
   assert.ok(await page.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
   const canvas=page.locator('.scene-live-preview canvas').last();await canvas.scrollIntoViewIfNeeded();await canvas.waitFor()
   const bounds=await canvas.boundingBox();assert.ok(bounds.height>=200)
-  const elevation=3*3.2-3.02
+  const elevation=2*3.2+.90
   const camera=new PerspectiveCamera(48,bounds.width/bounds.height,.1,400)
   camera.position.copy(indoorCameraOffset(16,10,camera.aspect)).add(new Vector3(0,elevation,0));camera.lookAt(0,elevation,0);camera.updateMatrixWorld()
   const selectedRoom=kitchenPreview(saved).simulation.environment.indoor.zones.find(zone=>zone.id===`indoor:home:${saved.fire_floor}:east`)
@@ -67,7 +67,7 @@ try{
     await floorView.waitFor()
     assert.deepEqual(await visibleFlights(),[9,9],'Both descending flights must render on the current floor')
     await floorView.selectOption('1')
-    assert.deepEqual(await visibleFlights(),[1,9],'Ground floor shows the exit step and the flight up')
+    assert.deepEqual(await visibleFlights(),[5],'Ground floor descends to the exit without a flight up')
     await floorView.selectOption('3')
     assert.deepEqual(await visibleFlights(),[9,9])
     await floorView.selectOption('2')
@@ -107,7 +107,7 @@ try{
  await page.setViewportSize({width:1440,height:900});await page.goto(base+'/tests/scenario-preparation.html?scene=kitchen-scene&preparation=2')
  await page.getByLabel('起火厨房',{exact:true}).selectOption('west')
  const customCanvas=page.locator('.scene-live-preview canvas').last();await customCanvas.scrollIntoViewIfNeeded()
- const customBounds=await customCanvas.boundingBox(),elevation=3*3.2-3.02
+ const customBounds=await customCanvas.boundingBox(),elevation=2*3.2+.90
  const customCamera=new PerspectiveCamera(48,customBounds.width/customBounds.height,.1,400)
  customCamera.position.copy(indoorCameraOffset(16,10,customCamera.aspect)).add(new Vector3(0,elevation,0));customCamera.lookAt(0,elevation,0);customCamera.updateMatrixWorld()
  const north=preview(saved).simulation.environment.indoor.zones.find(zone=>zone.id===`indoor:home:3:kitchen_north`)

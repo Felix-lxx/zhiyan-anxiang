@@ -37,13 +37,13 @@ def test_room_address_freeze_and_compartment_smoke(kitchen):
     client,headers,root,params,drill,base,tick=kitchen
     world=drill['simulation']['world']; source=world['fire_source']; model=world['indoor_environment']
     assert source['location']['kind']=='room' and source['location']['floor']==2
-    assert source['position']['height']==3.38
+    assert source['position']['height']==4.10
     assert world['spatial_units']['height_mode']=='meters'
     assert model['equipment_layout_version'] == 3
     # The built-in residential floor must provide usable kitchens, without
     # shrinking the walking envelope to squeeze decorative furniture into it.
     assert model['equipment_layouts'] and not model.get('equipment_notice')
-    assert source['device_id'] and source['ignition_position']['height'] == 4.3
+    assert source['device_id'] and source['ignition_position']['height'] == 5.02
     from app.services.kitchen_equipment import clears_passages
     for layout in model['equipment_layouts']:
         room = next(zone for zone in model['zones'] if zone['id'] == layout['room_id'])
@@ -100,7 +100,7 @@ def test_gas_task_evidence_changes_environment_and_replays(kitchen):
     if not any(event['event_type']=='robot.alarm_confirmed' for event in data['events']): data=tick(44)
     task=next(task for task in data['tasks'] if task['kind']=='gas_off')
     assert task['status']!='waiting', data['events']
-    assert '2层' in task['target'] and task['target_position']['height']==3.38
+    assert '2层' in task['target'] and task['target_position']['height']==4.10
     action=lambda value:client.post(base+'/tasks/'+task['id']+'/actions',headers=headers,json={'action':value,'evidence':'已关闭燃气阀并核对阀门状态'})
     assert action('accept').status_code==200
     arrival=action('arrive');assert arrival.status_code==200
@@ -193,9 +193,14 @@ def test_two_home_stairs_join_both_halls_with_a_level_turn(kitchen):
     links = {(e['start_node_id'],e['end_node_id']):e for e in graph['edges']}
     path = [links[a,b] for a,b in zip(route,route[1:])]
     assert [e['kind'] for e in path] == ['corridor'] + ['stairs']*5 + ['corridor']
-    assert [nodes[key]['height'] for key in route] == [3.38,3.38,1.78,1.78,1.78,1.78,.18,.18]
+    assert [nodes[key]['height'] for key in route] == [4.10,4.10,2.50,2.50,2.50,2.50,.90,.90]
     assert path[1]['end']['y'] < path[1]['start']['y']
     assert path[-2]['end']['y'] > path[-2]['start']['y']
+    exit_flight = links['home:stair:1', 'home:stair:0']
+    assert exit_flight['kind'] == 'stairs'
+    assert exit_flight['start']['height'] == world['spatial_units']['ground_floor_height_meters'] == .90
+    assert exit_flight['end']['height'] == 0
+    assert exit_flight['end']['y'] - exit_flight['start']['y'] == pytest.approx(1.5)
 
 
 def test_too_small_kitchen_building_is_rejected_without_mutating_the_map(kitchen):

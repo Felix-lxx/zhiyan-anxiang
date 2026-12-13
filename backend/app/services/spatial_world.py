@@ -5,7 +5,7 @@ No surveyed building or life-safety accuracy is implied by this example layout.
 from copy import deepcopy
 import math
 from app.services.navigation_geometry import building_obstacles, outdoor_connector
-from app.services.indoor_layout import kitchen_rooms, kitchen_stairwell, CORRIDOR_CLEAR_WIDTH, standing_grid
+from app.services.indoor_layout import kitchen_rooms, kitchen_stairwell, kitchen_ground_height, CORRIDOR_CLEAR_WIDTH, standing_grid
 
 
 def add_spatial_layout(world: dict, home: dict) -> dict:
@@ -26,9 +26,10 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
     dwellings = []
     stairwells = {}
     if kitchen:
-        world['spatial_units'] = {'horizontal_meters_per_unit': 1, 'height_mode': 'meters', 'floor_height_meters': 3.2, 'ground_floor_height_meters': .18}
+        ground = kitchen_ground_height(home, max(.4, float(home.get("properties", {}).get("stair_width", width))))
+        world['spatial_units'] = {'horizontal_meters_per_unit': 1, 'height_mode': 'meters', 'floor_height_meters': 3.2, 'ground_floor_height_meters': ground}
         world['model_notice'] = '厨房示例户型，平面每单位按1米、高程按米冻结；非实测建筑，烟气为分区训练规则。'
-    def floor_height(floor): return round((floor-1)*3.2+.18, 4) if kitchen else floor*1.92
+    def floor_height(floor): return round((floor-1)*3.2+ground, 4) if kitchen else floor*1.92
 
     def node(key, label, px, py, height=0, kind="outdoor", floor=0):
         value = dict(id=key, name=label, x=px, y=py, height=height, kind=kind, floor=floor, is_exit=False, building_id=active_building)
@@ -63,7 +64,7 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
             stairwells[active_building] = core
         door = node(f"{prefix}:door", name+"楼门", x, y+d/2+.3, kind="door")
         base = node(f"{prefix}:stair:0", name+"首层楼梯出口", x if core else x-w*.3,
-                    hall_y+1.7 if core else y, kind="stairs")
+                    hall_y+2.85 if core else y, kind="stairs")
         foyer = node(f"{prefix}:foyer", name+"门厅", x, y+d/2-.5, kind="door")
         link(base, foyer, "door", 1.5)
         link(foyer, door, "door", 1.5)
@@ -106,7 +107,7 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
                 link(previous, f"{prefix}:hall:{floor-1}", "corridor", stair_width)
             else:
                 landing = node(f"{prefix}:stair:{floor}", f"{name} · {floor}层楼梯",
-                               x if core else x-w*.3, hall_y+1.25 if core else y+(.2*d if floor % 2 else -.2*d),
+                               x if core else x-w*.3, hall_y+1.35 if core else y+(.2*d if floor % 2 else -.2*d),
                                floor_height(floor), "stairs", floor)
                 link(hall, landing, "corridor", CORRIDOR_CLEAR_WIDTH)
                 link(landing, f"{prefix}:stair:{floor-1}", "stairs", stair_width)

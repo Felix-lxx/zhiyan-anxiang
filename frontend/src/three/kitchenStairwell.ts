@@ -22,7 +22,7 @@ export function stairwellPlan(core: KitchenStairwell) {
 }
 
 /** Local origin at the centre of the stair entrance on the selected storey. */
-export function createStairEnclosure(core:KitchenStairwell, drop:number, rise=0) {
+export function createStairEnclosure(core:KitchenStairwell, drop:number, streetDrop=0) {
   const group=new THREE.Group()
   group.name='shared-stair-enclosure'
   const {floor,edge}=stairwellPlan(core)
@@ -63,19 +63,51 @@ export function createStairEnclosure(core:KitchenStairwell, drop:number, rise=0)
     box(trim,span,.04,.045,-span/2,.14,-.06)
     box(wood,span+.07,.065,.08,-span/2,.96,-.06)
     box(trim,span,.02,.055,span/2,.01,-.055)
-  } else if(rise>0){
-    box(stone,core.width-.12,.14,core.landing_depth,0,rise/2-.07,back+core.landing_depth/2)
+  } else {
+    if(streetDrop>.35){
+      // A solid raised foundation and a street landing under the last tread.
+      box(dado,floor.width-.025,streetDrop-.055,floor.depth,0,-streetDrop/2-.1,(back+apron)/2)
+      box(trim,floor.width+.02,.11,floor.depth+.02,0,-streetDrop+.02,(back+apron)/2)
+      box(stone,2.22,.13,.91,0,-streetDrop-.068,apron+1.84)
+      box(trim,2.24,.05,.94,0,-streetDrop-.15,apron+1.84)
+      for(const side of [-1,1]){
+        const x=side*.95
+        for(let i=0;i<5;i++){
+          const h=streetDrop*(1-i/5)
+          box(dado,.18,h+.08,.30,x,-streetDrop+h/2-.04,apron+.15+i*.30)
+          box(stone,.205,.065,.30,x,h-streetDrop+.026,apron+.15+i*.30)
+        }
+      }
+    }
+    // At street level the route turns towards the exit. Keep its centre clear.
+    // Recess the mailboxes under the rear window, away from the public path.
+    const w=core.width*.69
+    box(trim,w,.67,.23,0,.395,back+.14)
+    for(let row=0;row<3;row++)for(let col=0;col<5;col++){
+      const x=(col-2)*w/5,y=.19+row*.21
+      box(dado,w/5-.016,.195,.02,x,y,back+.26)
+      box(trim,w/8,.025,.012,x,y+.04,back+.277)
+      box(stone,.088,.037,.013,x-.055,y-.037,back+.278)
+    }
+    box(wood,w+.065,.055,.35,0,.755,back+.17)
+    box(stone,core.width-.1,.012,-back,0,-.004,back/2)
+    for(const side of [-1,1]){
+      box(trim,.062,.006,-back-.16,side*(half-.15),.005,back/2)
+      box(dado,.07,.56,-back,side*(half-.068),.28,back/2)
+      box(wood,.085,.035,-back,side*(half-.068),.58,back/2)
+    }
+    for(let z=back+.45;z<-.1;z+=.45)box(dado,core.width-.34,.003,.011,0,.003,z)
+    for(let i=-2;i<=2;i++)box(dado,.011,.003,-back,i*(core.width-.3)/6,.003,back/2)
   }
   // Enclosed rear wall with a recessed frosted landing window.
   box(plaster,core.width,2.45,.12,0,1.225,back-.04)
   box(dado,core.width,.78,.025,0,.39,back+.034)
   box(trim,core.width,.045,.065,0,.79,back+.045)
   const windowWidth=core.width*.65
-  const sill=drop===0 && rise>0 ? rise/2+.17 : .85
-  const head=sill>1?2.30:2.06
+  const sill=.85,head=2.06
   box(sky,windowWidth,head-sill,.04,0,(sill+head)/2,back+.04)
   for(const k of [-.5,0,.5])box(trim,.045,head-sill+.03,.065,k*windowWidth,(sill+head)/2,back+.077)
-  for(const y of sill>1?[sill,head]:[sill,1.68,head])box(trim,windowWidth+.055,.045,.065,0,y,back+.077)
+  for(const y of [sill,1.68,head])box(trim,windowWidth+.055,.045,.065,0,y,back+.077)
   box(stone,windowWidth+.16,.07,.19,0,sill-.035,back+.10)
   // Close the outer ends of the common platform. Keep a low cut on the camera side.
   for(const side of [-1,1]){

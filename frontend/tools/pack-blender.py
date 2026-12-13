@@ -275,11 +275,35 @@ def originals(name):
     (folder / (name + '.json')).write_text(json.dumps(manifest, ensure_ascii=False), 'utf8')
 
 
+def kitchen_finishes():
+    """Export small albedo maps for the drill without loading the tour at runtime."""
+    from io import BytesIO
+    from PIL import Image
+    with (dest / 'kitchen.glb').open('rb') as stream:
+        stream.seek(12)
+        length, _ = struct.unpack('<II', stream.read(8))
+        doc = json.loads(stream.read(length))
+        offset = stream.tell() + 8
+        for label, key in [('墙灰', 'plaster'), ('墙砖', 'tile'), ('水磨陶砖', 'floor'), ('红木', 'wood')]:
+            mat = next(m for m in doc['materials'] if m.get('name') == label)
+            tex = doc['textures'][mat['pbrMetallicRoughness']['baseColorTexture']['index']]
+            source = tex['source'] if 'source' in tex else tex['extensions']['EXT_texture_webp']['source']
+            view = doc['bufferViews'][doc['images'][source]['bufferView']]
+            stream.seek(offset + view.get('byteOffset', 0))
+            image = Image.open(BytesIO(stream.read(view['byteLength'])))
+            image.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            image.save(dest / f'drill-{key}.webp', quality=86)
+
+
 for job in sys.argv[1:] or [*jobs, 'originals']:
-    if job == 'kitchen-maps':
+    if job == 'kitchen-finishes':
+        kitchen_finishes()
+    elif job == 'kitchen-maps':
         originals('kitchen')
     elif job == 'originals':
         for key in ('court', 'truck', 'patrol', 'kitchen'):
             originals(key)
     else:
         pack(job)
+        if job == 'kitchen':
+            kitchen_finishes()

@@ -27,6 +27,9 @@ def environment(world, events, elapsed):
 
 
 def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoint=None, checkpoint_out=None):
+    units = world.get('spatial_units', {})
+    metric_heights = units.get('height_mode') == 'meters'
+    ground_height = units.get('ground_floor_height_meters', .18)
     # Nodes/endpoints are frozen inputs. Only edge runtime fields are writable.
     # Avoid cloning thousands of immutable room/berth nodes on every live read.
     graph = {**world["spatial_network"], "edges": [dict(edge) for edge in world["spatial_network"]["edges"]]}
@@ -501,7 +504,11 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
             if not is_helper:
                 actor["status"] = "moving"
                 actor["indoor_stage"] = edge["kind"] if edge["kind"] in {"room", "corridor", "stairs", "door"} else "outdoor"
-                actor["current_floor"] = (1+max(0,actor['height']-.18)/3.2 if actor['height']>0 else 0) if world.get('spatial_units',{}).get('height_mode')=='meters' else max(0, actor["height"]/1.92)
+                height = actor["height"]
+                if metric_heights:
+                    actor["current_floor"] = 1 + max(0, height - ground_height) / 3.2 if height > 0 else 0
+                else:
+                    actor["current_floor"] = max(0, height / 1.92)
             else: actor["state"] = "approaching"
             if (retreat and progress <= .00001) or (not retreat and progress >= edge["length"]-.00001):
                 actor["node_id"] = actor["edge_from"] if retreat else actor["edge_to"]

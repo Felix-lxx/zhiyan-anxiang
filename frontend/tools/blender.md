@@ -37,3 +37,5 @@ npm run build
 只更新单项时可用 `python tools/pack-blender.py truck originals`。重新渲染不会保存源 .blend。岗亭机位取自 images 中的验收图。厨房固定机位由 export-kitchen.py 渲染，重新导出后可单独运行 `python tools/pack-blender.py kitchen stove kitchen-maps`。渲染脚本会覆盖同名输出，调整相机时还应更新 entryProjection.ts 的正交相机参数。
 
 导演台按户型摆放 `stove.glb` 中的独立组件。运行 `python tools/pack-blender.py stove` 时，`kitchen_lod.py` 会合并同一组件的零件，把主要底色烘焙到顶点，并保留日历、年画和布料等处的纹理。调整厨房工程的对象名后请核对 `kitchen_modules` 的分组和 `kitchenLayout.ts` 的锅心坐标。完整漫游继续读取 `kitchen.glb`。
+
+更新 `kitchen.glb` 时，打包脚本会从墙灰、墙砖、水磨陶砖和红木材质中提取底色，生成四张最长边为 512 像素的 `drill-*.webp`。单独刷新工作台贴图时，在 `frontend` 目录运行 `python tools/pack-blender.py kitchen-finishes`，无需重新导出 Blender 工程。

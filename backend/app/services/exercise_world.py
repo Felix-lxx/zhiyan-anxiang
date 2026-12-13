@@ -43,11 +43,12 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
                    "position": {"x": source["x"], "y": source["y"]},
                    "access_position": deepcopy(source["entry"])}
     if kitchen:
-        from app.services.indoor_layout import kitchen_rooms
+        from app.services.indoor_layout import kitchen_rooms, kitchen_ground_height
         floor, side = parameters['fire_floor'], parameters['fire_room']
-        room = kitchen_rooms(source, max(.4, float(source.get('properties', {}).get('stair_width', parameters.get('stair_width', 1.2)))))[side]
+        width = max(.4, float(source.get('properties', {}).get('stair_width', parameters.get('stair_width', 1.2))))
+        room = kitchen_rooms(source, width)[side]
         fire_source.update(name=f"{source['name']} · {floor}层{room['label']}",
-                           position={'x': room['x'], 'y': room['y'], 'height': round((floor-1)*3.2+.18,4)})
+                           position={'x': room['x'], 'y': room['y'], 'height': round((floor-1)*3.2+kitchen_ground_height(source, width),4)})
     buildings = [o for o in objects if o["type"] == "building"]
     home = source if kitchen else min(buildings, key=lambda o: math.dist((source["x"], source["y"]), (o["x"], o["y"]))) if buildings else source
     station = next((o for o in objects if o["type"] == "micro_fire_station"), home)

@@ -103,7 +103,7 @@ export function kitchenFinish(width:number,depth:number,cool:boolean,fixtures:TH
 }
 
 /** One mesh for the tile field, stepped around the existing window opening. */
-export function backsplash(width:number, depth:number, cool:boolean) {
+export function backsplash(width:number, depth:number, cool:boolean, material:THREE.MeshStandardMaterial) {
   const opening=windowOpening(width,cool)
   const edge=opening.center+opening.width/2+.03
   const shape=new THREE.Shape()
@@ -115,28 +115,7 @@ export function backsplash(width:number, depth:number, cool:boolean) {
   shape.lineTo(edge,1.11)
   shape.lineTo(-side,1.11)
   shape.closePath()
-  const canvas=document.createElement('canvas')
-  canvas.width=canvas.height=256
-  const g=canvas.getContext('2d')!
-  g.fillStyle=cool?'#68807a':'#96836a'
-  g.fillRect(0,0,256,256)
-  for(let i=0;i<4;i++)for(let j=0;j<4;j++){
-    const x=64*i,y=64*j, value=76+Math.cos(i*13+j*57)*3
-    const color=g.createLinearGradient(x,y,x+15,y+60)
-    const tile=(light:number)=> cool ? `hsl(161 17% ${light-8}%)` : `hsl(33 32% ${light}%)`
-    color.addColorStop(0,tile(value+9))
-    color.addColorStop(.11,tile(value))
-    color.addColorStop(.92,tile(value-2))
-    color.addColorStop(1,tile(value-9))
-    g.fillStyle=color
-    g.fillRect(x+1,y+1,62,62)
-  }
-  const map=new THREE.CanvasTexture(canvas)
-  map.colorSpace=THREE.SRGBColorSpace
-  map.anisotropy=4
-  map.wrapS=map.wrapT=THREE.RepeatWrapping
-  map.repeat.setScalar(cool?1.35:1.18)
-  const mesh=new THREE.Mesh(new THREE.ShapeGeometry(shape),new THREE.MeshStandardMaterial({map,roughness:.51}))
+  const mesh=new THREE.Mesh(new THREE.ShapeGeometry(shape),material)
   mesh.position.z=-depth/2+.052
   return mesh
 }

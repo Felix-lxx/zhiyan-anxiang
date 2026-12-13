@@ -39,7 +39,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import AppIcon from './AppIcon.vue'
 import { CommunitySiteVisuals } from '../three/communitySiteVisuals'
 import { floorConnectionPolygons, createFloorConnections, sideEntryClearance, type FloorPassage } from '../three/floorConnections'
-import { declaredDoorways, type DwellingDoorways } from '../three/interiorDoorways'
+import { declaredDoorways, renderedDoorways, type DwellingDoorways } from '../three/interiorDoorways'
 import { alignPlanarTexture } from '../three/planarGeometry'
 import { createFloorArchitecture, createCorridorFinish } from '../three/floorArchitecture'
 import { createExitMarker } from '../three/exitMarker'
@@ -53,7 +53,7 @@ interface Simulation {
   community?: import('../domain/community').CommunityTraining | null
   vehicles?: Vehicle[]
   spatial_network?: { nodes: Array<{id:string;name:string;x:number;y:number;height:number;kind:string;floor:number;is_exit?:boolean;building_id?:string;width?:number;depth?:number;door_aperture_width?:number}>; edges: SpatialEdgeState[]; stairwells?:Record<string,KitchenStairwell> }
-  world?: { residential_units?:{dwellings:DwellingDoorways[]};schema_version?: number; spatial_units?:{height_mode?:string}; parameters?: { start_time?: string; wind_direction?: string; fire_floor?:number }; fire_source?: { location: { object_id: string }; device_id?: string; ignition_position?: { x: number; y: number; height: number } }; objects: Array<{ id: string; name: string; type: string; x: number; y: number; width: number; depth: number; floors: number; entry: { x: number; y: number } }>; fire_origin: { x: number; y: number; height?:number } } | null
+  world?: { residential_units?:{dwellings:DwellingDoorways[]};schema_version?: number; spatial_units?:{height_mode?:string;ground_floor_height_meters?:number}; parameters?: { start_time?: string; wind_direction?: string; fire_floor?:number }; fire_source?: { location: { object_id: string }; device_id?: string; ignition_position?: { x: number; y: number; height: number } }; objects: Array<{ id: string; name: string; type: string; x: number; y: number; width: number; depth: number; floors: number; entry: { x: number; y: number } }>; fire_origin: { x: number; y: number; height?:number } } | null
   helpers?: HelperState[]
   fire: { intensity: number; smoke_radius: number; temperature: number }
   environment: { indoor?:IndoorState; primary_hydrant_id?:string|null; hydrants?:Array<{id:string;name:string;state:string}>; south_lane: string; east_hydrant: string; visibility: number; blockages?: Array<{ x: number; y: number; target: string; road_edge_id?: string }> }
@@ -316,7 +316,7 @@ const accessibleObjects = computed(() => [
 ])
 
 function displayHeight(height=0):number { return props.simulation?.world?.spatial_units?.height_mode==='meters'?height:legacyDisplayHeight(height) }
-function floorHeight(floor:number):number { return props.simulation?.world?.spatial_units?.height_mode==='meters'?(floor-1)*3.2+.18:floor*1.92 }
+function floorHeight(floor:number):number { return props.simulation?.world?.spatial_units?.height_mode==='meters'?(floor-1)*3.2+(props.simulation.world.spatial_units.ground_floor_height_meters??.18):floor*1.92 }
 function worldPoint(x: number, y: number, height = 0): THREE.Vector3 {
   return new THREE.Vector3(x - 50, displayHeight(height), y - 50)
 }
@@ -724,7 +724,7 @@ function buildSpatialGeometry(): void {
       const pieces = plan ? cutFloor(plan.floor,below===undefined?[]:[plan.opening])
         : cutFloor({x:home.x,y:home.y,width:home.width*.96,depth:home.depth*.92},stairOpenings(passages,displayHeight(height)))
       if(core){
-        const enclosure=createStairEnclosure(core,below===undefined?0:height-below,(levels[index+1]??height)-height)
+        const enclosure=createStairEnclosure(core,below===undefined?0:height-below,height)
         enclosure.position.copy(worldPoint(core.x,core.front,height))
         floor.add(enclosure)
       }
@@ -774,11 +774,7 @@ function buildSpatialGeometry(): void {
           sliceTop=floorHeight(Math.max(1,startNode?.floor??1,endNode?.floor??1))
         }
         const flight=createStairFlight(surface,core?sliceTop:undefined)
-        if(core){
-          batchStaticParts(flight.group)
-          // At ground level the first upward flight leads to the half-landing.
-          flight.group.userData.groundReturn=Math.abs(surface.start.y-floorHeight(1))<.01 && sliceTop===floorHeight(2)
-        }
+        if(core)batchStaticParts(flight.group)
         stairSurfaces.push(surface);indoorGeometry.add(flight.group)
         flight.heat.userData.density=0;stairHeatMeshes.set(edge.id,flight.heat)
       }
@@ -804,8 +800,9 @@ function buildSpatialGeometry(): void {
       if(inlay){inlay.userData.slice={buildingId:connection.buildingId,low:height,high:height};indoorGeometry.add(inlay)}else inlayMaterial.dispose()
     }
   }
-  const portals=declaredDoorways(graph.nodes,graph.edges,props.simulation?.world?.residential_units?.dwellings??[],new Set(props.simulation?.environment.indoor?.doors.map(door=>door.id)??[]))
-  for(const portal of portals){
+  const dwellings=props.simulation?.world?.residential_units?.dwellings??[]
+  const portals=declaredDoorways(graph.nodes,graph.edges,dwellings,new Set(props.simulation?.environment.indoor?.doors.map(door=>door.id)??[]))
+  for(const portal of renderedDoorways(portals,dwellings)){
     const frame=new THREE.Group(),frameMaterial=material(0x8b7257,.75)
     frame.name=`declared-doorway:${portal.id}`
     for(const side of [-1,1]){const jamb=new THREE.Mesh(new THREE.BoxGeometry(.065,2.1,.12),frameMaterial);jamb.position.set(side*(portal.width/2+.04),1.05,0);frame.add(jamb)}
@@ -889,7 +886,7 @@ function focusIndoorFloor(floor:number,buildingId?:string):void {
   for(const child of indoorGeometry.children){
     const slice=child.userData.slice
     child.userData.sliceVisible=Boolean(slice&&slice.buildingId===building.id&&
-      (Math.abs(slice.high-floorHeight(floor))<=.01 || (floor===1&&child.userData.groundReturn)))
+      Math.abs(slice.high-floorHeight(floor))<=.01)
     child.visible=child.userData.sliceVisible
   }
   camera.position.copy(targetCameraPosition);controls.target.copy(targetLookAt);controls.update()
@@ -1317,7 +1314,7 @@ function updateEntities(): void {
   }
   const hour=Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0] ?? '20',10)
   const night=hour>=18 || hour<6
-  if (ambientLight) ambientLight.intensity = props.highContrast ? 3.2 : indoorView.value ? 1.24 : night ? .82 : .56
+  if (ambientLight) ambientLight.intensity = props.highContrast ? 3.2 : indoorView.value ? .88 : night ? .82 : .56
   if (scene.fog instanceof THREE.FogExp2) scene.fog.density = props.highContrast ? .001 : night ? .00135 : .0009
   ;(groundPlane.material as THREE.MeshStandardMaterial).color.setHex(night ? 0xc5d2d5 : 0xf4f1ea)
   for (const helper of displayedHelpers.value) {

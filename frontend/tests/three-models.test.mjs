@@ -290,6 +290,13 @@ test('door portal follows passage orientation and open leaf clears the walking e
   }
 })
 
+test('only indoor passages reserve space behind the ground-floor kitchen wall',()=>{
+  const wall={x:30.19,y:23.11,width:.08,depth:2.02}
+  const lane={kind:'outdoor',width_meters:1.2,start:{x:30.49,y:30.24,height:0},end:{x:30.49,y:21.76,height:0}}
+  assert.ok(furnitureFits(wall,.9,[lane]))
+  assert.equal(furnitureFits(wall,.9,[{...lane,kind:'corridor'}]),false)
+})
+
 test('indoor floors leave a stair opening and reject furnishings intersecting walking space', () => {
   const stair={kind:'stairs',width_meters:1.2,start:{x:2,y:2,height:.18},end:{x:2,y:6,height:3.38}}
   const rect={x:5,y:5,width:10,depth:10}, holes=stairOpenings([stair],3.38)
@@ -644,11 +651,11 @@ test('shared stair landing joins both doors without covering either flight or le
   assert.equal(flights.length,2)
   for(const {start,end} of flights)assert.equal(supported(start.x,(start.y+end.y)/2),false)
   const enclosure=createStairEnclosure(core,3.2)
-  enclosure.position.set(core.x,3.38,core.front)
+  enclosure.position.set(core.x,4.10,core.front)
   enclosure.updateMatrixWorld(true)
   const ray=new THREE.Raycaster(new THREE.Vector3(core.x,4,core.back+core.landing_depth/2),new THREE.Vector3(0,-1,0))
   const turn=ray.intersectObject(enclosure,true)[0]
-  assert.ok(turn && Math.abs(turn.point.y-1.78)<.001)
+  assert.ok(turn && Math.abs(turn.point.y-2.5)<.001)
   assert.ok(enclosure.children.length<=6,'Static enclosure fittings stay batched by material')
 })
 
@@ -757,7 +764,7 @@ test('an exit at a branching road omits unsafe pillars instead of occupying anot
   assert.ok(marker.group.getObjectByName('exit-painted-threshold'))
 })
 const {floorConnectionPolygons,createFloorConnections,sideEntryClearance}=await load('floorConnections')
-const {declaredDoorways}=await load('interiorDoorways')
+const {declaredDoorways,renderedDoorways}=await load('interiorDoorways')
 const {createFloorArchitecture,createCorridorFinish}=await load('floorArchitecture')
 
 test('residential cutaway finishes and seating stay clear of every frozen passage',()=>{
@@ -857,6 +864,15 @@ test('stair side-entry clearances keep the landing approach free while guarding 
   assert.ok(middle.intersectObjects(guards).length>0,'The stair flight retains its actual side protection')
 })
 
+test('3D kitchens open into their own vestibule without dropping single entrances or simulation controls',()=>{
+  const units=['east','west'].map(id=>({door_id:id+'-entry',kitchen_door_id:id+'-inner'}))
+  const doors=['east-inner','west-inner','east-entry','west-entry','legacy'].map(id=>({id}))
+  assert.deepEqual(renderedDoorways(doors,units).map(d=>d.id),['east-entry','west-entry','legacy'])
+  assert.deepEqual(renderedDoorways(doors.slice(0,3),units).map(d=>d.id),['west-inner','east-entry'])
+  assert.deepEqual(renderedDoorways(doors),doors)
+  assert.equal(doors.length,5)
+})
+
 test('physical door counts come from declared kitchen and apartment entrances, never occupant nodes',()=>{
   const base={building_id:'home',floor:1,height:.18}
   const nodes=[{...base,id:'k',kind:'room',x:0,y:-3,width:3,depth:2},
@@ -867,6 +883,7 @@ test('physical door counts come from declared kitchen and apartment entrances, n
   assert.equal(declaredDoorways(nodes,edges,[],new Set()).length,0)
   const portals=declaredDoorways(nodes,edges,[dwelling,dwelling],new Set())
   assert.equal(portals.length,2)
+  assert.deepEqual(renderedDoorways(portals,[dwelling]).map(p=>p.id),['entry-door'])
   assert.deepEqual(portals.map(p=>p.kind),['kitchen','apartment_entry'])
   assert.equal(portals[0].y,-2);assert.equal(portals[1].y,0)
   assert.equal(declaredDoorways([...nodes,...Array.from({length:6},(_,i)=>({...base,id:'resident-room-'+i,kind:'room',x:i*.1,y:-3}))],edges,[dwelling],new Set()).length,2)
