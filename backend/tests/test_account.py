@@ -24,6 +24,19 @@ def test_profile_persists_and_isolates_accounts(client):
     assert other['display_name'] == 'another' and other['organization'] == ''
 
 
+def test_work_details_are_preferences_and_survive_older_clients(client):
+    path = '/api/v1/account/profile'
+    before = client.get(path, headers=headers()).json()
+    work = dict(job_title='社区安全员', duty_area='南侧片区', duty_shift='夜班', drill_role='物业/网格员')
+    assert client.patch(path, headers=headers(), json=profile_data(**work)).status_code == 200
+    result = client.patch(path, headers=headers(), json=profile_data(revision=1)).json()
+    assert all(result[k] == value for k, value in work.items())
+    assert result['role'] == before['role']
+    assert client.get(path, headers=headers('other')).json()['duty_area'] == ''
+    for invalid in ({'drill_role': '系统管理员'}, {'duty_shift': '无效'}, {'job_title': '岗' * 65}):
+        assert client.patch(path, headers=headers(), json=profile_data(revision=2, **invalid)).status_code == 422
+
+
 def test_profile_validation_and_concurrent_edit_protection(client):
     assert client.patch('/api/v1/account/profile', headers=headers(), json=profile_data(display_name='   ')).status_code == 422
     assert client.patch('/api/v1/account/profile', headers=headers(), json=profile_data(role='系统管理员')).status_code == 422

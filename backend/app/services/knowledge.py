@@ -1,18 +1,17 @@
 """Knowledge lifecycle, access-controlled retrieval and immutable citation snapshots."""
 from collections import Counter
 from datetime import UTC, datetime
-import json
-from pathlib import Path
 
 from fastapi import HTTPException
-from sqlalchemy import select, or_
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.models.domain import Community
 from app.models.knowledge import KnowledgeDocument, KnowledgeVersion, KnowledgeChunk, KnowledgeRetrieval
 from app.services.knowledge_ingestion import chunks, digest
-from app.services.knowledge_ranking import rank_chunks
+from app.services.knowledge_ranking import community_intent, rank_chunks
+from app.services.knowledge_index import active, backfill, catalog, index_chunks, index_links, visible
 
 
 def require_community(session: Session, community_id: str | None, owner: str):
@@ -45,17 +44,25 @@ def add_version(session, document, pages, filename='', extraction='text', failur
         content_hash=digest('\n'.join(text for _, text in pages)), failure=failure)
     session.add(version)
     session.flush()
-    for ordinal, (anchor, text) in enumerate(chunks(pages), 1):
-        session.add(KnowledgeChunk(version_id=version.id, ordinal=ordinal, anchor=anchor,
-                                   content=text, content_hash=digest(text)))
+    # Existing short curated summaries are single authored units with inline provenance.
+    parts = chunks(pages)
+    if extraction == 'curated_summary' and len(pages) == 1 and '## ' not in pages[0][1] and len(pages[0][1]) <= 700:
+        parts = [(pages[0][0] + ' · 段 1', pages[0][1])]
+    segments = [KnowledgeChunk(version_id=version.id, ordinal=n, anchor=anchor, content=text, content_hash=digest(text))
+                for n, (anchor, text) in enumerate(parts, 1)]
+    session.add_all(segments)
+    session.flush()
+    index_chunks(session, [(chunk, document.title) for chunk in segments])
+    index_links(session, version)
     session.flush()
     return version
 
 
 def seed_knowledge(session: Session):
-    catalog = json.loads((Path(__file__).parents[1] / 'data' / 'fire_knowledge.json').read_text(encoding='utf-8'))
-    for item in catalog:
-        if session.get(KnowledgeDocument, item['id']):
+    items = catalog()
+    existing = set(session.scalars(select(KnowledgeDocument.id).where(KnowledgeDocument.id.in_(items.keys()))))
+    for item in items.values():
+        if item['id'] in existing:
             continue
         try:
             with session.begin_nested():
@@ -75,22 +82,31 @@ def seed_knowledge(session: Session):
                 version.reviewer = '项目内置资料整理'
                 version.reviewed_at = datetime.fromisoformat(item.get('verified_at', '2026-11-02')).replace(tzinfo=UTC)
         except IntegrityError:
-            # Another worker already seeded this exact immutable document ID.
-            continue
+            if not session.get(KnowledgeDocument, item['id']):
+                raise
+    backfill(session)
     session.commit()
 
 
-def document_payload(session, document, detail=False):
-    versions = list(session.scalars(select(KnowledgeVersion).where(KnowledgeVersion.document_id == document.id)
-                                    .order_by(KnowledgeVersion.number.desc())))
+def document_payload(session, document, detail=False, versions=None):
+    if versions is None:
+        versions = list(session.scalars(select(KnowledgeVersion).where(KnowledgeVersion.document_id == document.id)
+                                        .order_by(KnowledgeVersion.number.desc())))
     value = {'id': document.id, 'title': document.title, 'category': document.category,
              'scenario': document.scenario, 'source_url': document.source_url, 'publisher': document.publisher,
-             'community_id': document.community_id, 'builtin': document.builtin, 'versions': []}
+             'community_id': document.community_id, 'builtin': document.builtin, 'versions': [],
+             'topic': catalog().get(document.id, {}).get('topic', '其他资料' if document.builtin else '我的资料')}
     if detail and document.category == 'experience':
         from app.services.training_archive import experience_sources
         source = experience_sources(session, [document.id]).get(document.id)
         if source:
             value['experience'] = source
+    segments = {}
+    if detail:
+        for row in session.scalars(select(KnowledgeChunk).options(defer(KnowledgeChunk.vector))
+                .join(KnowledgeVersion).where(KnowledgeVersion.document_id == document.id)
+                .order_by(KnowledgeChunk.ordinal)):
+            segments.setdefault(row.version_id, []).append(row)
     for version in versions:
         data = {key: getattr(version, key) for key in ('id', 'number', 'status', 'filename', 'extraction',
             'failure', 'reviewer', 'reviewed_at', 'embedding_model', 'content_hash', 'created_at', 'valid_until')}
@@ -100,8 +116,7 @@ def document_payload(session, document, detail=False):
         if detail:
             data['text'] = '\n\n'.join(text for _, text in version.pages)
             data['chunks'] = [{'id': c.id, 'anchor': c.anchor, 'content': c.content, 'content_hash': c.content_hash}
-                for c in session.scalars(select(KnowledgeChunk).where(KnowledgeChunk.version_id == version.id)
-                                         .order_by(KnowledgeChunk.ordinal))]
+                for c in segments.get(version.id, [])]
         value['versions'].append(data)
     return value
 
@@ -109,36 +124,51 @@ def document_payload(session, document, detail=False):
 def retrieve(session: Session, owner: str, query: str, *, community_id=None, scenario='all',
              drill_id=None, semantic=False, limit=5, situation=None, context_terms=()):
     require_community(session, community_id, owner)
-    statement = select(KnowledgeChunk, KnowledgeVersion, KnowledgeDocument).join(
+    scope = select(KnowledgeChunk.id).select_from(KnowledgeChunk).join(
         KnowledgeVersion, KnowledgeChunk.version_id == KnowledgeVersion.id).join(
         KnowledgeDocument, KnowledgeVersion.document_id == KnowledgeDocument.id).where(
-        KnowledgeVersion.status == 'published',
-        or_(KnowledgeVersion.valid_until.is_(None), KnowledgeVersion.valid_until > datetime.now(UTC)),
-        or_(KnowledgeDocument.builtin.is_(True), KnowledgeDocument.owner == owner),
-        or_(KnowledgeDocument.community_id.is_(None), KnowledgeDocument.community_id == community_id))
-    if scenario != 'all':
-        statement = statement.where(KnowledgeDocument.scenario.in_(['all', scenario]))
-    rows = list(session.execute(statement.order_by(KnowledgeDocument.id, KnowledgeChunk.ordinal).limit(2001)))
-    if len(rows) > 2000:
-        raise HTTPException(409, '当前检索范围超过本地容量，请缩小社区或案例范围。')
-    vectors, method, notice = {}, 'keyword', '关键词检索；本次未调用语义向量服务。'
+        *active(datetime.now(UTC)), *visible(owner, community_id, scenario))
+    vectors, method, notice = {}, 'keyword', 'BM25 关键词检索，未调用语义向量服务。'
     if semantic:
         from app.services.knowledge_vectors import query_vectors
-        vectors, method, notice = query_vectors(query + (' ' + ' '.join(context_terms) if context_terms else ''), rows)
+
+        def vector_rows(identity):
+            return session.execute(scope.with_only_columns(KnowledgeChunk.id, KnowledgeChunk.vector)
+                .where(KnowledgeVersion.embedding_model == identity))
+
+        question = ' '.join(filter(None, [query, community_intent(query), *context_terms]))
+        vectors, method, notice = query_vectors(question, vector_rows)
+        if method == 'hybrid':
+            notice += ' 采用 RRF 融合两路排名。'
     from app.core.config import get_settings
-    settings=get_settings()
-    threshold=settings.knowledge_embedding_local_min_similarity if settings.knowledge_embedding_provider=='local' else .5
-    ranked = rank_chunks(rows, query, vectors, context_terms=context_terms,vector_threshold=threshold)
-    # One bounded query for all source records, rather than one lookup per hit.
-    experience_ids = {document.id for _, _, document in rows if document.category == 'experience'}
+    settings = get_settings()
+    threshold = settings.knowledge_embedding_local_min_similarity if settings.knowledge_embedding_provider == 'local' else .5
+    ranked = rank_chunks(session, scope, query, vectors, context_terms=context_terms, vector_threshold=threshold)
+    # Prefer distinct sources, then fill remaining slots with a second passage per document.
+    selected, per_document = {}, Counter()
+    for cap in (1, 2):
+        for cid, did, match in ranked:
+            if len(selected) >= limit:
+                break
+            if cid not in selected and per_document[did] < cap:
+                selected[cid] = match
+                per_document[did] += 1
+    # Only hydrate final citations. Recheck publication and access after embedding.
+    rows = {}
+    if selected:
+        statement = scope.with_only_columns(KnowledgeChunk, KnowledgeVersion, KnowledgeDocument).options(
+            defer(KnowledgeChunk.vector), defer(KnowledgeVersion.pages)).where(
+            KnowledgeChunk.id.in_(selected), *active(datetime.now(UTC)))
+        rows = {row[0].id: row for row in session.execute(statement)}
+    experience_ids = {document.id for _, _, document in rows.values() if document.category == 'experience'}
     from app.services.training_archive import experience_sources
     sources = experience_sources(session, experience_ids)
     from app.services.knowledge_applicability import assess_experience, assessment
-    hits, per_document = [], Counter()
-    for score, vector_score, chunk, version, document, match in ranked:
-        if per_document[document.id] >= 2:
+    hits = []
+    for cid, match in selected.items():
+        if cid not in rows:
             continue
-        per_document[document.id] += 1
+        chunk, version, document = rows[cid]
         hits.append({'id': f'K{len(hits) + 1}', 'document_id': document.id, 'version_id': version.id,
             'version': version.number, 'chunk_id': chunk.id, 'title': document.title, 'anchor': chunk.anchor,
             'content': chunk.content, 'content_hash': chunk.content_hash, 'source_url': document.source_url,

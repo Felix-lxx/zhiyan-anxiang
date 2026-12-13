@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, Field
 from datetime import datetime
 from typing import Literal
 from sqlalchemy.exc import SQLAlchemyError
@@ -34,6 +35,34 @@ def get_drill_history(community_id: str, page: int = Query(1, ge=1),
                               status=status, scene_id=scene_id, start=start, end=end, sort=sort, include_test=include_test)
     except SQLAlchemyError as exc:
         raise HTTPException(503, '演练记录暂不可用，请重试。') from exc
+
+
+class HistoryReportRequest(BaseModel):
+    drill_ids: list[str] = Field(min_length=1, max_length=20)
+
+
+@router.post('/{community_id}/drill-history/report.pdf', response_class=Response,
+             responses={200: {'content': {'application/pdf': {}}}})
+def export_history_report(community_id: str, payload: HistoryReportRequest,
+                          identity: AuthenticatedIdentity = Depends(get_current_identity),
+                          session: Session = Depends(get_db)):
+    from app.services.history_report import read_history_report
+    from app.services.history_pdf import render_report
+    if len(set(payload.drill_ids)) != len(payload.drill_ids):
+        raise HTTPException(422, '导出的场次不能重复。')
+    try:
+        report = read_history_report(session, community_id, identity.username, payload.drill_ids)
+    except SQLAlchemyError as exc:
+        raise HTTPException(503, '演练记录暂不可用，请重试。') from exc
+    if not report:
+        raise HTTPException(404, '部分演练记录已不可用，请刷新列表后重新导出。')
+    try:
+        content = render_report(report)
+    except FileNotFoundError as exc:
+        raise HTTPException(503, '服务器缺少中文字体，请配置 PDF 中文字体后重试。') from exc
+    return Response(content, media_type='application/pdf', headers={
+        'Content-Disposition': 'attachment; filename="drill-analysis.pdf"', 'Cache-Control': 'private, no-store',
+    })
 
 
 def serialize_community(community: Community) -> CommunityRead:

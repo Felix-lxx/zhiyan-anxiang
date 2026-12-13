@@ -18,7 +18,7 @@ def test_alias_questions_and_match_provenance_survive_retrieval_history(client):
         assert response['hits'], question
         hit = response['hits'][0]
         assert hit['match']['method'] == 'keyword'
-        assert hit['match']['ranking_revision'] == 'lexical-v3'
+        assert hit['match']['ranking_revision'] == 'bm25-rrf-v4'
         assert hit['match']['terms'] or hit['match']['expanded_terms']
         stored = client.get('/api/v1/knowledge/retrievals/' + response['retrieval_id'], headers=headers).json()
         assert stored['hits'][0]['match'] == hit['match']

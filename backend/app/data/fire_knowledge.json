@@ -6,7 +6,12 @@
     "scenario": "all",
     "publisher": "应急管理部 · 新闻宣传司（2019-04-01）",
     "source_url": "https://www.mem.gov.cn/kp/shaq/201904/t20190401_366005.shtml",
-    "content": "官方资料摘要，非原文。社区消防管理应保持疏散通道、安全出口和消防车道畅通，保护消防设施；物业日常巡查还应关注常闭式防火门、照明与疏散标识。对独居、病残等需要帮助的居民，应开展针对性的隐患排查和安全提示。依据为《社区消防安全知识常识》，资料核对日期：2026-11-02。"
+    "content": "官方资料摘要，非原文。社区消防管理应保持疏散通道、安全出口和消防车道畅通，保护消防设施；物业日常巡查还应关注常闭式防火门、照明与疏散标识。对独居、病残等需要帮助的居民，应开展针对性的隐患排查和安全提示。依据为《社区消防安全知识常识》，资料核对日期：2026-11-02。",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-map",
+      "builtin-guide-outlets"
+    ]
   },
   {
     "id": "builtin-charging-fire-01",
@@ -15,7 +20,12 @@
     "scenario": "charging_shed",
     "publisher": "应急管理部（2018-04-11）",
     "source_url": "https://www.mem.gov.cn/kp/shaq/201804/t20180411_365997.shtml",
-    "content": "官方资料摘要，非原文。电动自行车在楼梯间、走道或室内违规停放充电，会使火焰和烟气影响人员逃生。应避免占用安全出口和私拉充电线路，使用与车辆匹配的合格充电设备。依据为《电动车火灾事故频发 消防教您如何防范》，核对日期：2026-11-02；不将旧科普中的电池寿命或充电小时数直接设为当前模型参数。"
+    "content": "官方资料摘要，非原文。电动自行车在楼梯间、走道或室内违规停放充电，会使火焰和烟气影响人员逃生。应避免占用安全出口和私拉充电线路，使用与车辆匹配的合格充电设备。依据为《电动车火灾事故频发 消防教您如何防范》，核对日期：2026-11-02；不将旧科普中的电池寿命或充电小时数直接设为当前模型参数。",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-shed",
+      "builtin-guide-power"
+    ]
   },
   {
     "id": "builtin-kitchen-gas-01",
@@ -24,7 +34,12 @@
     "scenario": "kitchen_fire",
     "publisher": "国家消防救援局网站 · 应急管理部（2023-10-10）",
     "source_url": "https://www.119.gov.cn/kp/hzyf/jt/2023/39833.shtml",
-    "content": "官方资料摘要，非原文。燃气使用时应有人照看；发现异常应联系专业人员，不能擅自维修或改动设备。燃气泄漏时不得通过开灯、点火等方式检查。资料区分正常使用、泄漏和着火情况，不能把某一条件下的阀门操作泛化为所有火情。依据为《燃气安全必知！》，核对日期：2026-11-02。"
+    "content": "官方资料摘要，非原文。燃气使用时应有人照看；发现异常应联系专业人员，不能擅自维修或改动设备。燃气泄漏时不得通过开灯、点火等方式检查。资料区分正常使用、泄漏和着火情况，不能把某一条件下的阀门操作泛化为所有火情。依据为《燃气安全必知！》，核对日期：2026-11-02。",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-gas",
+      "builtin-guide-rooms"
+    ]
   },
   {
     "id": "builtin-smoke-judgement-01",
@@ -33,7 +48,12 @@
     "scenario": "all",
     "publisher": "湖南省消防救援总队（2021-03-22）",
     "source_url": "https://www.hn119.gov.cn/content/1086303",
-    "content": "官方资料摘要，非原文。逃生判断应同时考虑火与烟气；火点位置、门外通道状态不同，行动选择也不同。不能仅因为存在楼梯就安排所有人穿越受烟气影响的区域。资料讨论了离开起火房间后关门，以及通道受阻时关门防烟的不同情形。依据为《了解火灾逃生中的误区，学会科学求生》，核对日期：2026-11-02。"
+    "content": "官方资料摘要，非原文。逃生判断应同时考虑火与烟气；火点位置、门外通道状态不同，行动选择也不同。不能仅因为存在楼梯就安排所有人穿越受烟气影响的区域。资料讨论了离开起火房间后关门，以及通道受阻时关门防烟的不同情形。依据为《了解火灾逃生中的误区，学会科学求生》，核对日期：2026-11-02。",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-zones",
+      "builtin-guide-doors"
+    ]
   },
   {
     "id": "builtin-family-evacuation-01",
@@ -42,7 +62,12 @@
     "scenario": "all",
     "publisher": "北京市东城区政府网站 · 应急管理部宣传教育中心（2025-03-18）",
     "source_url": "https://www.bjdch.gov.cn/ztzl/aqsczbgjsnxd/zdgz/202503/t20250318_4037101.html",
-    "content": "官方资料摘要，非原文。家庭逃生准备应了解各楼层、房门及疏散楼梯，预先考虑儿童、老年人和残障人员的帮助需求。遇到烟火时需要根据通道状况判断，不能盲目跟随或跳楼。依据为《火灾逃生自救 学会躲火避烟》，核对日期：2026-11-02。"
+    "content": "官方资料摘要，非原文。家庭逃生准备应了解各楼层、房门及疏散楼梯，预先考虑儿童、老年人和残障人员的帮助需求。遇到烟火时需要根据通道状况判断，不能盲目跟随或跳楼。依据为《火灾逃生自救 学会躲火避烟》，核对日期：2026-11-02。",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-profiles",
+      "builtin-guide-escort"
+    ]
   },
   {
     "id": "builtin-kitchen-prevention-01",
@@ -51,7 +76,12 @@
     "scenario": "kitchen_fire",
     "publisher": "宁夏回族自治区科学技术厅（2023-07-04）",
     "source_url": "https://kjt.nx.gov.cn/ztzl/kpyd/202307/t20230704_4167127.html",
-    "content": "官方资料摘要，非原文。厨房涉及燃气、用电及烹饪用火，操作不当可能形成泄漏、燃烧等风险；油烟长期积聚也会增加隐患，需要重视设备与烟道清洁。依据为《厨房用火安全知识》，核对日期：2026-11-02；本条用于隐患准备与复盘讨论，不是人员进场处置授权。"
+    "content": "官方资料摘要，非原文。厨房涉及燃气、用电及烹饪用火，操作不当可能形成泄漏、燃烧等风险；油烟长期积聚也会增加隐患，需要重视设备与烟道清洁。依据为《厨房用火安全知识》，核对日期：2026-11-02；本条用于隐患准备与复盘讨论，不是人员进场处置授权。",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-rooms",
+      "builtin-guide-gas"
+    ]
   },
   {
     "id": "builtin-platform-kitchen-01",
@@ -60,7 +90,12 @@
     "scenario": "kitchen_fire",
     "publisher": "智演安巷 · 项目训练说明",
     "source_url": "",
-    "content": "项目软件训练说明，不属于官方消防规定。厨房案例按建筑、楼层和东/西房间选择火点。烟气沿房间、走廊、楼梯分区连接传播，人员位置与风险由服务端计算。\n关闭起火房间房门需要先核对房内人员和门洞占用；在室内观察中选层、选门，查看是否满足关闭条件。门不能仅凭助手建议直接关闭。\n重点人员护送占用真实值守员槽位，先接近会合再同行；护送资源不足时按批次等待。人物到集合点后仍需逐人清点，不能把到达人数当作清点人数。\n燃气切断属于责任任务，需要接收、到位和提交证据，不会因点击三维阀门就自动核验。机器人广播要等机器人到达目标楼门后才执行。请结合本轮任务状态和路径预演查看当前可行操作；知识资料不改变场次评分、通道容量或人员暴露值。"
+    "content": "项目软件训练说明，不属于官方消防规定。厨房案例按建筑、楼层和东/西房间选择火点。烟气沿房间、走廊、楼梯分区连接传播，人员位置与风险由服务端计算。\n关闭起火房间房门需要先核对房内人员和门洞占用；在室内观察中选层、选门，查看是否满足关闭条件。门不能仅凭助手建议直接关闭。\n重点人员护送占用真实值守员槽位，先接近会合再同行；护送资源不足时按批次等待。人物到集合点后仍需逐人清点，不能把到达人数当作清点人数。\n燃气切断属于责任任务，需要接收、到位和提交证据，不会因点击三维阀门就自动核验。机器人广播要等机器人到达目标楼门后才执行。请结合本轮任务状态和路径预演查看当前可行操作；知识资料不改变场次评分、通道容量或人员暴露值。",
+    "topic": "楼内与厨房",
+    "related": [
+      "builtin-guide-doors",
+      "builtin-guide-gas"
+    ]
   },
   {
     "id": "builtin-platform-charging-01",
@@ -69,7 +104,12 @@
     "scenario": "charging_shed",
     "publisher": "智演安巷 · 项目训练说明",
     "source_url": "",
-    "content": "项目软件训练说明，不属于官方消防规定。充电棚案例可以选择火源对象、人口、出口、道路和水源状态，发布后冻结到新场次。封锁道路会触发居民与机器人重新规划；无路可走会形成阻塞，不能把红色路段变化当作处置完成。\n派遣机器人后查看任务队列和到位状态，到达广播目标后再执行广播。消防车和救护车按冻结路网宽度、转角净距和人员占用行驶，等待状态需检查通道与资源；车辆到场不等于灭火或医疗移交已经完成。\n断电、广播和重点护送等案例任务需核验实际动作与责任证据。集合点清点应按已经到达的具体居民逐人核对，未到人员可查看最后位置。\n比较另一决策应从同一历史快照创建分支，在相同观察窗口下对照到达、暴露、排队和任务核验；不得把短时间预演分数当作最终成绩。"
+    "content": "项目软件训练说明，不属于官方消防规定。充电棚案例可以选择火源对象、人口、出口、道路和水源状态，发布后冻结到新场次。封锁道路会触发居民与机器人重新规划；无路可走会形成阻塞，不能把红色路段变化当作处置完成。\n派遣机器人后查看任务队列和到位状态，到达广播目标后再执行广播。消防车和救护车按冻结路网宽度、转角净距和人员占用行驶，等待状态需检查通道与资源；车辆到场不等于灭火或医疗移交已经完成。\n断电、广播和重点护送等案例任务需核验实际动作与责任证据。集合点清点应按已经到达的具体居民逐人核对，未到人员可查看最后位置。\n比较另一决策应从同一历史快照创建分支，在相同观察窗口下对照到达、暴露、排队和任务核验；不得把短时间预演分数当作最终成绩。",
+    "topic": "充电棚与调度",
+    "related": [
+      "builtin-guide-truck",
+      "builtin-guide-robot"
+    ]
   },
   {
     "id": "builtin-platform-planning-01",
@@ -78,7 +118,12 @@
     "scenario": "all",
     "publisher": "智演安巷 · 项目功能说明（2026-11-02）",
     "source_url": "",
-    "content": "项目软件操作说明。制定疏散目标时可选择建筑、居住楼层、优先护送、机器人广播、优化取向和禁用出口。楼层按冻结的居住信息选定人员，行动途中不改变目标名单；两处出口均禁用或目标无人时不能创建有效疏散方案。\n规划先读取场次版本，检索当前权限与案例适用的发布资料，再使用实际通行图、资源规则和同一时间窗口仿真比较。候选的到场人数、暴露超阈值人数与累计排队有明确观察时域，预估分不是最终成绩。\n授权模型后，模型可调用读取现场、读取已检索知识、查询实际候选比较等只读工具，只能推荐服务端确认可执行的候选，不能创建通道、篡改指标或自行下令。推荐需人工批准；批准时重新检查状态与版本。封路、人工改派或条件变化时应重新比较，人员位置、暴露、护送和证据保留。"
+    "content": "项目软件操作说明。制定疏散目标时可选择建筑、居住楼层、优先护送、机器人广播、优化取向和禁用出口。楼层按冻结的居住信息选定人员，行动途中不改变目标名单；两处出口均禁用或目标无人时不能创建有效疏散方案。\n规划先读取场次版本，检索当前权限与案例适用的发布资料，再使用实际通行图、资源规则和同一时间窗口仿真比较。候选的到场人数、暴露超阈值人数与累计排队有明确观察时域，预估分不是最终成绩。\n授权模型后，模型可调用读取现场、读取已检索知识、查询实际候选比较等只读工具，只能推荐服务端确认可执行的候选，不能创建通道、篡改指标或自行下令。推荐需人工批准；批准时重新检查状态与版本。封路、人工改派或条件变化时应重新比较，人员位置、暴露、护送和证据保留。",
+    "topic": "助手与方案",
+    "related": [
+      "builtin-guide-scope",
+      "builtin-guide-tools"
+    ]
   },
   {
     "id": "builtin-platform-voice-01",
@@ -87,7 +132,12 @@
     "scenario": "all",
     "publisher": "智演安巷 · 项目功能说明（2026-11-02）",
     "source_url": "",
-    "content": "项目软件操作说明。场景对话、目标计划和知识检索均可使用语音输入。麦克风需要浏览器授权以及 HTTPS 或 localhost 页面。单次最长 30 秒；点击结束后录音发送至已配置的讯飞听写服务，取消则不上传。识别后的文字填入当前输入框，需要核对楼栋、楼层、出口等对象后再提交，不会自动执行决策。\n语音录制或转写期间暂停当前表单提交，离开工作区会停止麦克风并取消等待。语音不可用时继续使用文字。场景回答可以主动点击浏览器朗读，声音由设备与浏览器提供；朗读不是讯飞语音合成模型，切换页面或开始录音会停止当前回答播放。"
+    "content": "项目软件操作说明。场景对话、目标计划和知识检索均可使用语音输入。麦克风需要浏览器授权以及 HTTPS 或 localhost 页面。单次最长 30 秒；点击结束后录音发送至已配置的讯飞听写服务，取消则不上传。识别后的文字填入当前输入框，需要核对楼栋、楼层、出口等对象后再提交，不会自动执行决策。\n语音录制或转写期间暂停当前表单提交，离开工作区会停止麦克风并取消等待。语音不可用时继续使用文字。场景回答可以主动点击浏览器朗读，声音由设备与浏览器提供；朗读不是讯飞语音合成模型，切换页面或开始录音会停止当前回答播放。",
+    "topic": "助手与方案",
+    "related": [
+      "builtin-guide-context",
+      "builtin-guide-retrieve"
+    ]
   },
   {
     "id": "builtin-platform-revision-01",
@@ -96,7 +146,12 @@
     "scenario": "all",
     "publisher": "智演安巷 · 项目功能说明（2026-11-03）",
     "source_url": "",
-    "content": "项目软件操作说明。封路、房门变化、人员失联或机器人改派后，应先查看当前计划关联的现场变化。异常影响会关联原路线上的未到场居民、直接行动和未完成的后续依赖；定位入口返回原三维现场，不能把原路线涉及等同于人员现在一定被困。\n需要调整时先请求修订，暂停后续自动下令，已受理的人物与机器人行动继续。修订可调整优化取向和禁用出口，不改变原目标人员；从当前现场重新规划时，保留已经到场人员、护送员身份、当前位置、暴露、排队和原命令。\n新版本重新检索当前发布资料，保留旧版知识引用与行动记录。核对具体哪些居民改变出口或路线，批准后接续原执行链；旧机器人移动或广播回执能够复用时不重复派遣。已被人工接管的计划不能自动夺回控制，现场燃气、电源与任务核验仍由责任人完成。"
+    "content": "项目软件操作说明。封路、房门变化、人员失联或机器人改派后，应先查看当前计划关联的现场变化。异常影响会关联原路线上的未到场居民、直接行动和未完成的后续依赖；定位入口返回原三维现场，不能把原路线涉及等同于人员现在一定被困。\n需要调整时先请求修订，暂停后续自动下令，已受理的人物与机器人行动继续。修订可调整优化取向和禁用出口，不改变原目标人员；从当前现场重新规划时，保留已经到场人员、护送员身份、当前位置、暴露、排队和原命令。\n新版本重新检索当前发布资料，保留旧版知识引用与行动记录。核对具体哪些居民改变出口或路线，批准后接续原执行链；旧机器人移动或广播回执能够复用时不重复派遣。已被人工接管的计划不能自动夺回控制，现场燃气、电源与任务核验仍由责任人完成。",
+    "topic": "助手与方案",
+    "related": [
+      "builtin-guide-detour",
+      "builtin-guide-graph"
+    ]
   },
   {
     "id": "builtin-highrise-charging-access-01",
@@ -110,7 +165,12 @@
     "content": "资料摘要：高层建筑公共疏散空间不得停放电动自行车或充电。集中停放、充电区域宜独立设置；设在建筑内部时应满足相应防火分隔要求。物业管理需关注消防车通行、设施维护和日常巡查。\n\n平台关联：用于充电棚案例的准备检查，核对充电设施与道路位置、消防车接近路线及责任岗位。具体路线可达性由当前冻结路网计算；本文不提供通用安全间距数值。",
     "category": "official_summary",
     "verified_at": "2026-11-04",
-    "verification_method": "primary_page_full_text"
+    "verification_method": "primary_page_full_text",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-roads",
+      "builtin-guide-shed"
+    ]
   },
   {
     "id": "builtin-household-gas-response-01",
@@ -124,7 +184,12 @@
     "content": "资料摘要：怀疑燃气泄漏时，应避免开关电器、启动排风设备或在泄漏室内使用电话；离开危险区域后联系燃气抢修，出现火情及时报警。公共燃气阀门不应由居民擅自操作。\n\n平台关联：厨房案例的燃气任务需核对设备身份、责任人、现场可接近条件和实际处置证据。模拟人物到达阀门不等于已经完成关闭；本文不证明任意火情下均可接近阀门。",
     "category": "official_summary",
     "verified_at": "2026-11-04",
-    "verification_method": "primary_page_full_text"
+    "verification_method": "primary_page_full_text",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-gas",
+      "builtin-guide-action"
+    ]
   },
   {
     "id": "builtin-family-priority-assistance-01",
@@ -138,7 +203,12 @@
     "content": "资料摘要：家庭应事先了解撤离线路，约定失联时的汇合地点，并准备亲友、邻居等联络方式。计划需优先考虑老人、儿童、孕妇和残疾人的特殊需求，熟悉家用设施阀门与关闭程序。\n\n平台关联：准备阶段登记重点居民和护送资源，明确集合点与责任人。正式演练中护送员须实际会合，人员到达后逐一清点；护送安排是否可行仍需读取场内资源、路径和烟气状态。",
     "category": "official_summary",
     "verified_at": "2026-11-04",
-    "verification_method": "primary_page_full_text"
+    "verification_method": "primary_page_full_text",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-phone",
+      "builtin-guide-escort"
+    ]
   },
   {
     "id": "builtin-assembly-accountability-case-01",
@@ -152,7 +222,12 @@
     "content": "资料摘要：该校演练将楼层检查交给明确责任人；撤离到集合地点后按组织单元核对人数，再向指挥人员报告。组织流程区分离开建筑与到达后的清点。\n\n平台关联：集合点人数来自真实到达状态，清点记录绑定具体居民、参演会话和核验时间。发现未到人员时，保留最后位置与负责查找者；不得用已下达撤离指令替代到达、用总体人数替代逐人核验。",
     "category": "official_summary",
     "verified_at": "2026-11-04",
-    "verification_method": "primary_page_full_text"
+    "verification_method": "primary_page_full_text",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-count",
+      "builtin-guide-missing"
+    ]
   },
   {
     "id": "builtin-community-practical-training-01",
@@ -166,6 +241,764 @@
     "content": "资料摘要：方案强调消防知识教育与实际技能训练相结合，面向管理人员、一线岗位和志愿力量开展有针对性的培训，并加强消防专业力量指导。\n\n平台关联：组织者在训练简报中说明岗位、目标和核验条件；参演端承担到位、反馈、处置证据和清点，指挥助手负责查询依据、比较方案和监护执行。虚拟演练记录可用于复盘准备，不将虚拟设备操作等同于真实器材实操考核。",
     "category": "official_summary",
     "verified_at": "2026-11-04",
-    "verification_method": "primary_page_full_text"
+    "verification_method": "primary_page_full_text",
+    "topic": "官方资料",
+    "related": [
+      "builtin-guide-join",
+      "builtin-guide-staff"
+    ]
+  },
+  {
+    "id": "builtin-guide-map",
+    "title": "底图修改后，怎样让新场次使用新布局",
+    "category": "platform_guide",
+    "topic": "社区与场景",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-publish",
+      "builtin-guide-roads"
+    ],
+    "content": "## 地图版本\n在社区工作区选中要调整的楼栋或设施，核对对象编号、位置和尺寸后保存底图。若只需更正备注，保留原有模型参数和设备属性。画布的网格吸附与属性栏的精确坐标输入可以分别使用。\n\n## 确认改动生效\n回到场景准备，重新核对起火对象和道路接入点，预览通过后发布并创建新场次。在旧场次中看到旧位置是预期行为。复盘时对照场景版本，避免用编辑中的底图解释历史轨迹。"
+  },
+  {
+    "id": "builtin-guide-roads",
+    "title": "路口看似相交却无法通行的排查顺序",
+    "category": "platform_guide",
+    "topic": "社区与场景",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-map",
+      "builtin-guide-detour"
+    ],
+    "content": "## 检查路段连接\n从问题楼门沿路段追到出口，逐段检查起点和终点是否真正共用道路节点。两条道路的铺装色块可以相交，端点编号不同仍可能没有转向连接。缩放底图检查细小间隙。\n\n## 区分谁无法通过\n居民路线连通而车辆无法抵达时，再查道路宽度、转弯空间、停靠位置与当前管制。底图修正后用新场次复测，分别记录步行和车辆的路径结果。"
+  },
+  {
+    "id": "builtin-guide-publish",
+    "title": "从预览到发布，核对场景版本与训练时限",
+    "category": "platform_guide",
+    "topic": "社区与场景",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-map",
+      "builtin-guide-seed"
+    ],
+    "content": "## 发布前核对\n把案例、火源、人口、可用出口、道路、水源和责任任务一起核对。教学与考核的时限分别保存，切换模式后查看当前时限。预览出错先定位具体对象，重新选择失效的火源。\n\n## 发布后核对\n发布会产生供后续训练使用的版本。新建场次后核对简报中的参数和版本号。若需要保留旧方案作比较，记录原场次及观察时刻，避免把修改后的配置当成同一起点。"
+  },
+  {
+    "id": "builtin-guide-seed",
+    "title": "夜班画像与场景种子的复现条件",
+    "category": "platform_guide",
+    "topic": "社区与场景",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-profiles",
+      "builtin-guide-compare"
+    ],
+    "content": "## 复现同一批训练户\n在人员与出口启用社区夜班训练，记录场景种子、值守岗位数、人口和空间版本。相同空间、人数、画像配置和种子用于复现训练户分布。训练户编号只在对应的冻结数据中解释。\n\n## 设计可比较的两轮训练\n只改变一个待观察因素，例如岗位数，保留其余参数。若同时改动种子或楼栋布局，先核对成员分配和行程起点，再解释通知和到场时间差异。"
+  },
+  {
+    "id": "builtin-guide-profiles",
+    "title": "人口需求重叠与准备时间校验",
+    "category": "platform_guide",
+    "topic": "社区与场景",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-seed",
+      "builtin-guide-phone"
+    ],
+    "content": "## 人数为什么可以重叠\n自主配置允许一名成员同时需要行动协助、直接联系并处于熟睡状态。三项分别受总人数约束。以十二人为例，全部熟睡且全部需直接联系，其中三人需协助，仍是十二名居民。\n\n## 无法保存时检查\n减少总人数后检查原需求数是否越界。清醒准备时间不能长于熟睡准备时间，需协助步速不能高于自主步速。保存后先看叠加预览，再发布到新场次。这里的速度和时长都是仿真输入。"
+  },
+  {
+    "id": "builtin-guide-source",
+    "title": "起火对象失效与案例切换",
+    "category": "platform_guide",
+    "topic": "社区与场景",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-publish",
+      "builtin-guide-rooms",
+      "builtin-guide-shed"
+    ],
+    "content": "## 核对对象类型\n充电棚案例需要底图中的合法棚体和道路接入点。厨房案例按建筑、楼层、房间确定火点。切换案例后重新选定对象，检查关联的责任任务、人口和适用设备。\n\n## 修复失效引用\n底图删除或重建同名对象后，原标识可能已失效。回到火源选择处重新绑定并预览，确认场景和目标一致后再发布。已开始的训练继续使用创建时的对象。"
+  },
+  {
+    "id": "builtin-guide-outlets",
+    "title": "出口禁用、集合点与可达性检查",
+    "category": "platform_guide",
+    "topic": "社区与场景",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-roads",
+      "builtin-guide-scope"
+    ],
+    "content": "## 区分终点与路径\n先核对出口和集合点各自接入哪条道路。出口是路线约束，集合点用于确认人员到场。三维导视与地面标线用于定位，能看见标牌并不能证明居民已有可行路径。\n\n## 没有可用出口时\n检查准备阶段的可用出口和计划中另行禁用的出口。两处出口都被排除时先调整约束。仍有出口却无法抵达时，从居民当前位置核查门洞、走廊和封锁路段。"
+  },
+  {
+    "id": "builtin-guide-clock",
+    "title": "演练时钟、暂停和回放的区别",
+    "category": "platform_guide",
+    "topic": "社区与场景",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-replay",
+      "builtin-guide-receipt"
+    ],
+    "content": "## 读懂时间\n判断任务是否超时要读取服务端演练秒和本场时限。训练倍率影响现实中留给操作者的时间。比较人工响应速度时同时记录倍率、开始时刻和结束时刻。\n\n## 发现画面停住\n先看场次处于暂停、回放还是实时运行，再核对最近事件时刻与连接状态。历史定位只能查看当时事实。需要继续下令时，回到实时现场并确认场次处于允许操作的状态。"
+  },
+  {
+    "id": "builtin-guide-rooms",
+    "title": "厨房户型、房间容量与楼梯净距",
+    "category": "platform_guide",
+    "topic": "楼内与厨房",
+    "scenario": "kitchen_fire",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-source",
+      "builtin-guide-indoor"
+    ],
+    "content": "## 配置房间\n在底图建筑属性中核对每层房间的唯一编号、名称、尺寸和相对位置。房间需要朝向同一公共走廊，避开楼梯并保留墙体间距。仅修改显示名时保持编号不变。\n\n## 为什么填了人数仍失败\n房间容量还受实际可站立空间和人体净距限制。先调整房间几何或人数，再核对场景总人数和火点房间。底图能够保存后仍需完成厨房场景的发布校验。"
+  },
+  {
+    "id": "builtin-guide-indoor",
+    "title": "楼层平面图与三维现场如何联动",
+    "category": "platform_guide",
+    "topic": "楼内与厨房",
+    "scenario": "kitchen_fire",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-rooms",
+      "builtin-guide-doors"
+    ],
+    "content": "## 定位厨房\n在楼内烟气与门控中选层，从平面图或房间按钮选中厨房，三维视角跟随到同一房间。也可以从三维点选厨房，返回本层平面时核对所选楼层和房号。\n\n## 图上人数不一致\n平面图最多绘制二十四个人员标记。查看整层统计和完整人员名单，分别核实待接应、排队和路线不可达的居民。切换观察视角不会移动人物或发出命令。"
+  },
+  {
+    "id": "builtin-guide-doors",
+    "title": "厨房门与入户门的占用检查",
+    "category": "platform_guide",
+    "topic": "楼内与厨房",
+    "scenario": "kitchen_fire",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-indoor",
+      "builtin-guide-zones"
+    ],
+    "content": "## 先核对门的身份\n在按户组织行动中查看户号、厨房门、玄关与入户门。厨房门连接厨房和相邻区域，入户门连接住户与公共走廊。两扇门有各自的状态。紧凑户型按实际显示的门洞核对。\n\n## 出现占用提示时\n在门控面板查验房内、玄关和门洞中的居民及护送员。选择门或定位视角只打开检查信息。等待服务端重新给出操作条件后，再由组织者决定是否提交本场门控指令。"
+  },
+  {
+    "id": "builtin-guide-zones",
+    "title": "室内分区变化与楼层待办",
+    "category": "platform_guide",
+    "topic": "楼内与厨房",
+    "scenario": "kitchen_fire",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-doors",
+      "builtin-guide-trace"
+    ],
+    "content": "## 读分区状态\n从起火厨房沿玄关、公共走廊和楼梯查看相连分区，核对观察时刻、门的状态及人员当前位置。各分区的烟气和人员路径由本场仿真更新，同楼层房间可能显示不同状态。\n\n## 核实楼层待办\n按路线不可达、排队、通知未确认和待接应分别查看名单。点击通道定位排队位置，再对照门控事件前后的路径。分区着色只描述模拟状态，不能用于判定现实场所能否进入。"
+  },
+  {
+    "id": "builtin-guide-gas",
+    "title": "厨房断气任务的设备定位与回执",
+    "category": "platform_guide",
+    "topic": "楼内与厨房",
+    "scenario": "kitchen_fire",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-action",
+      "builtin-guide-doors"
+    ],
+    "content": "## 绑定本户设备\n从厨房火点追到楼栋、层号和对应房间，核对本场任务绑定的阀门编号及执行人。三维点选用于定位，其他住户设备不随起火厨房的报告一起变化。\n\n## 设备显示变化但任务未完成\n新夜班流程把动作报告和责任核验分开。先看动作报告时间，再看原责任人是否提交核验证据。回放退到报告前应读到当时的模拟状态。平台记录不能证明实体设备状态。"
+  },
+  {
+    "id": "builtin-guide-trace",
+    "title": "人物停在楼梯口，如何核对路径和轨迹",
+    "category": "platform_guide",
+    "topic": "楼内与厨房",
+    "scenario": "kitchen_fire",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-zones",
+      "builtin-guide-queue"
+    ],
+    "content": "## 先看服务端状态\n选中人物，查看所在楼层、下一段通道、路径目标、准备计时及接应状态。尚未出发、通道排队、等待会合与路径中断需要分别处理。核对当前位置和事件时刻后再判断原因。\n\n## 画面跳转时\n历史跳转或断线恢复会让显示位置重新对齐服务端轨迹。回到同一时刻检查人物经过点与楼层连接，避免把视角切换、人物收步或简化模型误判为新增行动。"
+  },
+  {
+    "id": "builtin-guide-phone",
+    "title": "电话无人应答与直接联系要求",
+    "category": "platform_guide",
+    "topic": "夜班与住户",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-visit",
+      "builtin-guide-notice"
+    ],
+    "content": "## 选择通知渠道\n在通知到户列表按待直接联系筛选，进入户号查看成员需求。电话和入口广播都有发出记录。需要直接联系的住户要核对电话或到户结果，单靠广播覆盖无法完成确认。\n\n## 联系未果如何记录\n在本次联系中填写无人应答等原因，保留尝试时间。该户继续列在待确认名单。后续可重试电话或在有空闲岗位时安排到户核查，避免把联系未果登记为无人居住。"
+  },
+  {
+    "id": "builtin-guide-visit",
+    "title": "到户敲门、无回应与途中撤回",
+    "category": "platform_guide",
+    "topic": "夜班与住户",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-phone",
+      "builtin-guide-staff"
+    ],
+    "content": "## 等待到门\n在住户详情派出值守员后查看其目标户门和行程。新夜班场次要求值守员沿通行图抵达公共走廊的户门节点，随后才能提交敲门结果。到门事件与住户收到回执分别记录。\n\n## 中止核查\n无回应时填写原因结束本次核查，住户继续待确认。途中撤回会先走完当前路段并保留位置。需要调派同一人时，等岗位实际释放后再检查新的任务条件。"
+  },
+  {
+    "id": "builtin-guide-notice",
+    "title": "已通知、已收到与开始行动的时间差",
+    "category": "platform_guide",
+    "topic": "夜班与住户",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-phone",
+      "builtin-guide-release"
+    ],
+    "content": "## 核对通知进度\n住户卡片分别列出通知发出和收到回执。对已经确认却仍未出发的居民，核对清醒或熟睡准备时间、是否已有行动安排、是否正在等待会合。\n\n## 批准的计划仍在等待\n打开计划中的核实通知步骤，补齐该户实际回执后返回原计划。后台复核岗位、通道及依赖，满足条件的部分可以继续。没有批准计划时，收到回执本身不会产生移动指令。"
+  },
+  {
+    "id": "builtin-guide-staff",
+    "title": "值守岗位被占用时如何查找责任人",
+    "category": "platform_guide",
+    "topic": "夜班与住户",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-visit",
+      "builtin-guide-escort",
+      "builtin-guide-action"
+    ],
+    "content": "## 查岗位归属\n在岗位列表查看当前承担的物业任务、到户核查、护送对象和活动计划。一个岗位同时只能承担允许的工作。核查员尚在途中时，不能把他作为空闲人手重复分派。\n\n## 查释放记录\n例如两名值守员均在工作，第三个请求需要等待。新夜班断气、断电的作业岗位在动作报告后即可释放，原执行人仍需核验。旧任务按本场规则查看完成或撤回记录。"
+  },
+  {
+    "id": "builtin-guide-escort",
+    "title": "接应会合、同行与分批等待",
+    "category": "platform_guide",
+    "topic": "夜班与住户",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-staff",
+      "builtin-guide-queue"
+    ],
+    "content": "## 核实会合阶段\n从待重点接应名单定位居民，再查看分配的值守员和接近路线。岗位已分配后，双方仍可能分处不同楼层。核对实际会合时刻和同行状态，才能判断谁正在协助该居民。\n\n## 安排下一批\n人手不足时对照当前护送对象、预计到达次序和后续依赖，等待岗位释放。接应途中通道受阻，先定位原人员和阻塞位置，再检查可行路径。已完成的通知回执继续保留。"
+  },
+  {
+    "id": "builtin-guide-queue",
+    "title": "通道排队、容量与在途预留",
+    "category": "platform_guide",
+    "topic": "夜班与住户",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-release",
+      "builtin-guide-trace"
+    ],
+    "content": "## 查清排队位置\n从楼层待办或楼栋放行进展定位路段，检查方向、通行容量、占用和当前管制。画面上暂时没有人，也可能已有前一批在途人员预留位置。\n\n## 解释等待时长\n按同一观察窗口比较累计排队秒数和具体人员的最长等待。多人同时等待时，累计值可能超过场次经过时间。先看瓶颈路段和批次记录，再评估调整出口的影响。"
+  },
+  {
+    "id": "builtin-guide-count",
+    "title": "集合点逐人清点与未到人员跟进",
+    "category": "platform_guide",
+    "topic": "夜班与住户",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-missing",
+      "builtin-guide-archive"
+    ],
+    "content": "## 核对到场名单\n进入集合清点，按具体居民的到场时刻逐一确认，保留参演身份和核验时间。已下达移动、正在途中、已到场待清点分别属于不同进度。先查看已到场但尚未清点的人员。\n\n## 查找差额来源\n将目标名单、已到场名单和已清点名单按人员编号对照。对于未到居民查看最后位置、通知情况及责任归属。补交核验后重新读取汇总，避免重复统计同一人。"
+  },
+  {
+    "id": "builtin-guide-shed",
+    "title": "充电棚初始条件与断电效果",
+    "category": "platform_guide",
+    "topic": "充电棚与调度",
+    "scenario": "charging_shed",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-source",
+      "builtin-guide-power"
+    ],
+    "content": "## 准备案例\n选择合法充电棚对象，核对邻近楼栋、道路入口、人口分布、出口和水源状态。预览时记录受影响的路线和责任任务，发布后核对新场次冻结参数。\n\n## 读环境变化\n新场次的仿真分别计算自然增长、能源处置和有效喷水的影响。断电报告只改变对应的模拟条件，电池火情仍可能持续。比较效果时同时记录报告时刻和后续环境变化。"
+  },
+  {
+    "id": "builtin-guide-power",
+    "title": "充电棚断电报告后为什么仍待核验",
+    "category": "platform_guide",
+    "topic": "充电棚与调度",
+    "scenario": "charging_shed",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-action",
+      "builtin-guide-shed"
+    ],
+    "content": "## 确认流程版本\n先看本场任务是否把动作完成与责任核验分开。新夜班流程中执行人到位并满足计时条件后，填写实际动作结果。设备效果以服务端接收的报告为准。\n\n## 完成责任交接\n报告受理后，岗位可能已用于下一项工作。回到原任务查看执行人及报告内容，由原责任人提交核验证据。复盘时分别读取断电生效时间与任务完成时间。"
+  },
+  {
+    "id": "builtin-guide-water",
+    "title": "指定水源失效与供水恢复检查",
+    "category": "platform_guide",
+    "topic": "充电棚与调度",
+    "scenario": "charging_shed",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-truck",
+      "builtin-guide-release"
+    ],
+    "content": "## 确认供水对象\n在水源面板核对消防车选中的水源编号、可用状态、部署位置和水带路径。多个水源独立记录，其中一个可用无法证明原来选中的供水链仍然有效。\n\n## 失效后的计划\n查看故障事件、当前喷水状态和受影响的楼栋批次。重新核算可行的水源与部署方案，再核对实际供水和有效压制是否恢复。复盘保留中断区间，避免把两段供水当成连续作业。"
+  },
+  {
+    "id": "builtin-guide-truck",
+    "title": "消防车部署点、转角与水带绕障",
+    "category": "platform_guide",
+    "topic": "充电棚与调度",
+    "scenario": "charging_shed",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-roads",
+      "builtin-guide-water"
+    ],
+    "content": "## 车辆无法部署\n在调度预览中查看道路宽度、转角净距、停车空间、人员占用和车辆管制。找到第一个被拒绝的路段或部署点，区分临时等待与路线几何不满足。\n\n## 部署点可达仍未喷水\n对照指定水源、实际接入点、射程与绕开建筑后的水带长度。平面直线距离只适合定位。查看部署回执、供水状态和有效喷水事件，分别判断卡在哪一步。"
+  },
+  {
+    "id": "builtin-guide-ambulance",
+    "title": "救护车行程与医疗移交记录",
+    "category": "platform_guide",
+    "topic": "充电棚与调度",
+    "scenario": "charging_shed",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-truck",
+      "builtin-guide-receipt"
+    ],
+    "content": "## 车辆等待时\n在车辆详情核对目标位置、当前路段、剩余行程和通道中的人员占用。若有临时管制，先核对车辆为何等待，再决定是否需要变更本场调度。\n\n## 复盘移交进度\n区分派车受理、车辆抵达与医疗移交。沿同一车辆和对象追踪任务及事件，缺少移交记录时保留待核对状态。演练中的车辆轨迹不能作为真实医疗处置凭证。"
+  },
+  {
+    "id": "builtin-guide-robot",
+    "title": "机器人任务队列与楼门播报回执",
+    "category": "platform_guide",
+    "topic": "充电棚与调度",
+    "scenario": "charging_shed",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-notice",
+      "builtin-guide-release"
+    ],
+    "content": "## 核对目标入口\n在机器人详情查看当前目标楼门、移动路径、队列和到位事件。上一栋播报尚未完成时，先核对当前任务及其依赖，再查看下一栋的安排。人工改派后以最新任务归属为准。\n\n## 区分播报与确认\n定位实际播报时间和覆盖楼栋，再检查各户是否提交收到回执。需要直接联系的成员另行确认。若播报记录存在但任务仍待核验，打开对应责任任务查看所欠证据。"
+  },
+  {
+    "id": "builtin-guide-release",
+    "title": "压制后分批放行与共享路段检查",
+    "category": "platform_guide",
+    "topic": "充电棚与调度",
+    "scenario": "charging_shed",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-water",
+      "builtin-guide-queue",
+      "builtin-guide-robot"
+    ],
+    "content": "## 识别放行方式\n在充电棚夜班场次中核对冻结的放行设置。串行方式等待前栋全员到场。实时通道条件方式检查路线是否共享，按容量分组，路线独立的批次可以并行核对。\n\n## 查看等待原因\n展开楼栋放行进展，依次看有效压制、广播、通知确认、车辆管制、通道余量和接应岗位。未确认住户可以单独等待。若水源失效或路径持续受阻，进入方案复核并保留原行程。"
+  },
+  {
+    "id": "builtin-guide-join",
+    "title": "手机参演登记与场次不匹配",
+    "category": "platform_guide",
+    "topic": "参演与回执",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-retry",
+      "builtin-guide-action"
+    ],
+    "content": "## 进入本场训练\n从导演台的手机参演入口打开本机预览或使用本场邀请，在各自浏览器登记身份。对照社区、场景、场次与岗位，再进入现场回执。不同设备应保留各自的个人参演身份。\n\n## 无法继续原身份\n先检查入口所指社区、场景和场次是否一致。进入分支后原身份可能失效，按新场次重新登记。普通断网先恢复连接并核对当前身份，避免重复登记导致旧草稿无法提交。"
+  },
+  {
+    "id": "builtin-guide-retry",
+    "title": "断网草稿、待重试回执与重复提交",
+    "category": "platform_guide",
+    "topic": "参演与回执",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-join",
+      "builtin-guide-receipt"
+    ],
+    "content": "## 恢复网络后\n在原设备以原参演身份打开对应场次，检查待重试列表与服务端最新记录。若原请求尚未被受理，核对内容后手动重试。相同内容沿用原请求编号，避免重复记账。\n\n## 本机记录的边界\n本地队列最多保留二十条，保留时间为二十四小时。清理浏览器存储、超过期限或更换身份都可能影响恢复。离线草稿只保存在本机，任务完成情况要查看服务端回执。"
+  },
+  {
+    "id": "builtin-guide-action",
+    "title": "动作报告、到位计时与核验证据",
+    "category": "platform_guide",
+    "topic": "参演与回执",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-staff",
+      "builtin-guide-receipt"
+    ],
+    "content": "## 报告前置条件\n新夜班的断气、断电任务先由对应角色接收，核对目标后回执到位。达到处置计时条件后填写至少六字的实际结果，再点击报告动作完成。倒计时结束不会自动生成报告。\n\n## 报告之后\n任务进入待核验阶段，保留执行人和报告时间。原责任人核对结果后提交核验证据。已报告的事实不能靠撤回接收消除。若没有单独的报告入口，先核对本场任务类型和流程版本。"
+  },
+  {
+    "id": "builtin-guide-missing",
+    "title": "异常反馈、失联标记与最后位置",
+    "category": "platform_guide",
+    "topic": "参演与回执",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-count",
+      "builtin-guide-detour"
+    ],
+    "content": "## 记录可核实的信息\n在现场回执中选定涉及人员或任务，填写观察到的地点、时间、异常和已采取的联系尝试。查看服务端是否已收到反馈。把未联系上、未到场与已标记失联分别登记。\n\n## 组织者跟进\n从异常定位返回原现场，核对最后已知位置、关联路线、任务责任人与后续事件。原路径受影响只能提示需要复核。得到新回执后，再核对名单和计划是否需要调整。"
+  },
+  {
+    "id": "builtin-guide-receipt",
+    "title": "命令编号、受理与执行完成",
+    "category": "platform_guide",
+    "topic": "参演与回执",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-retry",
+      "builtin-guide-graph"
+    ],
+    "content": "## 核对一次操作\n提交指令后在命令记录中按请求编号查看受理结果、相关对象和事件时刻。网络超时先核对原记录，同一技术重试沿用原编号。确实改变对象或参数时，按新的业务操作处理。\n\n## 追踪实际执行\n移动类命令被受理后仍可能在路上、排队或受阻。打开对应人员、设备或任务，寻找实际到位及完成事件。需要人工证据的节点还要核对责任人回执。"
+  },
+  {
+    "id": "builtin-guide-scope",
+    "title": "目标人员筛选与优先住户顺序",
+    "category": "platform_guide",
+    "topic": "助手与方案",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-outlets",
+      "builtin-guide-graph"
+    ],
+    "content": "## 名单为空时\n依次检查所选楼栋、居住楼层、住户和现场选人，多个条件取交集。楼层按冻结的居住信息匹配，途中位置变化不会改写原目标名单。核对范围时检查人数、户号与优先对象。\n\n## 确认前后\n优先接应影响符合条件后的次序。没有收到通知、没有岗位或通道受阻的人员仍需等待。更改目标或禁用出口后重新核对范围，再比较候选。单独核对目标不会下令。"
+  },
+  {
+    "id": "builtin-guide-graph",
+    "title": "读懂任务草案的依赖和资源冲突",
+    "category": "platform_guide",
+    "topic": "助手与方案",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-scope",
+      "builtin-guide-receipt"
+    ],
+    "content": "## 审阅节点\n展开候选的任务草案，逐项查看对象、前置动作、岗位需求与人工条件。等待受理允许在前一条命令被接收后继续核查，等待完成还要看到前一动作的完成事件。\n\n## 处理冲突\n检查同一岗位、机器人或车辆是否已被占用，确认人员是否已到场。批准时会再次校验名单与分配。需要修订的草案先核对阻塞原因，不能仅凭预览通过推断资源已经锁定。"
+  },
+  {
+    "id": "builtin-guide-detour",
+    "title": "人工接管、道路变更与后续指令",
+    "category": "platform_guide",
+    "topic": "助手与方案",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-graph",
+      "builtin-guide-roads"
+    ],
+    "content": "## 判断影响范围\n道路状态发生变化后，查看异常关联的居民、直接行动与后续依赖。先定位受影响路段，再核对哪些人已到场、哪些命令已被受理以及还有谁等待执行。\n\n## 从当前状态继续\n请求修订会暂停后续自动下令，保留已受理行程和当前人员状态。重新比较时查看变更的出口、路径和责任安排。人工接管后由组织者掌握后续指挥权，原计划不能自行恢复控制。"
+  },
+  {
+    "id": "builtin-guide-forecast",
+    "title": "候选预估与受理后执行预报怎样对照",
+    "category": "platform_guide",
+    "topic": "助手与方案",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-compare",
+      "builtin-guide-graph"
+    ],
+    "content": "## 分清信息时刻\n决策时预估按候选方案和当时现场计算。执行预报使用命令实际受理时刻，在原观察时刻之前更新一次。先核对两张表的输入时间，再比较同一观察点的到场、暴露和排队差值。\n\n## 缺少预报时\n检查动作是否都有受理或完成依据、观察窗口是否已结束、计算修订是否一致。未覆盖的批次保留空值和原因。执行预报更接近实际时，仍需保留决策时预估的原始误差。"
+  },
+  {
+    "id": "builtin-guide-context",
+    "title": "场景问答中的对象定位与历史快照",
+    "category": "platform_guide",
+    "topic": "助手与方案",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-replay",
+      "builtin-guide-cite"
+    ],
+    "content": "## 提问前选中对象\n在现场选中水源、通道或居民再问“这里的限制是什么”。助手先按当前或指定历史快照核实对象，再补充对应检索概念。需要切换主题时直接写明设备、位置和问题。\n\n## 回答和画面不同步\n核对回答使用的场次、观察秒数和事件序号，再看引用片段。资料可以解释规则，具体人数、道路和设备状态取自相应快照。现场继续推进后应重新读取状态。"
+  },
+  {
+    "id": "builtin-guide-tools",
+    "title": "模型推荐、只读工具与批准权限",
+    "category": "platform_guide",
+    "topic": "助手与方案",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-context",
+      "builtin-guide-scope"
+    ],
+    "content": "## 核对推荐依据\n查看模型使用的现场读取、责任依据检索和候选比较记录。若建议调整住户顺序，核对服务端重新编排后的名单、优先约束和仿真结果。缺少资料时可以补充问题再检索。\n\n## 授权边界\n语义检索与模型推荐分别选择。模型只能推荐经过服务端检查的候选。组织者仍需核对当前版本并批准，实际命令读取回执。通知确认、人工操作与清点都由相应责任人提交。"
+  },
+  {
+    "id": "builtin-guide-score",
+    "title": "成绩待补核与关键任务证据",
+    "category": "platform_guide",
+    "topic": "评分与复盘",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-action",
+      "builtin-guide-archive"
+    ],
+    "content": "## 按评分项追溯\n先核对本场冻结的评分版本。新版关键任务从接收、到位、动作报告到完成分别取证，检查责任角色、事件时刻与期限。若缺少必要记录，先查看待补核项对应的任务和人员。\n\n## 解释总分\n没有适用重点对象时，相关项标为不适用，其余适用项重新归一。到场、清点、责任核验分开计算和展示。只有全员具备实际到场时刻时才能解释完整撤离耗时。"
+  },
+  {
+    "id": "builtin-guide-exposure",
+    "title": "暴露首次越阈与最长等待指标",
+    "category": "platform_guide",
+    "topic": "评分与复盘",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-score",
+      "builtin-guide-queue"
+    ],
+    "content": "## 追溯暴露事件\n选中居民查看累计暴露和首次越阈时刻，回放该时刻前后的区域、路径与排队。关联指令可能早于越阈发生，分别记录两者的时间，避免用下令时间替代越阈时间。\n\n## 核对等待分布\n新版成绩同时给出平均、最长和 P95 等待，评分使用最长等待。定位极端个例后查看通道容量、准备时长和护送会合情况。训练中的暴露指标不能解释为医学诊断。"
+  },
+  {
+    "id": "builtin-guide-replay",
+    "title": "历史回放、事件序号与时间定位",
+    "category": "platform_guide",
+    "topic": "评分与复盘",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-clock",
+      "builtin-guide-context"
+    ],
+    "content": "## 定位关键变化\n从复盘选择关键事件或指定演练秒，查看该时刻的人物、设备、任务和回执。多人在同一秒内操作时按事件序号核对先后，记录场次与序号便于再次定位。\n\n## 为什么看不到后来结果\n回放只读取当时已经发生的状态。将观察时刻移到回执或报告之后再核实变化。历史视图不接受新的现场处置命令，比较其他决策可选择同一起点建立分支。"
+  },
+  {
+    "id": "builtin-guide-compare",
+    "title": "同一起点创建分支与训练成效对比",
+    "category": "platform_guide",
+    "topic": "评分与复盘",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-forecast",
+      "builtin-guide-seed"
+    ],
+    "content": "## 设定对照\n在历史快照选择分支起点，记录社区、场景版本、人员状态、模型修订、倍率和观察窗口。保留已经发生的事实，在分支中改变待比较的决策，避免同时改变多个条件。\n\n## 解释差值\n先核对两轮的可比性提示，再对照相同时刻的到场人数、超阈人数、累计排队和核验进度。起点或模型不同只能描述差异。单次分支结果不足以证明方案普遍有效。"
+  },
+  {
+    "id": "builtin-guide-archive",
+    "title": "结束归档、JSON 下载与历史补建",
+    "category": "platform_guide",
+    "topic": "评分与复盘",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-score",
+      "builtin-guide-experience"
+    ],
+    "content": "## 结束时保存什么\n结束操作一起保存成绩、原始档案和经验草稿。复盘中查看人员末态、清点、任务证据、设备及剩余火情，夜班另查未确认户和未结束核查。归档失败时先核实结束命令是否成功。\n\n## 下载与补建\n在复盘区下载 JSON，核对场景和模型标识、关键事件摘要及序号范围。旧场次按补建入口生成历史档案并保留原成绩。摘要有长度限制，追溯具体动作时仍需回到事件流。"
+  },
+  {
+    "id": "builtin-guide-experience",
+    "title": "复盘经验的适用条件与差异核对",
+    "category": "platform_guide",
+    "topic": "评分与复盘",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-archive",
+      "builtin-guide-lifecycle"
+    ],
+    "content": "## 整理经验\n从原始档案或一次预测观察对照打开草稿，写清观察窗口、实际结果、例外和需要复测的条件。原始证据独立保留，编辑经验正文不会改变历史成绩。审核发布后资料才可检索。\n\n## 借用上一场结论前\n逐项核对场景、人口、模型、值守人数、种子和放行方式。条件不一致的经验保留差异说明，旧档案缺少参数时需人工核对。一次训练的观察不能直接替代本轮的候选比较。"
+  },
+  {
+    "id": "builtin-guide-wiki",
+    "title": "Wiki 页面互链与反向引用",
+    "category": "platform_guide",
+    "topic": "知识维护",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-lifecycle",
+      "builtin-guide-cite"
+    ],
+    "content": "## 建立页面关系\n在资料正文用双方括号包住另一篇资料的完整标题，保存草稿后检查关联页面。目标需要在相应范围内已发布且有效。出现同名资料时先核对目标，避免依赖有歧义的标题。\n\n## 核对引用方向\n关联页面列出当前版本指向的资料。反向链接显示哪些已发布页面引用了本篇。修改来源页后先提交审核，新版发布后再到目标页检查反向链接。内置资料可复制成个人草稿继续整理。"
+  },
+  {
+    "id": "builtin-guide-lifecycle",
+    "title": "草稿、审核发布与历史版本恢复",
+    "category": "platform_guide",
+    "topic": "知识维护",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-wiki",
+      "builtin-guide-cite"
+    ],
+    "content": "## 发布流程\n添加资料时核对社区、案例、来源和有效截止日期。检查提取正文及分段后提交审核，确认适用范围再发布。修订保存为新草稿，原版在新版本发布前仍按自身有效期提供检索。\n\n## 需要回到旧内容时\n切换到目标历史版本，检查正文和适用日期，用该版内容修订为新草稿。重新审核发布后再验证检索结果。已经发布过的资料可以停用，原检索记录仍保留当时的引用。"
+  },
+  {
+    "id": "builtin-guide-ingest",
+    "title": "文件导入、语义切片与段落定位",
+    "category": "platform_guide",
+    "topic": "知识维护",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-lifecycle",
+      "builtin-guide-wiki"
+    ],
+    "content": "## 导入前整理\n单份文件不超过 3 MB，正文最多八万字。可使用 UTF-8 文本、Markdown、DOCX 或文本型 PDF。扫描件先做文字识别。用 Markdown 标题分开不同主题，把条件、动作和例外写在同一小节。\n\n## 检查切片\n保存后用阅读位置逐段核对标题、页码和完整句子，必要时开启连续阅读。若提取失败，检查文件格式、加密、文字数量和体积。更正原文并修订，保留已被引用的历史片段。"
+  },
+  {
+    "id": "builtin-guide-retrieve",
+    "title": "BM25、语义向量与 RRF 混合检索",
+    "category": "platform_guide",
+    "topic": "知识维护",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-ingest",
+      "builtin-guide-cite"
+    ],
+    "content": "## 选择检索方式\n设备编号、固定术语和预案名称适合关键词检索。中文倒排索引按词项找到候选，BM25 综合词频、稀有程度和片段长度排序。口语提问可在模型就绪且已建索引时启用语义检索。\n\n## 阅读融合结果\n向量通道按相似度召回，RRF 根据各通道名次合并结果。同一片段两路命中时可同时贡献分数。融合分只用于排序。遇到模型不可用或未建索引的提示，查看实际检索方式并尝试具体关键词。"
+  },
+  {
+    "id": "builtin-guide-cite",
+    "title": "检索引用定位与无结果排查",
+    "category": "platform_guide",
+    "topic": "知识维护",
+    "scenario": "all",
+    "publisher": "智演安巷 · 项目训练说明",
+    "source_url": "",
+    "verified_at": "2026-12-13",
+    "related": [
+      "builtin-guide-retrieve",
+      "builtin-guide-lifecycle"
+    ],
+    "content": "## 复核一条引用\n展开检索依据，先看标题、来源和匹配线索，再定位引用片段。核对版本号、段落和内容校验值。需要上下文时切换连续阅读，原检索仍可通过返回检索结果查看。\n\n## 没有找到资料时\n确认当前账号、社区和案例是否匹配，核对资料已发布、未停用且未过期。使用具体设备、岗位或动作重试。若新版本刚发布，检查该版本的语义索引。没有适用依据时保留缺口，避免虚构引用。"
   }
 ]

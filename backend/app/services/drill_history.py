@@ -5,6 +5,14 @@ from app.models.domain import Scene
 from app.models.operations import DrillEvent, DrillScore, DrillSession
 
 
+def elapsed_at(drill, now):
+    elapsed = drill.elapsed_seconds
+    if drill.status == 'running' and drill.started_at:
+        started = drill.started_at.replace(tzinfo=UTC) if drill.started_at.tzinfo is None else drill.started_at
+        elapsed += max(0, int((now - started).total_seconds() * drill.time_scale))
+    return max(0, elapsed)
+
+
 def history_page(session, community_id, *, page=1, page_size=20, search='',
                  status='all', scene_id=None, start=None, end=None, sort='newest', include_test=True):
     scope = Scene.community_id == community_id
@@ -48,12 +56,8 @@ def history_page(session, community_id, *, page=1, page_size=20, search='',
         drill, scene_name, score, residents, fire_source_type = row
         from app.services.presentation import drill_label
         created = drill.created_at.replace(tzinfo=UTC) if drill.created_at.tzinfo is None else drill.created_at
-        elapsed = drill.elapsed_seconds
-        if drill.status == 'running' and drill.started_at:
-            started = drill.started_at.replace(tzinfo=UTC) if drill.started_at.tzinfo is None else drill.started_at
-            elapsed += max(0, int((now - started).total_seconds() * drill.time_scale))
         return dict(id=drill.id, sceneId=drill.scene_id, sceneName=scene_name, name=drill_label(drill.name, {'parameters': {'fire_source_type': fire_source_type}}),
-                    status=drill.status, created_at=created.isoformat(), elapsed_seconds=max(0, elapsed),
+                    status=drill.status, created_at=created.isoformat(), elapsed_seconds=elapsed_at(drill, now),
                     resident_count=max(1, min(1000, residents)) if residents is not None else None,
                     score=None if score is None else dict(total_score=score.total_score,
                         details=[], recommendations=score.recommendations))

@@ -7,6 +7,12 @@ export interface KnowledgeHit {
   publisher: string; category: string; scenario: string
 }
 export interface KnowledgeMatch {
+  keyword_rank?: number | null
+  semantic_rank?: number | null
+  bm25?: number | null
+  similarity?: number | null
+  rrf_k?: number
+  rrf_score?: number
   context_terms?:string[]
   method:'keyword'|'semantic'|'hybrid';terms:string[];expanded_terms:string[];ranking_revision:string
 }
@@ -27,7 +33,14 @@ export interface KnowledgeVersion {
   chunks?: KnowledgeChunk[]
 }
 export interface KnowledgeChunk { id:string;anchor:string;content:string;content_hash:string }
+export interface WikiPage { id: string; title: string; version_id: string }
+export interface WikiLinks { links: WikiPage[]; backlinks: WikiPage[]; unresolved: string[] }
+export interface KnowledgeIndex {
+  embedding_configured: boolean; embedding_provider: string; can_index_builtin: boolean
+  builtin_count: number; indexed_chunks: number; semantic_chunks: number; rrf_k: number
+}
 export interface KnowledgeDocument {
+  topic?: string
   experience?:KnowledgeObservation
   id: string; title: string; category: string; scenario: string; source_url: string; publisher: string
   community_id: string | null; builtin: boolean; versions: KnowledgeVersion[]

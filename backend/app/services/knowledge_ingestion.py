@@ -67,24 +67,78 @@ def extract(filename: str, encoded: str) -> tuple[list[tuple[str, str]], str]:
     return pages, suffix.lstrip('.')
 
 
+HEADING = re.compile(r'(?m)^(?:#{1,6}[ \t]+[^\n]+|第[一二三四五六七八九十百\d]+[章节篇][^\n]{0,60}|[一二三四五六七八九十]+、[^\n。！？]{1,50})[ \t]*$')
+SENTENCE = re.compile(r'[。！？!?][”’」』]?|\.(?=\s)|\n+')
+TOPICS = (
+    ('烟气', '浓烟', '门洞', '房门', '玄关'), ('水源', '供水', '水带', '喷水'),
+    ('清点', '到场', '集合', '缺员'), ('岗位', '值守', '护送', '接应', '会合'),
+    ('电话', '敲门', '通知', '广播', '联系'), ('道路', '车道', '封路', '车辆', '路段'),
+    ('断气', '燃气', '阀门'), ('电池', '充电', '断电'), ('复盘', '评分', '归档', '档案'),
+)
+
+
+def _features(text):
+    words = {part[i:i+2] for part in re.findall(r'[\u4e00-\u9fff]+', text) for i in range(len(part)-1)}
+    words.update(re.findall(r'[a-z0-9_]+', text.lower()))
+    topics = {i for i, group in enumerate(TOPICS) if any(key in text for key in group)}
+    return words, topics
+
+
+def _units(section):
+    start = 0
+    for match in SENTENCE.finditer(section):
+        end = match.end()
+        if end > start:
+            yield section[start:end]
+        start = end
+    if start < len(section):
+        yield section[start:]
+
+
+def _passages(section):
+    """Detect topic drift without sending draft text to an embedding provider."""
+    buffer = ''
+    words, topics = set(), set()
+    for unit in _units(section):
+        if not unit.strip():
+            buffer += unit
+            continue
+        current, cues = _features(unit)
+        similarity = len(words & current) / max(1, (len(words) * len(current)) ** .5)
+        boundary = (len(buffer.strip()) >= 40 and buffer.endswith('\n\n') and similarity < .12
+                    and not topics & cues)
+        drift = (len(buffer) >= 90 and cues and topics and not topics & cues and similarity < .06)
+        continuation = unit.lstrip().startswith(('否则', '但是', '同时', '因此', '其中', '只有', '此时', '如未', '若未'))
+        if buffer.strip() and (len(buffer + unit) > 700 or
+                (not continuation and (boundary or drift or len(buffer) >= 440 and similarity < .08))):
+            yield buffer.strip()
+            buffer = ''
+            words, topics = set(), set()
+        # Hard cuts are reserved for overlong sentences or unpunctuated input.
+        while len(unit) > 700:
+            cut = max(unit.rfind(mark, 300, 700) for mark in '，；,; ') + 1 or 700
+            if unit[:cut].strip():
+                yield unit[:cut].strip()
+            unit = unit[cut:]
+        buffer += unit
+        words.update(current)
+        topics.update(cues)
+    if buffer.strip():
+        yield buffer.strip()
+
+
 def chunks(pages: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Keep paragraph/sentence boundaries for newly created immutable versions."""
+    """Page → section → cohesive passages. Headings remain in the cited text."""
     result = []
     for anchor, text in pages:
-        text = re.sub(r'\n{3,}', '\n\n', text).strip()
+        text = re.sub(r'\n{3,}', '\n\n', text.replace('\r\n', '\n')).strip()
+        headings = {m.start(): m.group().lstrip('#').strip() for m in HEADING.finditer(text)}
+        starts = sorted({0, *headings})
         number = 0
-        while text:
-            if len(text) <= 700:
-                cut = len(text)
-            else:
-                # Prefer a complete paragraph. A long paragraph falls back to
-                # sentence boundaries, then a bounded cut for unpunctuated data.
-                paragraphs = [m.end() for m in re.finditer(r'\n\s*\n', text[:701]) if 160 <= m.end() <= 700]
-                sentences = [m.end() for m in re.finditer(r'[。！？；!?;][”’」』]?|\.(?=\s)|\n', text[:701]) if 160 <= m.end() <= 700]
-                cut = max(paragraphs or sentences or [700])
-            part = text[:cut].strip()
-            if part:
+        for start, end in zip(starts, starts[1:] + [len(text)]):
+            heading = headings.get(start, '')
+            label = f'{anchor[:85]} · {heading[:90]}' if heading else anchor[:175]
+            for part in _passages(text[start:end].strip()):
                 number += 1
-                result.append((f'{anchor} · 段 {number}', part))
-            text = text[cut:].lstrip()
+                result.append((f'{label} · 段 {number}', part))
     return result

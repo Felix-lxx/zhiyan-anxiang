@@ -1,11 +1,18 @@
 """Bounded lexical ranking and transparent match evidence for published chunks."""
-from collections import Counter
+from collections import Counter, defaultdict
+from hashlib import sha256
 import math
 import re
 
-RANKING_REVISION = 'lexical-v3'
-QUESTION_PHRASES = ('能不能', '为什么', '有什么', '有没有', '有多少', '告诉我', '请问', '如何', '怎么',
-                    '怎样', '什么', '哪些', '是否', '能否', '可以', '需要', '应该', '目前', '现在', '附近', '推荐')
+from sqlalchemy import func
+
+from app.models.knowledge import KnowledgeChunk as Chunk, KnowledgeDocument as Document, KnowledgeTerm
+
+RANKING_REVISION = 'bm25-rrf-v4'
+RRF_K = 60
+CHANNEL_LIMIT = 80
+QUESTION_PHRASES = ('能不能', '为什么', '有什么', '有没有', '有多少', '告诉我', '请问', '如何', '怎么办', '怎么做', '怎么',
+                    '怎样', '什么', '哪些', '是否', '能否', '可以', '需要', '应该', '目前', '现在', '处理', '附近', '推荐')
 CONCEPTS = {
     '老人': '老年人 重点人员 护送', '残障': '行动不便 重点人员',
     '堵了': '堵塞 疏散通道 消防车道 封锁道路 重新规划',
@@ -31,12 +38,14 @@ def community_intent(query):
     if (any(word in query for word in ('空地', '集合点', '集合', '到场'))
             and any(word in query for word in ('名单', '人数', '没找着', '没齐', '未到', '不齐', '少了'))
             and any(word in query for word in ('大家', '人员', '住户', '居民', '有人', '家人'))):
-        concepts.append('集合清点 人员核验 失联 核对名单')
+        concepts.append('集合清点 人员核验 失联 核对名单 缺员上报')
     if any(word in query for word in ('小车', '机器人')) and any(word in query for word in ('扩音', '广播', '播音', '喇叭')):
         concepts.append('机器人 到位 广播 责任任务 核验')
     if (any(word in query for word in ('封死', '封路', '路封了', '通道受阻', '通道堵塞'))
             and any(word in query for word in ('剩余', '重新安排', '接着', '改道', '调整', '未完成'))):
         concepts.append('封路 重新规划 接续 剩余任务 保留现场')
+    if any(word in query for word in ('堵了', '改道', '封路')) and any(word in query for word in ('路', '通道', '充电棚')):
+        concepts.append('封锁道路 重新规划 路线 阻塞')
     return ' '.join(concepts)
 
 
@@ -45,7 +54,7 @@ def terms(text):
     tokens = re.findall(r'[a-z0-9_]+', text)
     for phrase in re.findall(r'[\u4e00-\u9fff]+', text):
         tokens.extend(phrase[index:index + 2] for index in range(len(phrase) - 1))
-    return Counter(tokens)
+    return Counter(t if len(t) <= 64 else sha256(t.encode()).hexdigest() for t in tokens)
 
 
 def canonical_query(query):
@@ -80,49 +89,75 @@ def matching_phrases(text, matched):
     return list(dict.fromkeys(phrases))
 
 
-def rank_chunks(rows, query, vectors, *, context_terms=(), vector_threshold=.5):
+def rank_chunks(session, scope, query, vectors, *, context_terms=(), vector_threshold=.5):
+    """Score only matching postings. Both channels use the same authorized chunk scope."""
     original = query_terms(query)
     intent_text = community_intent(query)
     intent = terms(intent_text)
     expansion = ' '.join([*(value for key, value in CONCEPTS.items() if key in query),
                           intent_text, *context_terms])
     expanded = terms(expansion)
-    documents = [terms(document.title + ' ' + chunk.content) for chunk, _, document in rows]
-    frequency = Counter(term for document in documents for term in document)
-    average = sum(sum(document.values()) for document in documents) / max(1, len(documents))
+    wanted = sorted(original.keys() | expanded.keys())
+    size, average = session.execute(scope.with_only_columns(func.count(Chunk.id), func.avg(Chunk.token_count))).one()
+    if not size:
+        return []
+    average = max(1, average or 0)
+    frequency, matches, candidates = Counter(), defaultdict(dict), {}
+    # Keep parameter counts below SQLite's bind limit even on long questions.
+    for offset in range(0, len(wanted), 800):
+        statement = scope.join(KnowledgeTerm, KnowledgeTerm.chunk_id == Chunk.id).where(
+            KnowledgeTerm.term.in_(wanted[offset:offset+800])).with_only_columns(
+            KnowledgeTerm.term, KnowledgeTerm.frequency, Chunk.id, Chunk.token_count,
+            Document.id, Document.title, Document.category, Chunk.ordinal)
+        for term, tf, cid, length, did, title, category, ordinal in session.execute(statement):
+            matches[cid][term] = tf
+            frequency[term] += 1
+            candidates[cid] = (did, ordinal, title, category, length)
     operational = any(word in query for word in OPERATIONS) or '接续' in intent_text or '机器人' in intent_text
-    ranked = []
-    for (chunk, version, document), words in zip(rows, documents):
-        direct = sorted(set(original) & words.keys())
-        aliases = sorted((set(expanded) - set(original)) & words.keys())
-        # One incidental bigram in a longer question is insufficient evidence.
-        # A short exact term or a recognized concept alias remains searchable.
-        enough = bool(direct) and (len(original) == 1 or len(direct) >= 2 or bool(aliases))
-        enough = enough or (not direct and bool(aliases) and any(key in query and len(query.strip('？?。 ')) <= len(key) + 2 for key in CONCEPTS))
-        enough = enough or bool(context_terms and aliases)
-        enough = enough or len(set(intent) & words.keys()) >= 3
+    lexical = {}
+    for cid, words in matches.items():
+        _, _, title, category, length = candidates[cid]
+        direct = original.keys() & words.keys()
+        aliases = (expanded.keys() - original.keys()) & words.keys()
+        enough = direct and (len(original) == 1 or len(direct) >= 2 or aliases)
+        enough = enough or (aliases and any(key in query and len(query.strip('？?。 ')) <= len(key)+2 for key in CONCEPTS))
+        if not (enough or context_terms and aliases or len(intent.keys() & words.keys()) >= 3):
+            continue
         score = 0.
-        if enough:
-            for term in set(original) | set(expanded):
-                tf = words.get(term, 0)
-                if not tf:
-                    continue
-                weight = 1. if term in original else .6 if term in intent else .2
-                idf = math.log(1 + (len(documents) - frequency[term] + .5) / (frequency[term] + .5))
-                score += weight * idf * tf * 2.2 / (tf + 1.2 * (.25 + .75 * sum(words.values()) / max(1, average)))
-                if term in document.title:
-                    score += weight * .6
-            if operational and document.category == 'platform_guide':
-                score *= 1.35
-        vector_score = vectors.get(chunk.id, 0)
-        if score > 0 or vector_score > vector_threshold:
-            match = {'method': 'hybrid' if score > 0 and vector_score > vector_threshold else 'semantic' if vector_score > vector_threshold else 'keyword',
-                     'terms': matching_phrases(canonical_query(query), set(direct))[:8],
-                     'expanded_terms': matching_phrases(expansion, set(aliases))[:6], 'ranking_revision': RANKING_REVISION,
-                     **({'context_terms': list(context_terms)} if context_terms else {})}
-            ranked.append((score, vector_score, chunk, version, document, match))
-    keyword_rank = {item[2].id: index + 1 for index, item in enumerate(sorted(ranked, key=lambda item: -item[0])) if item[0] > 0}
-    vector_rank = {item[2].id: index + 1 for index, item in enumerate(sorted(ranked, key=lambda item: -item[1])) if item[1] > vector_threshold}
-    ranked.sort(key=lambda item: -(1 / (60 + keyword_rank[item[2].id]) if item[2].id in keyword_rank else 0)
-                - (1 / (60 + vector_rank[item[2].id]) if item[2].id in vector_rank else 0))
+        for term, tf in sorted(words.items()):
+            weight = 1. if term in original else .6 if term in intent else .2
+            idf = math.log(1 + (size - frequency[term] + .5) / (frequency[term] + .5))
+            score += weight * (idf * tf * 2.2 / (tf + 1.2 * (.25 + .75 * length / average))
+                               + (.6 if term in title.lower() else 0))
+        if operational and category == 'platform_guide':
+            score *= 1.35
+        lexical[cid] = score
+
+    semantic = {cid: similarity for cid, similarity in vectors.items() if similarity > vector_threshold}
+    # Vector-only candidates need a stable tie-break independent of random chunk UUIDs.
+    missing = list(semantic.keys() - candidates.keys())
+    for offset in range(0, len(missing), 800):
+        for cid, did, ordinal in session.execute(scope.with_only_columns(Chunk.id, Document.id, Chunk.ordinal)
+                .where(Chunk.id.in_(missing[offset:offset+800]))):
+            candidates[cid] = (did, ordinal)
+
+    def ranks(scores):
+        ordered = sorted(scores.keys() & candidates.keys(), key=lambda c: (-scores[c], *candidates[c][:2]))
+        return {cid: i for i, cid in enumerate(ordered[:CHANNEL_LIMIT], 1)}
+
+    keywords, dense = ranks(lexical), ranks(semantic)
+    fused = {cid: sum(1 / (RRF_K + channel[cid]) for channel in (keywords, dense) if cid in channel)
+             for cid in keywords.keys() | dense.keys()}
+    ranked = []
+    for cid in sorted(fused, key=lambda c: (-fused[c], keywords.get(c, CHANNEL_LIMIT+1), *candidates[c][:2])):
+        matched = matches[cid].keys()
+        match = {'method': 'hybrid' if cid in keywords and cid in dense else 'semantic' if cid in dense else 'keyword',
+                 'terms': matching_phrases(canonical_query(query), original.keys() & matched)[:8],
+                 'expanded_terms': matching_phrases(expansion, (expanded.keys() - original.keys()) & matched)[:6],
+                 'ranking_revision': RANKING_REVISION, 'keyword_rank': keywords.get(cid), 'semantic_rank': dense.get(cid),
+                 'bm25': round(lexical[cid], 5) if cid in keywords else None,
+                 'similarity': round(semantic[cid], 5) if cid in dense else None,
+                 'rrf_k': RRF_K, 'rrf_score': round(fused[cid], 8),
+                 **({'context_terms': list(context_terms)} if context_terms else {})}
+        ranked.append((cid, candidates[cid][0], match))
     return ranked

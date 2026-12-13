@@ -1,0 +1,59 @@
+from io import BytesIO
+from types import SimpleNamespace
+
+from pypdf import PdfReader
+from sqlalchemy import func, select
+
+from app.api.routes import operations
+from app.api.routes.auth import get_current_identity
+from app.models.operations import DrillEvent, DrillSession
+from test_community_workspace import login
+
+
+def test_pdf_reads_whole_ordered_history_and_preserves_evidence(client):
+    headers = login(client)
+    demo = client.post('/api/v1/communities/demo-ready', headers=headers).json()
+    url = f"/api/v1/communities/{demo['community']['id']}/drill-history/report.pdf"
+    created = client.post(f"/api/v1/scenes/{demo['scene_id']}/drills", headers=headers,
+                          json={'name': '南侧通道夜班演练', 'time_scale': 1}).json()
+    root = '/api/v1/drills/' + created['id']
+    assert client.patch(root + '/state', headers=headers, json={'action': 'start'}).is_success
+    assert client.patch(root + '/state', headers=headers, json={'action': 'end'}).is_success
+    with operations.SessionLocal() as db:
+        drill = db.get(DrillSession, demo['drill_id'])
+        for i in range(64):
+            db.add(DrillEvent(drill_session_id=drill.id, elapsed_seconds=i // 2, sequence=i+100,
+                event_type='task.action_reported', actor='物业/网格员', message=f'记录项{i:03}',
+                payload={'participant_token': 'TEST-SECRET', 'world': {'private': 'PRIVATE-WORLD'},
+                         'evidence': '核对情况' * 800 + '长证据结束' if i == 32 else ''}))
+        drill.status, drill.elapsed_seconds = 'paused', 32
+        db.commit()
+        count = db.scalar(select(func.count(DrillEvent.id)))
+    result = client.post(url, headers=headers, json={'drill_ids': [created['id'], demo['drill_id']]})
+    assert result.status_code == 200 and result.headers['content-type'] == 'application/pdf'
+    assert 'no-store' in result.headers['cache-control']
+    pdf = PdfReader(BytesIO(result.content))
+    assert len(pdf.pages) >= 5 and len(pdf.outline) == 3
+    body = ''.join(page.extract_text() for page in pdf.pages)
+    assert '演练复盘总览' in body and '南侧通道夜班演练' in body
+    assert '事件时间轴' in body and '分项得分' in body and '演练已暂停' in body
+    assert '长证据结束' in body.replace('\n', '') and '00:00:31' in body
+    assert 'TEST-SECRET' not in body and 'PRIVATE-WORLD' not in body
+    assert body.count('记录项') == 64
+    assert body.index('记录项000') < body.index('记录项001') < body.index('记录项063')
+    with operations.SessionLocal() as db:
+        assert db.scalar(select(func.count(DrillEvent.id))) == count
+        assert db.get(DrillSession, demo['drill_id']).status == 'paused'
+
+
+def test_pdf_rejects_wrong_owner_or_partial_page(client):
+    headers = login(client)
+    demo = client.post('/api/v1/communities/demo-ready', headers=headers).json()
+    url = f"/api/v1/communities/{demo['community']['id']}/drill-history/report.pdf"
+    ids = [demo['drill_id']]
+    assert client.post(url, json={'drill_ids': ids}).status_code == 401
+    for invalid in ([], ids * 2, list(map(str, range(21)))):
+        assert client.post(url, headers=headers, json={'drill_ids': invalid}).status_code == 422
+    assert client.post(url, headers=headers, json={'drill_ids': ids + ['absent']}).status_code == 404
+    client.app.dependency_overrides[get_current_identity] = lambda: SimpleNamespace(username='different')
+    assert client.post(url, headers=headers, json={'drill_ids': ids}).status_code == 404

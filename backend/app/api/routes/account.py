@@ -20,6 +20,10 @@ class ProfileUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     display_name: str = Field(min_length=1, max_length=64)
     organization: str = Field(default="", max_length=100)
+    job_title: str = Field(default="", max_length=64)
+    duty_area: str = Field(default="", max_length=100)
+    duty_shift: Literal["", "白班", "夜班", "轮班", "机动值班"] = ""
+    drill_role: Literal["", "演练总控/导演", "应急指挥人员", "物业/网格员", "居民代表"] = ""
     default_community_id: str | None = Field(default=None, max_length=36)
     text_size: Literal["comfortable", "large"] = "comfortable"
     reduced_motion: bool = False
@@ -32,6 +36,10 @@ def serialize_profile(identity, user, stored):
         "username": identity.username, "role": identity.role,
         "display_name": user.display_name if user else identity.username,
         "organization": stored.organization if stored else "",
+        "job_title": preferences.get("job_title", ""),
+        "duty_area": preferences.get("duty_area", ""),
+        "duty_shift": preferences.get("duty_shift", ""),
+        "drill_role": preferences.get("drill_role", ""),
         "default_community_id": preferences.get("default_community_id"),
         "text_size": preferences.get("text_size", "comfortable"),
         "reduced_motion": preferences.get("reduced_motion", False),
@@ -60,7 +68,10 @@ def update_profile(payload: ProfileUpdate, identity: AuthenticatedIdentity = Dep
         if user is None:
             user = ensure_development_user(session, identity.username)
         stored = session.get(AccountPreferences, user.id)
-        preferences = payload.model_dump(include={"default_community_id", "text_size", "reduced_motion"})
+        preferences = dict(stored.preferences) if stored else {}
+        preferences.update(payload.model_dump(exclude_unset=True, include={
+            "default_community_id", "text_size", "reduced_motion", "job_title", "duty_area", "duty_shift", "drill_role",
+        }))
         if stored:
             result = session.execute(update(AccountPreferences).where(
                 AccountPreferences.user_id == user.id, AccountPreferences.revision == payload.revision

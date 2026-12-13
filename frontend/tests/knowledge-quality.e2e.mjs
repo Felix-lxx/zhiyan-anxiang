@@ -58,7 +58,7 @@ try{
     assert.ok(stored.ok())
     const items=(await stored.json()).items
     const answer=items.reduce((latest,item)=>!latest||item.sequence>latest.sequence?item:latest,null)?.reply
-    assert.ok(answer?.sources.some(source=>source.id==='K1'&&source.match?.ranking_revision==='lexical-v3'))
+    assert.ok(answer?.sources.some(source=>source.id==='K1'&&source.match?.ranking_revision==='bm25-rrf-v4'))
     await reply.getByRole('button',{name:'查看依据 K1',exact:true}).click()
     const citation=reply.locator('.scene-assistant__sources [data-source="K1"]')
     await citation.locator('.knowledge-match').waitFor()

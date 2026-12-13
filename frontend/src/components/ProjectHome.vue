@@ -12,7 +12,6 @@ import { accountProfile } from '../api/account'
 import { createApiClient } from '../api/client'
 import type { Community, Scene } from '../domain/models'
 import type { DrillIndex, Simulation } from '../domain/drill'
-import { csvDocument } from '../domain/csv'
 import '../atlas-home.css'
 const DigitalTwinArena = defineAsyncComponent(() => import('./DigitalTwinArena.vue'))
 const homeArena=ref<InstanceType<typeof DigitalTwinArena>>()
@@ -73,10 +72,31 @@ function scheduleHistory(){
 watch([historySearch,historyStatus,historyScene,historyFrom,historyTo,historySort],()=>{historyPage.value=1;scheduleHistory()})
 watch(historyPage,()=>scheduleHistory())
 function clearHistoryFilters(){historySearch.value='';historyStatus.value='all';historyScene.value='';historyFrom.value='';historyTo.value='';historySort.value='newest'}
-function exportHistory(){
- const rows=[['演练名称','场景','状态','创建时间','居民人数','演练秒数','得分','关键结论'],...history.value.map(d=>[d.name,d.sceneName,{ready:'待开始',running:'进行中',paused:'已暂停',ended:'已结束'}[d.status]??d.status,date(d.created_at),d.resident_count??'',d.elapsed_seconds,d.score?.total_score??'',resultLabel(d)])]
- const url=URL.createObjectURL(new Blob([csvDocument(rows)],{type:'text/csv;charset=utf-8'})),link=document.createElement('a')
- link.href=url;link.download=`演练记录-第${historyPage.value}页-${new Date().toLocaleDateString('sv-SE')}.csv`;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000)
+const exporting = ref(false), exportError = ref('')
+let exportController: AbortController | undefined
+watch([communityId, section, historyPage], () => { exportError.value = '' })
+onBeforeUnmount(() => exportController?.abort())
+async function exportHistory() {
+  if (!history.value.length || exporting.value || historyLoading.value || dateError.value) return
+  const ids = history.value.map(run => run.id)
+  const page = historyPage.value
+  exportController = new AbortController()
+  exporting.value = true
+  exportError.value = ''
+  try {
+    const pdf = await api.postPdf('/communities/' + communityId.value + '/drill-history/report.pdf',
+      { drill_ids: ids }, exportController.signal)
+    const link = document.createElement('a')
+    const url = URL.createObjectURL(pdf)
+    link.href = url
+    link.download = `演练分析报表-第${page}页-${new Date().toLocaleDateString('sv-SE')}.pdf`
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+  } catch (cause) {
+    if (!exportController.signal.aborted) exportError.value = cause instanceof Error ? cause.message : '报表生成失败，请重试。'
+  } finally {
+    exporting.value = false
+  }
 }
 const accountName=computed(()=>accountProfile.value?.display_name||props.username)
 const community=computed(()=>communities.value.find(c=>c.id===communityId.value))
@@ -180,7 +200,11 @@ onMounted(load)
    <details v-if="section!=='history'&&community" class="home-readiness-details"><summary><AppIcon name="inspect"/>社区准备检查<span>查看底图、通道与设备配置</span></summary><CommunityReadiness :community-id="community.id" :api-base-url="apiBaseUrl" :access-token="accessToken"/></details>
    <section class="atlas-history">
     <header><h2>{{section==='history'?'演练记录':'最近演练'}}</h2><button v-if="section!=='history'" @click="navigate('history')">查看全部记录<AppIcon name="arrowRight" :size="18"/></button><button v-else :disabled="loading" @click="load">刷新记录<AppIcon name="refresh" :size="18"/></button></header>
-    <div v-if="section==='history'" class="atlas-history__filters"><label>搜索演练<input v-model="historySearch" type="search" placeholder="输入演练名称" /></label><label>演练状态<select v-model="historyStatus" aria-label="演练状态"><option value="all">全部状态</option><option value="ready">待开始</option><option value="running">进行中</option><option value="paused">已暂停</option><option value="ended">已结束</option></select></label><label>所属场景<select v-model="historyScene" aria-label="所属场景"><option value="">全部场景</option><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select></label><label>开始日期<input v-model="historyFrom" type="date"/></label><label>截止日期<input v-model="historyTo" type="date" :min="historyFrom||undefined"/></label><label>排序<select v-model="historySort" aria-label="排序"><option value="newest">最近创建优先</option><option value="oldest">最早创建优先</option><option value="score">得分从高到低</option></select></label><div class="history-filter-actions"><span role="status">{{ historyMatched }} / {{ historyTotal }} 条</span><button v-if="filtered" @click="clearHistoryFilters">清除筛选</button><button type="button" :disabled="!history.length||historyLoading||loading||Boolean(historyError)" @click="exportHistory">导出本页 CSV</button></div></div>
+    <div v-if="section==='history'" class="atlas-history__filters"><label>搜索演练<input v-model="historySearch" type="search" placeholder="输入演练名称" /></label><label>演练状态<select v-model="historyStatus" aria-label="演练状态"><option value="all">全部状态</option><option value="ready">待开始</option><option value="running">进行中</option><option value="paused">已暂停</option><option value="ended">已结束</option></select></label><label>所属场景<select v-model="historyScene" aria-label="所属场景"><option value="">全部场景</option><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select></label><label>开始日期<input v-model="historyFrom" type="date"/></label><label>截止日期<input v-model="historyTo" type="date" :min="historyFrom||undefined"/></label><label>排序<select v-model="historySort" aria-label="排序"><option value="newest">最近创建优先</option><option value="oldest">最早创建优先</option><option value="score">得分从高到低</option></select></label><div class="history-filter-actions"><span role="status">{{ historyMatched }} / {{ historyTotal }} 条</span><button v-if="filtered" @click="clearHistoryFilters">清除筛选</button>
+      <button type="button" :disabled="!history.length||historyLoading||loading||exporting||dateError||Boolean(historyError)"
+        :aria-busy="exporting" @click="exportHistory">{{ exporting ? '正在生成报表…' : '导出本页 PDF 分析报表' }}</button>
+    </div></div>
+    <p v-if="exportError" class="atlas-home__error" role="alert">{{ exportError }}</p>
     <p v-if="historyError" class="atlas-home__error" role="alert">{{historyError}}<button @click="load">重新读取</button></p><p v-if="dateError" role="alert">截止日期不能早于开始日期。</p>
     <div class="atlas-history__scroll" :aria-busy="historyLoading" role="region" aria-label="演练记录列表，窄屏可横向滚动" tabindex="0"><table><thead><tr><th>序号</th><th>演练场景</th><th>演练时间</th><th>参与人数</th><th>得分</th><th>关键结论</th><th>操作</th></tr></thead><tbody><tr v-for="(d,i) in visibleHistory" :key="d.id"><td>{{String((section==='history'?(historyPage-1)*20:0)+i+1).padStart(2,'0')}}</td><td><strong>{{d.name}}</strong><small class="history-scene-name">{{d.sceneName}}</small></td><td>{{date(d.created_at)}}</td><td>{{d.resident_count??'—'}} 人</td><td class="atlas-history__score">{{d.score?.total_score??'—'}}<small v-if="d.score"> 分</small></td><td>{{resultLabel(d)}}</td><td><div class="atlas-history__actions"><button v-if="d.status!=='ended'" class="atlas-history__action" type="button" @click="continueRun(d)"><span>{{d.status==='ready'?'开始演练':'继续演练'}}</span><AppIcon name="play" :size="16"/></button><button class="atlas-history__action" type="button" @click="replay(d)"><span>查看复盘</span><AppIcon name="arrowRight" :size="16"/></button></div></td></tr><tr v-if="!visibleHistory.length"><td colspan="7">{{loading||historyLoading?'正在读取演练记录…':historyTotal?'没有匹配的记录，请调整搜索词或状态。':'尚无演练记录。完成首次演练后，将在这里保留过程与证据。'}}</td></tr></tbody></table></div>
     <nav v-if="section==='history'&&historyMatched" class="history-pagination" aria-label="演练记录分页"><span>每页 20 条 · 第 {{historyPage}} / {{pageCount}} 页</span><button type="button" :disabled="historyLoading||historyPage<=1" @click="historyPage--">上一页</button><button type="button" :disabled="historyLoading||historyPage>=pageCount" @click="historyPage++">下一页</button></nav>

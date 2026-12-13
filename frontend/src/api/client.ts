@@ -96,6 +96,16 @@ export class ApiClient {
 
   get<T>(path: string, options: ApiRequestOptions = {}) { return this.request<T>(path, { ...options, method: 'GET' }) }
   post<T>(path: string, body?: unknown, options: ApiRequestOptions = {}) { return this.request<T>(path, { ...options, method: 'POST', body }) }
+  async postPdf(path: string, body: unknown, signal?: AbortSignal) {
+    const response = await this.response(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/pdf' },
+      body: JSON.stringify(body), signal,
+    })
+    if (!response.headers.get('Content-Type')?.startsWith('application/pdf')) {
+      throw new Error('未收到有效的 PDF 报表，请稍后重试。')
+    }
+    return response.blob()
+  }
   /** Authenticated POST stream; credentials use the same refresh/error path. */
   postStream(path:string, body:unknown, options:RequestInit={}) {
     const headers=new Headers(options.headers)

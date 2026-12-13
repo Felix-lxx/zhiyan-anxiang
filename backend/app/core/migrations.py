@@ -15,6 +15,16 @@ def run_schema_migrations(engine: Engine) -> None:
             "version VARCHAR(64) PRIMARY KEY, applied_at TIMESTAMP NOT NULL)"
         ))
         applied = {row[0] for row in connection.execute(text("SELECT version FROM schema_migrations"))}
+        if '20261213_knowledge_index' not in applied and inspect(connection).has_table('knowledge_chunks'):
+            columns = {c['name'] for c in inspect(connection).get_columns('knowledge_chunks')}
+            if 'token_count' not in columns:
+                connection.execute(text('ALTER TABLE knowledge_chunks ADD COLUMN token_count INTEGER'))
+            if connection.dialect.name == 'postgresql':
+                # Some original builtin IDs exceed the UUID width.
+                connection.execute(text('ALTER TABLE knowledge_documents ALTER COLUMN id TYPE VARCHAR(64)'))
+                connection.execute(text('ALTER TABLE knowledge_versions ALTER COLUMN document_id TYPE VARCHAR(64)'))
+            connection.execute(text('INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)'),
+                {'version': '20261213_knowledge_index', 'applied_at': datetime.now(UTC).isoformat()})
         if '20261113_task_kind' not in applied and inspect(connection).has_table('decision_tasks'):
             columns = {c['name'] for c in inspect(connection).get_columns('decision_tasks')}
             if 'kind' not in columns:

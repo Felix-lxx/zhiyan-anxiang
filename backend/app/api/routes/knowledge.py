@@ -1,4 +1,5 @@
 """Owned document lifecycle and published knowledge retrieval."""
+from collections import defaultdict
 from datetime import UTC, datetime
 import json
 import subprocess
@@ -10,8 +11,8 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select, or_, delete
-from sqlalchemy.orm import Session
+from sqlalchemy import case, delete, func, select, update
+from sqlalchemy.orm import Session, defer
 from sqlalchemy.exc import IntegrityError
 
 from app.api.routes.auth import AuthenticatedIdentity, get_current_identity
@@ -20,6 +21,7 @@ from app.models.knowledge import KnowledgeDocument, KnowledgeVersion, KnowledgeC
 from app.services.knowledge import (add_version, document_payload, require_community,
     require_document, retrieve, seed_knowledge)
 from app.services.knowledge_ingestion import MAX_TEXT
+from app.services.knowledge_index import active, catalog, visible, wiki_links
 
 router = APIRouter(prefix='/knowledge', tags=['knowledge'])
 _extraction_slots = BoundedSemaphore(2)
@@ -113,30 +115,73 @@ def parse_content(payload):
 
 
 @router.get('/status')
-def status(identity: AuthenticatedIdentity = Depends(get_current_identity)):
-    from app.services.knowledge_vectors import configured
+def status(identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    from app.services.knowledge_vectors import configured, index_identity
     from app.core.config import get_settings
-    return {'embedding_configured': configured(), 'embedding_provider':get_settings().knowledge_embedding_provider,
+    from app.services.knowledge_ranking import RANKING_REVISION, RRF_K
+    ready = configured()
+    model = index_identity() if ready else None
+    totals = session.execute(select(func.count(func.distinct(KnowledgeDocument.id)),
+        func.count(KnowledgeChunk.token_count),
+        func.count(case((KnowledgeVersion.embedding_model == model, 1))) if ready else 0)
+        .select_from(KnowledgeDocument).join(KnowledgeVersion).join(KnowledgeChunk)
+        .where(KnowledgeDocument.builtin.is_(True), *active(datetime.now(UTC)))).one()
+    return {'embedding_configured': ready, 'embedding_provider': get_settings().knowledge_embedding_provider,
+            'builtin_count': totals[0], 'indexed_chunks': totals[1], 'semantic_chunks': totals[2],
+            'ranking_revision': RANKING_REVISION, 'rrf_k': RRF_K,
+            'can_index_builtin': 'system_admin' in identity.role_codes,
             'max_file_bytes': 3 * 1024 * 1024,
             'formats': ['txt', 'md', 'docx', 'pdf'], 'default_method': 'keyword'}
 
 
 @router.get('/documents')
 def list_documents(community_id: str | None = None, scenario: str = 'all',
+                   topic: str = '', title: str = Query('', max_length=200),
                    page: int = Query(1, ge=1), identity: AuthenticatedIdentity = Depends(get_current_identity),
                    session: Session = Depends(get_db)):
     require_community(session, community_id, identity.username)
-    seed_knowledge(session)
-    statement = select(KnowledgeDocument).where(or_(KnowledgeDocument.builtin.is_(True),
-        KnowledgeDocument.owner == identity.username), or_(KnowledgeDocument.community_id.is_(None),
-        KnowledgeDocument.community_id == community_id))
-    if scenario != 'all':
-        statement = statement.where(KnowledgeDocument.scenario.in_(['all', scenario]))
-    from sqlalchemy import func
-    total = session.scalar(select(func.count()).select_from(statement.subquery()))
-    documents = session.scalars(statement.order_by(KnowledgeDocument.created_at.desc(), KnowledgeDocument.id)
-                                 .offset((page - 1) * 30).limit(30))
-    return {'items': [document_payload(session, d) for d in documents], 'total': total, 'page': page}
+    # A fresh isolated API may not have run the startup seeder yet.
+    if not session.scalar(select(KnowledgeDocument.id).where(KnowledgeDocument.builtin.is_(True)).limit(1)):
+        seed_knowledge(session)
+    statement = select(KnowledgeDocument).where(*visible(identity.username, community_id, scenario))
+    if title.strip():
+        statement = statement.where(KnowledgeDocument.title.icontains(title.strip(), autoescape=True))
+    items = catalog()
+    topics = defaultdict(int)
+    for key in session.scalars(statement.with_only_columns(KnowledgeDocument.id).where(KnowledgeDocument.builtin.is_(True))):
+        topics[items.get(key, {}).get('topic', '其他资料')] += 1
+    private_count = session.scalar(statement.with_only_columns(func.count(KnowledgeDocument.id))
+        .where(KnowledgeDocument.builtin.is_(False)))
+    if private_count:
+        topics['我的资料'] = private_count
+    if topic == '其他资料':
+        statement = statement.where(KnowledgeDocument.builtin.is_(True), KnowledgeDocument.id.not_in(items.keys()))
+    elif topic == '我的资料':
+        statement = statement.where(KnowledgeDocument.builtin.is_(False))
+    elif topic:
+        statement = statement.where(KnowledgeDocument.id.in_([k for k, v in items.items() if v['topic'] == topic]))
+    documents = list(session.scalars(statement.order_by(KnowledgeDocument.builtin,
+        case((KnowledgeDocument.category == 'official_summary', 0), else_=1),
+        KnowledgeDocument.created_at.desc(), KnowledgeDocument.id).offset((page - 1) * 30).limit(30)))
+    versions = defaultdict(list)
+    for version in session.scalars(select(KnowledgeVersion).options(defer(KnowledgeVersion.pages))
+            .where(KnowledgeVersion.document_id.in_([d.id for d in documents])).order_by(KnowledgeVersion.number.desc())):
+        versions[version.document_id].append(version)
+    return {'items': [document_payload(session, d, versions=versions[d.id]) for d in documents],
+            'topics': dict(sorted(topics.items())), 'total': topics.get(topic, 0) if topic else sum(topics.values()), 'page': page}
+
+
+@router.get('/documents/{document_id}/wiki')
+def wiki(document_id: str, version_id: str, community_id: str | None = None,
+         scenario: Literal['all', 'kitchen_fire', 'charging_shed'] = 'all',
+         identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    require_community(session, community_id, identity.username)
+    document = require_document(session, document_id, identity.username)
+    version = session.scalar(select(KnowledgeVersion.id).where(KnowledgeVersion.id == version_id,
+        KnowledgeVersion.document_id == document.id))
+    if not version:
+        raise HTTPException(404, '未找到该资料版本。')
+    return wiki_links(session, document, version, identity.username, community_id, scenario)
 
 
 @router.get('/documents/{document_id}')
@@ -190,7 +235,6 @@ def remove_draft(document_id: str, identity: AuthenticatedIdentity = Depends(get
     session.execute(delete(KnowledgeChunk).where(KnowledgeChunk.version_id.in_(ids)))
     session.execute(delete(KnowledgeVersion).where(KnowledgeVersion.document_id == document_id))
     session.execute(delete(KnowledgeExperience).where(KnowledgeExperience.document_id == document_id))
-    from sqlalchemy import update
     from app.models.training import DrillArchive
     session.execute(update(DrillArchive).where(DrillArchive.experience_document_id == document_id)
                     .values(experience_document_id=None))
@@ -255,7 +299,7 @@ def index(document_id: str, identity: AuthenticatedIdentity = Depends(get_curren
     document = require_document(session, document_id, identity.username)
     if document.builtin and 'system_admin' not in identity.role_codes:
         raise HTTPException(403, '内置资料的语义索引由管理员维护。')
-    from app.services.knowledge_vectors import configured, embed, index_identity
+    from app.services.knowledge_vectors import configured, embed, index_identity, stored_vector
     if not configured():
         raise HTTPException(409, '请先配置独立的 Embedding 服务；聊天模型不等同于向量模型。')
     version = session.scalar(select(KnowledgeVersion).where(KnowledgeVersion.document_id == document_id,
@@ -264,8 +308,8 @@ def index(document_id: str, identity: AuthenticatedIdentity = Depends(get_curren
         raise HTTPException(409, '请先发布有效资料。')
     if version.valid_until and version.valid_until.replace(tzinfo=version.valid_until.tzinfo or UTC) <= datetime.now(UTC):
         raise HTTPException(409, '资料已过期，请修订有效期后重建索引。')
-    chunk_data = [(c.id, c.content) for c in session.scalars(select(KnowledgeChunk).where(KnowledgeChunk.version_id == version.id)
-                                                           .order_by(KnowledgeChunk.ordinal))]
+    chunk_data = session.execute(select(KnowledgeChunk.id, KnowledgeChunk.content)
+        .where(KnowledgeChunk.version_id == version.id).order_by(KnowledgeChunk.ordinal)).all()
     version_id = version.id
     model_identity=index_identity()
     from app.core.config import get_settings
@@ -288,8 +332,10 @@ def index(document_id: str, identity: AuthenticatedIdentity = Depends(get_curren
         raise HTTPException(409, '资料版本已经变化，请重新索引。')
     if index_identity()!=model_identity:
         raise HTTPException(409,'向量模型已变化，未覆盖原索引，请重新建立。')
-    for (chunk_id, _), vector in zip(chunk_data, vectors):
-        session.get(KnowledgeChunk, chunk_id).vector = vector
+    if len(vectors) != len(chunk_data) or len({len(vector) for vector in vectors}) != 1:
+        raise HTTPException(502, '索引数量或维度不一致，旧索引保持可用。')
+    session.execute(update(KnowledgeChunk), [
+        {'id': chunk_id, 'vector': stored_vector(vector)} for (chunk_id, _), vector in zip(chunk_data, vectors)])
     version.embedding_model = model_identity
     session.commit()
     return {'indexed_chunks': len(vectors), 'model': version.embedding_model}

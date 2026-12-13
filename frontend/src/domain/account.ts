@@ -3,6 +3,10 @@ export interface AccountProfile {
   role: string
   display_name: string
   organization: string
+  job_title: string
+  duty_area: string
+  duty_shift: '' | '白班' | '夜班' | '轮班' | '机动值班'
+  drill_role: '' | '演练总控/导演' | '应急指挥人员' | '物业/网格员' | '居民代表'
   default_community_id: string | null
   text_size: 'comfortable' | 'large'
   reduced_motion: boolean

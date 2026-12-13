@@ -8,7 +8,7 @@ from app.core.database import Base
 
 class KnowledgeDocument(Base):
     __tablename__ = 'knowledge_documents'
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: str(uuid4()))
     owner: Mapped[str | None] = mapped_column(String(64), index=True)
     community_id: Mapped[str | None] = mapped_column(ForeignKey('communities.id'), index=True)
     title: Mapped[str] = mapped_column(String(200))
@@ -50,7 +50,23 @@ class KnowledgeChunk(Base):
     anchor: Mapped[str] = mapped_column(String(200))
     content: Mapped[str] = mapped_column(Text)
     content_hash: Mapped[str] = mapped_column(String(64))
-    vector: Mapped[list | None] = mapped_column(JSON)
+    # NULL marks a legacy chunk whose inverted index still needs backfill.
+    token_count: Mapped[int | None] = mapped_column(Integer)
+    vector: Mapped[list | dict | None] = mapped_column(JSON)
+
+
+class KnowledgeTerm(Base):
+    __tablename__ = 'knowledge_terms'
+    term: Mapped[str] = mapped_column(String(64), primary_key=True)
+    chunk_id: Mapped[str] = mapped_column(ForeignKey('knowledge_chunks.id', ondelete='CASCADE'),
+                                         primary_key=True, index=True)
+    frequency: Mapped[int] = mapped_column(Integer)
+
+
+class WikiReference(Base):
+    __tablename__ = 'knowledge_wiki_references'
+    version_id: Mapped[str] = mapped_column(ForeignKey('knowledge_versions.id', ondelete='CASCADE'), primary_key=True)
+    target_title: Mapped[str] = mapped_column(String(200), primary_key=True, index=True)
 
 
 class KnowledgeRetrieval(Base):

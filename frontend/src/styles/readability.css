@@ -50,10 +50,10 @@ html .atlas-preparation .scene-live-preview>footer>p { grid-column:1/-1; justify
 html .atlas-preparation .scene-live-preview :is(header small,header span,footer small,footer p,.scene-live-preview__notice) { font-size:var(--ui-meta-size); line-height:1.6; }
 html .atlas-preparation__bar>button span { font-size:var(--ui-meta-size); }
 html .atlas-preparation .scene-live-preview footer strong { font-size:var(--ui-label-size); }
-html .atlas-preparation__workspace { grid-template-columns:160px minmax(0,1fr) minmax(310px,28%); }
+html .atlas-preparation__workspace { grid-template-columns:clamp(calc(10 * var(--ui-body-size) + 92px),15vw,300px) minmax(0,1fr) clamp(328px,23.5vw,428px); }
 html .atlas-preparation__heading { flex-wrap:wrap; }
 html .atlas-preparation__workspace>* { min-width:0; }
-html .atlas-preparation__steps>button { flex:none; min-height:94px; }
+html .atlas-preparation__steps>button { flex:none; min-height:44px; }
 
 /* Replay uses a normal-flow tool row instead of floating over the model. */
 html .operations-center .atlas-replay__heading { flex-wrap:wrap; flex-shrink:0; }

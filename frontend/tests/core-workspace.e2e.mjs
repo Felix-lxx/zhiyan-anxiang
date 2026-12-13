@@ -73,9 +73,11 @@ try{
   await page.getByRole('button',{name:'发布检查',exact:true}).click()
   if(width===390){
     const inspector=page.getByRole('complementary',{name:'当前配置参数',exact:true})
+    await page.waitForFunction(()=>document.querySelector('.atlas-preparation__inspector').getBoundingClientRect().top<innerHeight/2)
     const bounds=await inspector.boundingBox();assert.ok(bounds.y>=0&&bounds.y<height/2,'The chosen preparation step must be visible')
     await page.getByRole('button',{name:'返回三维预览',exact:true}).click()
     const preview=page.getByLabel('三维场景预览',{exact:true})
+    await page.waitForFunction(()=>document.querySelector('.atlas-preparation__canvas').getBoundingClientRect().top>=0)
     const previewBounds=await preview.boundingBox();assert.ok(previewBounds.y>=0&&previewBounds.y<height/2)
     await page.getByRole('button',{name:'发布检查',exact:true}).click()
   }

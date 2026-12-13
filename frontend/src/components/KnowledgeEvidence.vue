@@ -13,7 +13,7 @@ const category = (value: string) => ({ official_summary: '官方资料摘要', p
     <p v-if="result.retrieved_at">检索时刻：{{new Date(result.retrieved_at).toLocaleString('zh-CN')}}。以下保留当时命中的版本。</p>
     <details v-for="hit in result.hits" :key="hit.chunk_id" :data-knowledge-chunk="hit.chunk_id">
       <summary>[{{hit.id}}] {{hit.title}} <span>V{{hit.version}} · {{category(hit.category)}}</span></summary>
-      <p>{{hit.publisher}} · {{hit.anchor}}</p><KnowledgeMatch v-if="hit.match" :value="hit.match"/><blockquote>{{hit.content}}</blockquote>
+      <p>{{hit.publisher}} · {{hit.anchor}}</p><KnowledgeMatch v-if="hit.match" :value="hit.match"/><blockquote>{{hit.content.replace(/^#{1,6} +/,'')}}</blockquote>
       <KnowledgeObservation v-if="hit.experience" :source="hit.experience" compact/>
       <KnowledgeApplicability v-if="hit.applicability" :value="hit.applicability"/>
       <button type="button" @click="emit('open',{documentId:hit.document_id,versionId:hit.version_id,chunkId:hit.chunk_id})">定位这份资料的引用片段</button>

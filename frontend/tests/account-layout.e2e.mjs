@@ -44,6 +44,10 @@ try {
   await page.getByRole('button', { name: '打开个人中心', exact: true }).click()
   await page.locator('#profile-name').fill('安巷社区演练负责人')
   await page.locator('#profile-organization').fill('安巷社区物业服务中心')
+  await page.locator('#profile-job').fill('社区安全员')
+  await page.locator('#profile-area').fill('南区 1 至 3 号楼')
+  await page.locator('#profile-shift').selectOption('夜班')
+  await page.locator('#profile-drill-role').selectOption('物业/网格员')
   await page.getByRole('button', { name: '阅读与操作偏好', exact: true }).click()
   await page.locator('#profile-community').selectOption(demo.community.id)
   await page.getByLabel('大字 · 正文 18 像素', { exact: true }).check()
@@ -65,6 +69,20 @@ try {
   await page.getByRole('button', { name: '登录与安全', exact: true }).click()
   await inspect('account-security', [1440, 390])
   await page.getByRole('button', { name: '个人资料', exact: true }).click()
+  assert.deepEqual(await page.locator('.account-fields :is(input,select)').evaluateAll(items=>items.map(i=>i.value)),
+    ['安巷社区演练负责人','安巷社区物业服务中心','社区安全员','南区 1 至 3 号楼','夜班','物业/网格员'])
+  await inspect('profile')
+  const allReviews = page.getByRole('button', { name: '筛选全部复盘记录', exact: true })
+  assert.ok(await allReviews.evaluate(button => {
+    const style = getComputedStyle(button)
+    const primary = getComputedStyle(document.querySelector('.account-save .primary-button'))
+    return style.backgroundColor === primary.backgroundColor && style.color === 'rgb(255, 255, 255)' &&
+      getComputedStyle(button.querySelector('svg')).color === style.color && style.textDecorationLine === 'none'
+  }))
+  await allReviews.click()
+  await page.locator('.atlas-history__filters').waitFor()
+  await page.getByRole('button', { name: '打开个人中心', exact: true }).click()
+  await page.locator('#profile-name').waitFor()
   checks.push('Profile saves to API, refresh restores preferences, failed save retains input without false persistence')
   await page.locator('#profile-organization').fill('未保存修改')
   page.once('dialog', dialog => dialog.dismiss())
@@ -94,8 +112,8 @@ try {
 } finally {
   if (initial && token) {
     const current = await api('/account/profile')
-    const { display_name, organization, text_size, reduced_motion, default_community_id } = initial
-    await api('/account/profile', 'PATCH', { display_name, organization, text_size, reduced_motion, default_community_id, revision: current.revision })
+    const { display_name, organization, job_title, duty_area, duty_shift, drill_role, text_size, reduced_motion, default_community_id } = initial
+    await api('/account/profile', 'PATCH', { display_name, organization, job_title, duty_area, duty_shift, drill_role, text_size, reduced_motion, default_community_id, revision: current.revision })
   }
   await browser.close()
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { gsap } from 'gsap'
 import type { ConfigurationIssue, ConfigurationValidation } from '../domain/validation'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import type { Community, MapObjectSummary, Scene, SceneTemplate } from '../domain/models'
@@ -87,15 +88,38 @@ function openPreparationStep(index: number) {
   const change = () => {
     preparationStep.value = index; activeStep.value = index === 4 ? 'publish' : index === 3 ? 'decisions' : 'parameters'
     if(index === 4) void validateCurrent()
-    if(window.matchMedia('(max-width:650px)').matches)void revealPreparationArea('inspector')
+    if(window.matchMedia('(max-width:800px)').matches)void revealPreparationArea('inspector')
   }
   if(index >= 3) guardUnsaved(change); else change()
 }
 const inspectorPanel=ref<HTMLElement|null>(null), previewPanel=ref<HTMLElement|null>(null)
+const stepsPanel = ref<HTMLElement | null>(null)
+const reduceMotion = () => document.documentElement.dataset.reduceMotion === 'true' ||
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+let stepMotion: gsap.core.Timeline | undefined
+watch(preparationStep, async (step, previous) => {
+  const nav = stepsPanel.value
+  // Measure before Vue moves the highlight, even mid-transition on a second click.
+  const origin = nav?.querySelector('.atlas-preparation__marker')?.getBoundingClientRect()
+  stepMotion?.revert()
+  stepMotion = undefined
+  if (inspectorPanel.value) inspectorPanel.value.scrollTop = 0
+  if (!nav || !origin || reduceMotion()) return
+  await nextTick()
+  const marker = nav.querySelector<HTMLElement>('.atlas-preparation__marker')
+  if (preparationStep.value !== step || !marker?.isConnected || !inspectorPanel.value) return
+  const target = marker.getBoundingClientRect()
+  stepMotion = gsap.timeline({ onComplete: () => { stepMotion = undefined } })
+    .fromTo(marker, { x: origin.left - target.left, y: origin.top - target.top },
+      { x: 0, y: 0, duration: .36, ease: 'power3.out', clearProps: 'transform' }, 0)
+    .fromTo(inspectorPanel.value, { y: step > previous ? 10 : -10, opacity: .35 },
+      { y: 0, opacity: 1, duration: .26, ease: 'power2.out', clearProps: 'transform,opacity' }, 0)
+})
+onBeforeUnmount(() => stepMotion?.revert())
 async function revealPreparationArea(area:'inspector'|'preview'){
   await nextTick()
   const target=area==='inspector'?inspectorPanel.value:previewPanel.value
-  target?.focus({preventScroll:true});target?.scrollIntoView({block:'start',behavior:'instant'})
+  target?.focus({preventScroll:true});target?.scrollIntoView({block:'start',behavior:reduceMotion()?'instant':'smooth'})
 }
 function openMapEditor() { guardUnsaved(() => { void router.push({name:'map', params:{communityId: props.community.id}}) }) }
 const preview = ref<Preview | null>(null)
@@ -341,7 +365,15 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
     <p v-if="error" class="message message--error" role="alert">{{error}}</p><p v-if="notice" class="atlas-preparation__notice" role="status">{{notice}}</p>
     <section v-if="!activeScene" class="atlas-scene-empty"><h2>{{isLoading?'正在读取场景…':'创建演练场景'}}</h2><form v-if="!isLoading" @submit.prevent="createScene"><ScenarioCasePicker v-model="selectedTemplateId" :templates="templates"/><label for="scenario-name">场景名称<input id="scenario-name" v-model="name" required minlength="2" maxlength="120" placeholder="例如：安巷社区消防演练"/></label><button class="primary-button" :disabled="isSaving || !selectedTemplate?.capabilities.can_create || !canCreateOnMap">{{isSaving?'正在创建…':'创建场景草稿'}}</button><button type="button" class="secondary-button" @click="openMapEditor">编辑社区底图</button><button v-if="scenes.length" type="button" class="secondary-button" @click="selectScene(scenes[0]!)">返回已有场景</button><p v-if="!canCreateOnMap">请先在社区底图添加{{selectedTemplate?.code==='kitchen_fire'?'住宅楼':'充电棚'}}。</p></form></section>
     <section v-else class="atlas-preparation__workspace">
-      <nav class="atlas-preparation__steps" aria-label="场景配置步骤"><button v-for="(step,i) in preparationSteps" :key="step[0]" :aria-current="preparationStep===i?'step':undefined" @click="openPreparationStep(i)"><b>{{i+1}}</b><span><strong>{{step[0]}}</strong><small>{{step[1]}}</small></span></button><label>当前场景<select :value="selectedSceneId" @change="selectScene(scenes.find(s=>s.id===($event.target as HTMLSelectElement).value)!)"><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select></label><button type="button" class="atlas-preparation__new-scene" @click="startNewScene"><AppIcon name="plus" :size="18"/>新建场景</button></nav>
+      <nav ref="stepsPanel" class="atlas-preparation__steps" aria-label="场景配置步骤">
+        <button v-for="(step,i) in preparationSteps" :key="step[0]" type="button" class="atlas-preparation__step"
+          :aria-current="preparationStep===i?'step':undefined" @click="openPreparationStep(i)">
+          <i v-if="preparationStep===i" class="atlas-preparation__marker" aria-hidden="true"></i>
+          <b>{{i+1}}</b><span><strong>{{step[0]}}</strong><small>{{step[1]}}</small></span>
+        </button>
+        <label>当前场景<select :value="selectedSceneId" @change="selectScene(scenes.find(s=>s.id===($event.target as HTMLSelectElement).value)!)"><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select></label>
+        <button type="button" class="atlas-preparation__new-scene" @click="startNewScene"><AppIcon name="plus" :size="18"/>新建场景</button>
+      </nav>
       <div ref="previewPanel" class="atlas-preparation__canvas" tabindex="-1" aria-label="三维场景预览">
         <SceneLivePreview :simulation="preview?.simulation ?? null" :loading="isPreviewing || loadingFireSources" :error="previewError" :minute="previewMinute" :draft="previewIsDraft" :fire-level="preview?.fire_level" :smoke-level="preview?.smoke_level" :risk-level="preview?.risk_level" :fire-source-selection="fireSourceSelection" :selected-source-name="selectedSourceName" :room-selection="isKitchen && preparationStep===2 && !isSaving" @fire-source-pick="selectFireSource" @fire-room-pick="selectFireRoom"/>
         <div class="atlas-preparation__preview-time"><AppIcon name="clock" :size="17"/><label for="preview-minute">推演时刻 {{previewMinute}} 分钟</label><input id="preview-minute" v-model.number="previewMinute" type="range" min="0" max="10" @input="handlePreviewMinuteChange"/><button :disabled="isPreviewing" aria-label="重新计算预览" @click="loadPreview(activeScene.id)"><AppIcon name="refresh" :size="17"/></button></div>
@@ -354,7 +386,13 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
        <template v-else-if="preparationStep===0"><h2>社区底图</h2><p>楼栋、道路、消防设施与集合点</p><div class="atlas-property-group"><h3>当前社区</h3><strong>{{community.name}}</strong><p>{{community.address || '尚未填写地址'}}</p><button class="primary-button" @click="openMapEditor">打开地图编辑器</button></div><div class="atlas-property-group"><h3>场景关联</h3><p>保存后的社区坐标和路网进入当前三维预览；发布时冻结为运行版本。</p><button class="secondary-button" @click="toggleComparison(activeScene)">方案对比</button><TrainingComparison v-if="comparisonScene" :key="comparisonScene.id" :api-base-url="apiBaseUrl" :access-token="accessToken" :scene-id="comparisonScene.id" :scene-name="comparisonScene.name" @close="comparisonSceneId=''" @open-drill="id=>emit('openDrill',activeScene!.id,id)"/></div></template>
        <form v-else-if="preparationStep===1 || preparationStep===2" class="atlas-properties" @submit.prevent="saveParameters" @input="handleParameterChange" @change="handleParameterChange"><h2>{{preparationStep===1?'人员与南侧通道':'火源与烟气'}}</h2><p>{{preparationStep===1?'配置居民规模、楼梯容量与疏散条件':'配置起火点、时刻和环境条件'}}</p>
         <p v-if="isKitchen && preparationStep===1">厨房案例使用一栋住宅的示例户型，每层最多 8 人；当前容量 {{sourceFloors*8}} 人。</p>
-        <div v-if="preparationStep===1" class="atlas-property-group"><h3>基本信息</h3><label for="resident-count">参演居民数 <span>人</span></label><input id="resident-count" v-model.number="parameterForm.resident_count" type="number" min="1" max="1000" required/><label for="stair-width">楼梯净宽 <span>米</span></label><input id="stair-width" v-model.number="parameterForm.stair_width" type="number" min=".6" max="3" step=".1" required/><label for="south-lane-status">当前通道状态</label><select id="south-lane-status" v-model="parameterForm.south_lane_status"><option value="open">畅通</option><option value="restricted">受限</option><option value="blocked">阻断</option></select><label for="hydrant-status">东侧消火栓</label><select id="hydrant-status" v-model="parameterForm.hydrant_status"><option value="available">可用</option><option value="faulty">故障待替代</option></select></div>
+        <div v-if="preparationStep===1" class="atlas-property-group preparation-basics">
+          <h3>基本信息</h3>
+          <div><label for="resident-count">参演居民数 <span>人</span></label><input id="resident-count" v-model.number="parameterForm.resident_count" type="number" min="1" max="1000" required/></div>
+          <div><label for="stair-width">楼梯净宽 <span>米</span></label><input id="stair-width" v-model.number="parameterForm.stair_width" type="number" min=".6" max="3" step=".1" required/></div>
+          <div><label for="south-lane-status">当前通道状态</label><select id="south-lane-status" v-model="parameterForm.south_lane_status"><option value="open">畅通</option><option value="restricted">受限</option><option value="blocked">阻断</option></select></div>
+          <div><label for="hydrant-status">东侧消火栓</label><select id="hydrant-status" v-model="parameterForm.hydrant_status"><option value="available">可用</option><option value="faulty">故障待替代</option></select></div>
+        </div>
         <div v-else class="atlas-property-group">
           <h3>起火位置</h3>
           <label for="fire-source">{{isKitchen?'起火住宅楼':'充电棚对象'}}</label>

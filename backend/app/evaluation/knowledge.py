@@ -38,23 +38,8 @@ def evaluate(case_paths=None, *, semantic=False):
             seed_knowledge(session)
             model_identity = None
             if semantic:
-                from app.core.config import get_settings
-                from app.services import knowledge_vectors
-                from app.services.local_knowledge_vectors import passage_text
-                from app.models.knowledge import KnowledgeChunk, KnowledgeVersion, KnowledgeDocument
-                if get_settings().knowledge_embedding_provider != 'local' or not knowledge_vectors.configured():
-                    raise ValueError('混合评估要求已准备的本地中文模型，不自动下载或调用收费向量服务。')
-                model_identity = knowledge_vectors.index_identity()
-                rows = list(session.execute(select(KnowledgeChunk, KnowledgeVersion, KnowledgeDocument).join(
-                    KnowledgeVersion, KnowledgeChunk.version_id == KnowledgeVersion.id).join(
-                    KnowledgeDocument, KnowledgeVersion.document_id == KnowledgeDocument.id).where(
-                    KnowledgeVersion.status == 'published', KnowledgeDocument.builtin.is_(True))))
-                for start in range(0, len(rows), 16):
-                    batch = rows[start:start + 16]
-                    vectors = knowledge_vectors.embed([passage_text(doc.title, chunk.content) for chunk, _, doc in batch])
-                    for (chunk, version, _), vector in zip(batch, vectors):
-                        chunk.vector, version.embedding_model = vector, model_identity
-                session.flush()
+                from app.maintenance.index_builtin_knowledge import index_builtins
+                model_identity = index_builtins(session)['model']
             for case in cases:
                 start = perf_counter()
                 response = retrieve(session, 'retrieval-evaluation', case['query'], scenario=case['scenario'], semantic=semantic)

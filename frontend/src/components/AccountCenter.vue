@@ -55,9 +55,12 @@ async function load() {
 async function save() {
   if (!draft.value || saving.value) return
   saving.value = true; error.value = ''; notice.value = ''; conflict.value = false
-  const { display_name, organization, default_community_id, text_size, reduced_motion, revision } = draft.value
+  const { display_name, organization, job_title, duty_area, duty_shift, drill_role, default_community_id, text_size, reduced_motion, revision } = draft.value
   try {
-    const result = await api.patch<AccountProfile>('/account/profile', { display_name, organization, default_community_id, text_size, reduced_motion, revision })
+    const result = await api.patch<AccountProfile>('/account/profile', {
+      display_name, organization, job_title, duty_area, duty_shift, drill_role,
+      default_community_id, text_size, reduced_motion, revision,
+    })
     profile.value = result; draft.value = { ...result }; applyAccountProfile(result)
     notice.value = '资料与阅读设置已保存，刷新或再次登录后仍然生效。'
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '保存失败，输入已保留，请重试。'; conflict.value = cause instanceof ApiError && cause.status === 409 }
@@ -87,7 +90,22 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
         <form v-show="accountTab !== 'security'" class="account-form" @submit.prevent="save">
         <section v-show="accountTab === 'profile'" class="account-section" aria-labelledby="identity-title"><header><AppIcon name="person" /><h2 id="identity-title">工作资料</h2></header>
           <dl class="account-identity"><div><dt>登录账号</dt><dd>{{ profile.username }}</dd></div><div><dt>当前身份</dt><dd>{{ profile.role }}</dd></div></dl>
-          <div class="account-fields"><label for="profile-name">显示名称<input id="profile-name" v-model="draft.display_name" :disabled="saving" required maxlength="64" autocomplete="nickname" placeholder="请输入工作中使用的名称" /></label><label for="profile-organization">所属单位 <span>选填</span><input id="profile-organization" v-model="draft.organization" :disabled="saving" maxlength="100" autocomplete="organization" placeholder="例如：安巷社区物业服务中心" /></label></div>
+          <div class="account-fields">
+            <label for="profile-name">显示名称<input id="profile-name" v-model="draft.display_name" :disabled="saving" required maxlength="64" autocomplete="nickname" placeholder="请输入工作中使用的名称" /></label>
+            <label for="profile-organization">所属单位 <span>选填</span><input id="profile-organization" v-model="draft.organization" :disabled="saving" maxlength="100" autocomplete="organization" placeholder="例如：安巷社区物业服务中心" /></label>
+            <label for="profile-job">工作岗位 <span>选填</span><input id="profile-job" v-model="draft.job_title" :disabled="saving" maxlength="64" autocomplete="organization-title" placeholder="例如：社区安全员" /></label>
+            <label for="profile-area">负责片区 <span>选填</span><input id="profile-area" v-model="draft.duty_area" :disabled="saving" maxlength="100" placeholder="例如：南区 1 至 3 号楼" /></label>
+            <label for="profile-shift">值班班次 <span>选填</span>
+              <select id="profile-shift" v-model="draft.duty_shift" :disabled="saving">
+                <option value="">请选择班次</option><option>白班</option><option>夜班</option><option>轮班</option><option>机动值班</option>
+              </select>
+            </label>
+            <label for="profile-drill-role">常用参演角色 <span>选填</span>
+              <select id="profile-drill-role" v-model="draft.drill_role" :disabled="saving">
+                <option value="">请选择参演角色</option><option>演练总控/导演</option><option>应急指挥人员</option><option>物业/网格员</option><option>居民代表</option>
+              </select>
+            </label>
+          </div>
         </section>
         <section v-show="accountTab === 'preferences'" class="account-section" aria-labelledby="preferences-title"><header><AppIcon name="settings" /><h2 id="preferences-title">工作与阅读设置</h2></header>
           <label class="account-preference-community" for="profile-community">默认打开的社区<select id="profile-community" v-model="draft.default_community_id" :disabled="saving"><option :value="null">按最近更新选择</option><option v-for="item in communities" :key="item.id" :value="item.id">{{ item.name }}</option></select><small>下次进入演练首页时生效，不改变正在运行的场次。</small></label>
@@ -140,7 +158,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
             <ol><li v-for="run in activity.recent.slice(0, 4)" :key="run.id"><div><strong>{{ run.name }}</strong><span>{{ run.community_name }} · {{ statusNames[run.status] ?? run.status }}</span><time>{{ date(run.created_at) }}</time></div><button type="button" @click="openRun(run)">{{ run.status === 'ended' ? '查看复盘' : '进入演练' }}<AppIcon name="arrowRight" :size="16" /></button></li></ol>
             <p v-if="!activity.recent.length">还没有演练记录。先在「场景准备」配置社区，再开始第一场训练。</p>
           </template><p v-else-if="!activityError" role="status">正在读取演练记录…</p>
-          <button type="button" class="account-history-link" @click="router.push({ name: 'projects', query: { section: 'history' } })">筛选全部复盘记录<AppIcon name="arrowRight" :size="18" /></button>
+          <button type="button" class="primary-button account-history-link" @click="router.push({ name: 'projects', query: { section: 'history' } })">筛选全部复盘记录<AppIcon name="arrowRight" :size="18" /></button>
         </section>
       </div>
     </div>
@@ -152,7 +170,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 .account-tabs{display:flex;gap:8px;overflow-x:auto;padding:16px 0;border-bottom:1px solid var(--border-default)}.account-tabs button{flex:none;padding:10px 16px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--text-secondary)}.account-tabs button[aria-current=page]{background:var(--color-brand-100);color:var(--action-primary);font-weight:700}.account-layout[data-tab=preferences]{grid-template-columns:minmax(0,1fr);grid-template-areas:'form'}.account-layout[data-tab=security]{grid-template-columns:minmax(0,1fr);grid-template-areas:'security'}
 .account-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--space-6);padding-bottom:var(--space-6);border-bottom:1px solid var(--border-default)}
 .account-heading h1{font:700 32px/1.4 var(--atlas-display);margin:0}.account-heading p{margin:8px 0 0;color:var(--text-secondary)}
-.account-layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-areas:"form activity" "security security";column-gap:var(--space-10);row-gap:0;align-items:start}.account-primary{display:contents}.account-form{grid-area:form}.account-side{grid-area:activity}.account-security{grid-area:security}.account-form,.account-side,.account-security{min-width:0}.account-section{padding:var(--space-6) 0;border-bottom:1px solid var(--border-default)}
+.account-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"form activity" "security security";column-gap:var(--space-10);row-gap:0;align-items:start}.account-primary{display:contents}.account-form{grid-area:form}.account-side{grid-area:activity}.account-security{grid-area:security}.account-form,.account-side,.account-security{min-width:0}.account-section{padding:var(--space-6) 0;border-bottom:1px solid var(--border-default)}
+.account-layout[data-tab=profile] .account-section>header { min-height:44px; }
+.account-layout[data-tab=profile] .account-form .account-fields :is(input,select) { min-height:54px; font-size:max(17px,var(--ui-body-size)); font-weight:500; }
+.account-fields label { min-width:0; }
 .account-section>header{display:flex;align-items:center;gap:12px;margin-bottom:20px}.account-section h2{font-size:21px;margin:0}.account-section>header>button{margin-left:auto}.account-section>header>div{min-width:0}.account-section>header>div>p{margin:3px 0 0;color:var(--text-secondary)}
 .account-identity{display:flex;flex-wrap:wrap;gap:16px 32px;margin:0 0 24px}.account-identity>div{display:flex;gap:12px}.account-identity dt{color:var(--text-secondary)}.account-identity dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .account-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.account-form label{display:block;font-weight:600}.account-form label>span:not(.account-toggle span){font-weight:400;color:var(--text-secondary)}
@@ -163,10 +184,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 .account-form .account-toggle{display:flex;align-items:flex-start;gap:12px}.account-toggle>input{margin-top:4px!important}
 .account-save{display:grid;grid-template-columns:max-content max-content;align-items:center;justify-content:start;gap:12px;padding:24px 0}.account-save>span{grid-column:1/-1;color:var(--text-secondary);font-size:var(--ui-meta-size)}.account-save :is(.primary-button,.secondary-button){width:auto;height:44px;min-height:44px;margin:0;padding:0 16px;line-height:1;white-space:nowrap}
 .account-center button{min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font:inherit;cursor:pointer}.account-center button:disabled{cursor:not-allowed;opacity:.55}
-.account-section>header>button,.account-activity li button,.account-history-link{background:transparent;color:var(--action-primary);border:0;padding:8px 0}.account-section>header>button{min-width:44px}
+.account-section>header>button,.account-activity li button{background:transparent;color:var(--action-primary);border:0;padding:8px 0}.account-section>header>button{min-width:44px}
 .account-summary{margin:0 0 12px;color:var(--text-secondary)}.account-activity ol{list-style:none;margin:0;padding:0}.account-activity li{display:flex;align-items:center;gap:16px;padding:16px 0;border-top:1px solid var(--border-default)}
 .account-activity li>div{flex:1;min-width:0}.account-activity li strong,.account-activity li span,.account-activity li time{display:block;overflow-wrap:anywhere}.account-activity li span,.account-activity time{color:var(--text-secondary);font-size:var(--ui-meta-size)}.account-activity li button{flex-shrink:0}
-.account-history-link{margin-top:16px;text-decoration:underline;text-underline-offset:4px}
+.account-center .account-history-link{margin-top:16px;padding:0 16px;font-weight:600;line-height:1}
 .account-security{container-type:inline-size}
 .account-security-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-6)}
 .account-security-overview{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:start;gap:var(--space-8)}
@@ -195,7 +216,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 @container(max-width:800px){.account-security-overview{grid-template-columns:1fr;gap:var(--space-4)}.account-session-list{grid-template-columns:1fr}}
 @container(max-width:420px){.account-session-list li{grid-template-columns:minmax(0,1fr) auto}.account-session-list li>button{grid-column:1/-1;justify-self:start;padding-left:0}.account-session-actions{justify-content:stretch}.account-logout{width:100%}}
 .account-message,.account-notice{padding:16px 20px;margin:20px 0;background:var(--color-danger-soft);color:var(--status-danger);border-radius:var(--radius-sm)}.account-message p{margin:0}.account-notice{background:var(--color-success-soft);color:var(--status-success)}
-@media(max-width:1150px){.account-layout{column-gap:24px;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}.account-security-grid{gap:24px}.account-fields{grid-template-columns:1fr}}
+@media(max-width:1150px){.account-layout{column-gap:24px}.account-security-grid{gap:24px}.account-fields{grid-template-columns:1fr}}
 @media(max-width:820px){.account-layout{grid-template-columns:1fr;grid-template-areas:"form" "security" "activity"}.account-security-grid{grid-template-columns:1fr}.account-center{padding:24px 16px}.account-heading{align-items:flex-start;flex-wrap:wrap}.account-activity li{flex-wrap:wrap}.account-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:540px){.account-fields,.account-role-summary{grid-template-columns:1fr}.account-identity{display:grid;gap:12px}.account-save{grid-template-columns:repeat(2,minmax(0,1fr))}.account-save button{width:100%}.account-heading h1{font-size:28px}.account-session-list li{grid-template-columns:minmax(0,1fr) auto}.account-session-list li>button{grid-column:1/-1;justify-self:start;padding-left:0}}
 .account-layout[data-tab=preferences] .account-section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"heading heading" "community reading" "motion reading";gap:24px 40px;align-items:start}
