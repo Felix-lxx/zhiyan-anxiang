@@ -28,7 +28,7 @@ export function stairHeight(surface: StairSurface, x: number, z: number, referen
   return Math.abs(height-reference)<=.55?height:undefined
 }
 
-export function createStairFlight(surface: StairSurface) {
+export function createStairFlight(surface: StairSurface, storeyTop?:number) {
   const root=new THREE.Group();root.name='continuous-stair-flight'
   const {start,end,width,steps}=surface, rise=end.y-start.y
   const run=Math.hypot(end.x-start.x,end.z-start.z), depth=run/steps, riser=rise/steps
@@ -46,6 +46,11 @@ export function createStairFlight(surface: StairSurface) {
   const transform=new THREE.Object3D()
   for(let i=0;i<steps;i++){
     const top=i*riser
+    if(storeyTop!==undefined){
+      // The lower flight receives less daylight through the cutaway.
+      const light=THREE.MathUtils.clamp(1-(storeyTop-start.y-top)*.24,.30,1)
+      treads.setColorAt(i,new THREE.Color(light,light,light))
+    }
     transform.position.set(0,top-(riser+.16)/2,(i+.5)*depth);transform.rotation.set(0,0,0);transform.updateMatrix();treads.setMatrixAt(i,transform.matrix)
     transform.position.set(0,top+.006,(i+.04)*depth);transform.updateMatrix();nosings.setMatrixAt(i,transform.matrix)
     transform.position.set(0,top+.012,(i+.5)*depth);transform.rotation.x=-Math.PI/2;transform.updateMatrix();heat.setMatrixAt(i,transform.matrix)

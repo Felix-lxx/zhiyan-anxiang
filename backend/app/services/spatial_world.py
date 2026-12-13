@@ -5,7 +5,7 @@ No surveyed building or life-safety accuracy is implied by this example layout.
 from copy import deepcopy
 import math
 from app.services.navigation_geometry import building_obstacles, outdoor_connector
-from app.services.indoor_layout import kitchen_rooms, CORRIDOR_CLEAR_WIDTH, standing_grid
+from app.services.indoor_layout import kitchen_rooms, kitchen_stairwell, CORRIDOR_CLEAR_WIDTH, standing_grid
 
 
 def add_spatial_layout(world: dict, home: dict) -> dict:
@@ -24,6 +24,7 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
     active_building = home.get("id")
     kitchen = world['parameters'].get('fire_source_type') == 'kitchen'
     dwellings = []
+    stairwells = {}
     if kitchen:
         world['spatial_units'] = {'horizontal_meters_per_unit': 1, 'height_mode': 'meters', 'floor_height_meters': 3.2, 'ground_floor_height_meters': .18}
         world['model_notice'] = '厨房示例户型，平面每单位按1米、高程按米冻结；非实测建筑，烟气为分区训练规则。'
@@ -56,8 +57,13 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
                 if active_building == home.get('id'):
                     raise
                 # Other buildings can retain their ordinary residential topology.
+        core = kitchen_stairwell(building, stair_width) if room_geometry else None
+        hall_y = core['hall_y'] if core else y
+        if core:
+            stairwells[active_building] = core
         door = node(f"{prefix}:door", name+"楼门", x, y+d/2+.3, kind="door")
-        base = node(f"{prefix}:stair:0", name+"首层楼梯出口", x-w*.3, y, kind="stairs")
+        base = node(f"{prefix}:stair:0", name+"首层楼梯出口", x if core else x-w*.3,
+                    hall_y+1.7 if core else y, kind="stairs")
         foyer = node(f"{prefix}:foyer", name+"门厅", x, y+d/2-.5, kind="door")
         link(base, foyer, "door", 1.5)
         link(foyer, door, "door", 1.5)
@@ -76,16 +82,40 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
             else:
                 building["access_notice"] = "楼门无法接入路网，请调整建筑或道路节点。"
         for floor in range(1, floors+1):
-            landing = node(f"{prefix}:stair:{floor}", f"{name} · {floor}层楼梯", x-w*.3, y+(.2*d if floor % 2 else -.2*d), floor_height(floor), "stairs", floor)
-            hall = node(f"{prefix}:hall:{floor}", f"{name} · {floor}层走廊", x, y, floor_height(floor), "corridor", floor)
-            link(hall, landing, "corridor", CORRIDOR_CLEAR_WIDTH)
-            link(landing, f"{prefix}:stair:{floor-1}", "stairs", stair_width)
+            hall = node(f"{prefix}:hall:{floor}", f"{name} · {floor}层走廊", x, hall_y, floor_height(floor), "corridor", floor)
+            if core:
+                nodes[-1].update(width=core['span'], depth=2*(hall_y-core['front']))
+            if core and floor > 1:
+                # Trace a real return stair: entry, first flight, flat half-landing,
+                # return flight, then the public hall on the storey below.
+                lane = stair_width / 2 + .12
+                high, low = floor_height(floor), floor_height(floor-1)
+                mid = round((high+low)/2, 4)
+                turn = core['back'] + core['landing_depth']
+                rear = turn - core['landing_depth']/2
+                points = [(lane,core['front'],high), (lane,turn,mid), (lane,rear,mid),
+                          (-lane,rear,mid), (-lane,turn,mid), (-lane,core['front'],low)]
+                previous = hall
+                for index, (dx, py, elevation) in enumerate(points):
+                    key = f"{prefix}:stair:{floor}" + (f":{index}" if index else "")
+                    current = node(key, f"{name} · {floor}层楼梯", x+dx, py, elevation,
+                                   "stairs", floor-1 if elevation == low else floor)
+                    nodes[-1].update(width=stair_width, depth=core['landing_depth'])
+                    link(previous, current, "stairs" if index else "corridor", stair_width)
+                    previous = current
+                link(previous, f"{prefix}:hall:{floor-1}", "corridor", stair_width)
+            else:
+                landing = node(f"{prefix}:stair:{floor}", f"{name} · {floor}层楼梯",
+                               x if core else x-w*.3, hall_y+1.25 if core else y+(.2*d if floor % 2 else -.2*d),
+                               floor_height(floor), "stairs", floor)
+                link(hall, landing, "corridor", CORRIDOR_CLEAR_WIDTH)
+                link(landing, f"{prefix}:stair:{floor-1}", "stairs", stair_width)
             if room_geometry:
                 for side, geometry in room_geometry.items():
                     room_id = node(f'indoor:{active_building}:{floor}:{side}', f"{name} · {floor}层{geometry['label']}",
                                    geometry['x'], geometry['y'], floor_height(floor), 'room', floor)
                     nodes[-1].update(width=geometry['width'], depth=geometry['depth'], room_key=side)
-                    portal = node(f'{room_id}:entry', f'{name} · {floor}层厨房门前走廊', geometry['x'], y, floor_height(floor), 'corridor', floor)
+                    portal = node(f'{room_id}:entry', f'{name} · {floor}层厨房门前走廊', geometry['x'], hall_y, floor_height(floor), 'corridor', floor)
                     nodes[-1].update(width=.9, depth=max(.3, d*.1))
                     if geometry.get('entrance'):
                         next(item for item in nodes if item['id']==room_id)['door_aperture_width'] = 1.2
@@ -171,6 +201,8 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
         edge.update(start={k: lookup[edge["start_node_id"]][k] for k in ("x", "y", "height")}, end={k: lookup[edge["end_node_id"]][k] for k in ("x", "y", "height")})
     world["spatial_network"] = {"nodes": nodes, "edges": edges, "destinations": destinations, "berths": berths, "building_id": home.get("id"), "building_ids": [b.get("id") for b in buildings], "stair_width": width}
     if kitchen:
+        if stairwells:
+            world['spatial_network']['stairwells'] = stairwells
         world['spatial_network']['indoor_layout_version'] = 3
         world['residential_units'] = {'version': 1, 'dwellings': dwellings}
     return world

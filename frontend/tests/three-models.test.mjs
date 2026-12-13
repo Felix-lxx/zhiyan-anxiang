@@ -608,6 +608,7 @@ test('smoke visual stays inside each zone and reduces instances in low quality',
 })
 
 const {stairSurface,stairHeight,createStairFlight}=await load('stairFlight')
+const {stairwellPlan,createStairEnclosure}=await load('kitchenStairwell')
 const {plantFoot}=await load('footPlacement')
 const {VisualClock}=await load('visualClock')
 
@@ -624,6 +625,31 @@ test('stair meshes, downward flights and foot support share the same solid tread
   assert.equal(stairHeight(surface,1,6,3.38),3.38)
   assert.equal(stairHeight(surface,3,4,1.78),undefined,'A foot outside the actual flight must not snap to a stair')
   assert.equal(stairHeight(surface,1,4,8),undefined,'Another floor is not the walking surface')
+})
+
+test('shared stair landing joins both doors without covering either flight or leaving a hole by the west wall',()=>{
+  const {stairwells,edges}=kitchenPreview().simulation.spatial_network
+  const core=stairwells.home, {floor,opening,edge}=stairwellPlan(core)
+  const slabs=cutFloor(floor,[opening])
+  const supported=(x,y)=>slabs.some(s=>Math.abs(x-s.x)<=s.width/2+.0001 && Math.abs(y-s.y)<=s.depth/2+.0001)
+  assert.ok(edge-core.front>=2.6)
+  assert.ok(supported(floor.x-floor.width/2+.1,core.front-1))
+  const doors=edges.filter(e=>e.kind==='room' && e.start.floor===2)
+  assert.equal(doors.length,2)
+  for(const {end} of doors){
+    assert.ok(supported(end.x,core.front) && supported(end.x,end.y))
+    assert.ok(Math.abs(end.x-core.x)>core.width/2+1.2)
+  }
+  const flights=edges.filter(e=>e.kind==='stairs' && e.start.floor===2 && e.start.height>e.end.height)
+  assert.equal(flights.length,2)
+  for(const {start,end} of flights)assert.equal(supported(start.x,(start.y+end.y)/2),false)
+  const enclosure=createStairEnclosure(core,3.2)
+  enclosure.position.set(core.x,3.38,core.front)
+  enclosure.updateMatrixWorld(true)
+  const ray=new THREE.Raycaster(new THREE.Vector3(core.x,4,core.back+core.landing_depth/2),new THREE.Vector3(0,-1,0))
+  const turn=ray.intersectObject(enclosure,true)[0]
+  assert.ok(turn && Math.abs(turn.point.y-1.78)<.001)
+  assert.ok(enclosure.children.length<=6,'Static enclosure fittings stay batched by material')
 })
 
 test('foot placement preserves the authoritative root and leg lengths while clearing a tread',()=>{

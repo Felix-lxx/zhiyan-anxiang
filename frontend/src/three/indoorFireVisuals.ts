@@ -58,6 +58,10 @@ export class IndoorFireVisuals {
       const smoke = new IndoorSmoke(zone.width,zone.depth,floor*17+this.volumes.size)
       smoke.mesh.position.copy(this.point(zone.x,zone.y,zone.height));layer.add(smoke.mesh);this.volumes.set(zone.id,smoke)
       if (zone.kind === 'corridor') {
+        // Portal smoke zones can sit entirely on the shared landing. Only tile it once.
+        if(zones.some(other=>other.kind==='corridor' && other.width>zone.width &&
+          Math.abs(other.x-zone.x)+zone.width/2<=other.width/2 &&
+          Math.abs(other.y-zone.y)+zone.depth/2<=other.depth/2))continue
         const corridor = new THREE.Group(); corridor.position.copy(this.point(zone.x, zone.y, zone.height)); layer.add(corridor)
         for (const tile of cutFloor({x:zone.x,y:zone.y,width:zone.width,depth:zone.depth},stairOpenings(this.passages,zone.height))) {
           const slab=box(corridor,tile.width,.018,tile.depth,0xb9b7aa,tile.x-zone.x,-.009,tile.y-zone.y)
@@ -66,9 +70,16 @@ export class IndoorFireVisuals {
         continue
       }
       if(zone.kind==='entry_hall'){
-        const entrance=createResidentialEntry(zone,this.passages,this.materials)
-        entrance.group.position.copy(this.point(zone.x,zone.y,zone.height));layer.add(entrance.group)
-        for(const wall of entrance.walls)this.cutawayWalls.push({object:wall,center:this.point(zone.x,zone.y,zone.height),normalX:Math.sign(wall.position.x),normalZ:0})
+        // Bridge the door reveal between the private entrance and its kitchen.
+        const room=rooms.find(r=>Math.abs(r.x-zone.x)<.01 && Math.abs(r.width-zone.width)<.01)
+        const gap=room?zone.y-zone.depth/2-(room.y+room.depth/2):0
+        const span=gap>0 && gap<.25?{...zone,y:zone.y-gap/2,depth:zone.depth+gap}:zone
+        const entrance=createResidentialEntry(span,this.passages,this.materials)
+        entrance.group.position.copy(this.point(span.x,span.y,span.height));layer.add(entrance.group)
+        for(const wall of entrance.walls){
+          const low=box(entrance.group,.1,.45,span.depth,0xb49e80,wall.position.x,.225,0)
+          this.cutawayWalls.push({object:wall,low,center:this.point(zone.x,zone.y,zone.height),normalX:Math.sign(wall.position.x),normalZ:0})
+        }
         this.roomObjects.set(zone.id,entrance.group)
         this.register(entrance.group,{zoneId:zone.id,title:zone.name,type:'住户玄关',
           detail:'户内过渡空间；厨房门与入户门分别影响烟气和通行。',x:zone.x,y:zone.y})

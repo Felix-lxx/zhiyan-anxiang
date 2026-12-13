@@ -25,6 +25,23 @@ def door_portal(room: dict, hall: dict, width: float) -> dict:
                 clearance_radius=.28, wall_depth=.1)
 
 
+def kitchen_stairwell(building: dict, stair_width: float) -> dict | None:
+    """Reserve the two flights, their guards and a common landing in a new two-home plan."""
+    if building.get('properties', {}).get('room_layout') is not None:
+        return None
+    w, d, y = building['width'], building['depth'], building['y']
+    half = stair_width + .28
+    span = w - .12  # outer wall centrelines
+    depth = min(d * .4, d / 2 - .95)
+    turn = max(1.1, stair_width)
+    # Compact or unusually wide-stair plans keep the existing side stair.
+    if span / 2 - half < 2.7 or depth + 1e-8 < turn + 1.85:
+        return None
+    front = y - CORRIDOR_CLEAR_WIDTH / 2 - .10
+    return dict(x=building['x'], width=2*half, span=span, front=front, back=front-depth,
+                landing_depth=turn, hall_y=front+1.35)
+
+
 def kitchen_rooms(building: dict, stair_width: float = 1.2) -> dict:
     x, y = building['x'], building['y']
     width, depth = building['width'], building['depth']
@@ -65,13 +82,17 @@ def kitchen_rooms(building: dict, stair_width: float = 1.2) -> dict:
                 raise ValueError('房间之间至少保留0.2米墙体间隔。')
             rooms[item['id']] = room
         return rooms
+    core = kitchen_stairwell(building, stair_width)
+    if core:
+        left, right = x - core['span']/2, x + core['span']/2
+        room_width = (core['span'] - core['width']) / 2
     if room_width < 1.2 or room_depth < 1.12:
         raise ValueError('住宅平面过小或楼梯过宽，无法容纳两间厨房及独立通道；请调整建筑宽深或楼梯宽度。')
     rooms = {
         side: {'label': '西侧厨房' if side == 'west' else '东侧厨房', 'capacity': 4,
-               'x': left + room_width / 2 + index * (room_width + .2),
+               'x': left + room_width / 2 if side == 'west' else right - room_width / 2,
                'y': corridor_front - room_depth / 2, 'width': room_width, 'depth': room_depth}
-        for index, side in enumerate(('west', 'east'))
+        for side in ('west', 'east')
     }
     # A compact dwelling needs a separate threshold: reserve the private
     # entrance before the shared corridor, rather than visiting the kitchen.

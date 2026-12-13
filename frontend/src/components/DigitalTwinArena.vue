@@ -25,6 +25,8 @@ import type { Vehicle, SpatialPreview } from '../domain/drill'
 import { VisualClock } from '../three/visualClock'
 import { FireEffects } from '../three/fireEffects'
 import { createStairFlight, stairSurface, stairHeight, type StairSurface } from '../three/stairFlight'
+import { createStairEnclosure, stairwellPlan, type KitchenStairwell } from '../three/kitchenStairwell'
+import { batchStaticParts } from '../three/staticMeshBatch'
 import { IndoorFireVisuals } from '../three/indoorFireVisuals'
 import { indoorCameraOffset, kitchenFloorFrame, fireSourceCamera, kitchenCamera, stoveCamera } from '../three/indoorGeometry'
 import { cutFloor, stairOpenings, floorContainsHeight } from '../three/indoorGeometry'
@@ -50,7 +52,7 @@ interface RoadEdgeState { geometry_blocked?: boolean; blocked_reason?: string; r
 interface Simulation {
   community?: import('../domain/community').CommunityTraining | null
   vehicles?: Vehicle[]
-  spatial_network?: { nodes: Array<{id:string;name:string;x:number;y:number;height:number;kind:string;floor:number;is_exit?:boolean;building_id?:string;width?:number;depth?:number;door_aperture_width?:number}>; edges: SpatialEdgeState[] }
+  spatial_network?: { nodes: Array<{id:string;name:string;x:number;y:number;height:number;kind:string;floor:number;is_exit?:boolean;building_id?:string;width?:number;depth?:number;door_aperture_width?:number}>; edges: SpatialEdgeState[]; stairwells?:Record<string,KitchenStairwell> }
   world?: { residential_units?:{dwellings:DwellingDoorways[]};schema_version?: number; spatial_units?:{height_mode?:string}; parameters?: { start_time?: string; wind_direction?: string; fire_floor?:number }; fire_source?: { location: { object_id: string }; device_id?: string; ignition_position?: { x: number; y: number; height: number } }; objects: Array<{ id: string; name: string; type: string; x: number; y: number; width: number; depth: number; floors: number; entry: { x: number; y: number } }>; fire_origin: { x: number; y: number; height?:number } } | null
   helpers?: HelperState[]
   fire: { intensity: number; smoke_radius: number; temperature: number }
@@ -713,11 +715,19 @@ function buildSpatialGeometry(): void {
   const homes=props.simulation?.world?.objects.filter(o=>o.type==='building') ?? []
   for(const home of homes) {
     const belongs=(n: typeof graph.nodes[number]) => n.building_id ? n.building_id===home.id : home.id===homeId
-    const levels=[...new Set(graph.nodes.filter(n=>n.kind==='corridor' && belongs(n)).map(n=>n.height))]
-    for(const height of levels) {
-      // Open stairwell on the west side; partial-height partitions retain a readable cutaway.
+    const levels=[...new Set(graph.nodes.filter(n=>n.kind==='corridor' && belongs(n)).map(n=>n.height))].sort((a,b)=>a-b)
+    const core=graph.stairwells?.[home.id]
+    const plan=core&&stairwellPlan(core)
+    for(const [index,height] of levels.entries()) {
       const floor = new THREE.Group()
-      const pieces = cutFloor({x:home.x,y:home.y,width:home.width*.96,depth:home.depth*.92},stairOpenings(passages,displayHeight(height)))
+      const below=levels[index-1]
+      const pieces = plan ? cutFloor(plan.floor,below===undefined?[]:[plan.opening])
+        : cutFloor({x:home.x,y:home.y,width:home.width*.96,depth:home.depth*.92},stairOpenings(passages,displayHeight(height)))
+      if(core){
+        const enclosure=createStairEnclosure(core,below===undefined?0:height-below,(levels[index+1]??height)-height)
+        enclosure.position.copy(worldPoint(core.x,core.front,height))
+        floor.add(enclosure)
+      }
       for (const piece of pieces) {
         const slab = new THREE.Mesh(new THREE.BoxGeometry(piece.width,.12,piece.depth),[floorEdge,floorEdge,floorFinish,floorEdge,floorEdge,floorEdge])
         slab.position.copy(worldPoint(piece.x,piece.y,height));slab.position.y-=.07;slab.receiveShadow=true;floor.add(slab);alignPlanarTexture(slab,1.6)
@@ -733,7 +743,7 @@ function buildSpatialGeometry(): void {
     }
   }
   const drawnConnections = new Set<string>()
-  for(const edge of graph.edges.filter(e=>e.id.startsWith('space:') && !e.id.includes(':resident-') || e.kind==='room')) {
+  for(const edge of graph.edges.filter(e=>e.id.startsWith('space:') && !e.id.includes(':resident-') || e.kind==='room' || e.kind==='stairs')) {
     const endpoints=[edge.start,edge.end].map(p=>[p.x,p.y,p.height]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
     const visualKey=JSON.stringify([edge.kind,endpoints,edge.width_meters])
     if (drawnConnections.has(visualKey)) continue
@@ -742,32 +752,47 @@ function buildSpatialGeometry(): void {
     const startNode=(edge.start_node_id?nodesById.get(edge.start_node_id):undefined)??graph.nodes.find(n=>n.x===edge.start.x&&n.y===edge.start.y&&n.height===edge.start.height)
     const endNode=edge.end_node_id?nodesById.get(edge.end_node_id):undefined
     const buildingId=startNode?.building_id??endNode?.building_id
+    const core=buildingId&&graph.stairwells?.[buildingId]
     const groupKey=buildingId??'outdoor'
     const connection=connections.get(groupKey)??{buildingId,passages:[],heights:new Set<number>()}
     connection.passages.push({...edge,start:{...edge.start,x:edge.start.x-50,y:edge.start.y-50,height:displayHeight(edge.start.height)},end:{...edge.end,x:edge.end.x-50,y:edge.end.y-50,height:displayHeight(edge.end.height)}})
     connection.heights.add(edge.start.height);connection.heights.add(edge.end.height);connections.set(groupKey,connection)
     const a=worldPoint(edge.start.x,edge.start.y,edge.start.height), b=worldPoint(edge.end.x,edge.end.y,edge.end.height)
     const horizontal=Math.hypot(b.x-a.x,b.z-a.z), rise=Math.abs(b.y-a.y)
+    let sliceTop=Math.max(edge.start.height,edge.end.height)
     if(horizontal>.05) {
       const width=Math.max(.1,edge.width_meters)
       if(edge.kind==='stairs' && rise>.05) {
         const surface=stairSurface(a,b,width)
-        const startClearance=sideEntryClearance(edge,true,graph.edges),endClearance=sideEntryClearance(edge,false,graph.edges)
-        surface.startLandingClearance=a.y<=b.y?startClearance:endClearance
-        surface.endLandingClearance=a.y<=b.y?endClearance:startClearance
-        const flight=createStairFlight(surface)
+        // A return stair is entered from the apron at its end, never through a side rail.
+        if(!core){
+          const startClearance=sideEntryClearance(edge,true,graph.edges),endClearance=sideEntryClearance(edge,false,graph.edges)
+          surface.startLandingClearance=a.y<=b.y?startClearance:endClearance
+          surface.endLandingClearance=a.y<=b.y?endClearance:startClearance
+        }else{
+          // Both halves of a return flight belong to the upper storey's cutaway.
+          sliceTop=floorHeight(Math.max(1,startNode?.floor??1,endNode?.floor??1))
+        }
+        const flight=createStairFlight(surface,core?sliceTop:undefined)
+        if(core){
+          batchStaticParts(flight.group)
+          // At ground level the first upward flight leads to the half-landing.
+          flight.group.userData.groundReturn=Math.abs(surface.start.y-floorHeight(1))<.01 && sliceTop===floorHeight(2)
+        }
         stairSurfaces.push(surface);indoorGeometry.add(flight.group)
         flight.heat.userData.density=0;stairHeatMeshes.set(edge.id,flight.heat)
       }
     }
     // Only the selected residents' confirmed routes receive navigation arrows.
     // Permanent centre-line rods looked like physical obstacles through stair flights.
-    for(const child of indoorGeometry.children.slice(firstChild))child.userData.slice={buildingId,low:Math.min(edge.start.height,edge.end.height),high:Math.max(edge.start.height,edge.end.height)}
+    for(const child of indoorGeometry.children.slice(firstChild))child.userData.slice={buildingId,low:Math.min(edge.start.height,edge.end.height),high:sliceTop}
   }
   for(const connection of connections.values())for(const height of connection.heights){
     const elevation=displayHeight(height)
     if(elevation<.01)continue // The courtyard already owns the ground-level finish.
     const owned=finishes.filter(f=>f.buildingId===connection.buildingId&&Math.abs(f.height-elevation)<.005)
+    // The enclosure already owns the whole flat half-landing, including the turn.
+    if(!owned.length && connection.buildingId && graph.stairwells?.[connection.buildingId])continue
     const polygons=floorConnectionPolygons(connection.passages,elevation,owned)
     if(polygons.length){
       const deck=createFloorConnections(polygons,elevation-.01,floorFinish,1.6)
@@ -853,14 +878,18 @@ function focusIndoorFloor(floor:number,buildingId?:string):void {
   const indoor=props.simulation?.environment.indoor
   const rooms=indoor?.building_id===id ? indoor.zones.filter(zone=>zone.floor===floor&&zone.kind==='room') : []
   if (rooms.length && !props.roomSelection && !props.compact) {
-    const frame=kitchenFloorFrame(rooms,camera.aspect)
+    const core=props.simulation?.spatial_network?.stairwells?.[building.id]
+    const frame=core?kitchenFloorFrame([stairwellPlan(core).floor],camera.aspect,core.front-core.back-core.landing_depth)
+      :kitchenFloorFrame(rooms,camera.aspect)
     targetLookAt.copy(worldPoint(frame.x,frame.y,rooms[0]!.height))
-    targetLookAt.y+=2.13
+    const shortScreen=THREE.MathUtils.clamp((700-renderer.domElement.clientHeight)/150,0,1)
+    targetLookAt.y+=core?1.95+shortScreen:2.13
     targetCameraPosition.copy(targetLookAt).add(frame.offset)
   } else targetCameraPosition.copy(targetLookAt).add(indoorCameraOffset(building.width,building.depth,camera.aspect))
   for(const child of indoorGeometry.children){
     const slice=child.userData.slice
-    child.userData.sliceVisible=Boolean(slice&&slice.buildingId===building.id&&slice.high<=floorHeight(floor)+.01&&slice.high>=floorHeight(floor)-.01)
+    child.userData.sliceVisible=Boolean(slice&&slice.buildingId===building.id&&
+      (Math.abs(slice.high-floorHeight(floor))<=.01 || (floor===1&&child.userData.groundReturn)))
     child.visible=child.userData.sliceVisible
   }
   camera.position.copy(targetCameraPosition);controls.target.copy(targetLookAt);controls.update()
@@ -1121,7 +1150,10 @@ function updateCameraFollow(): void {
       if (heading.lengthSq() < .01) heading.set(0, 0, -1)
       heading.y = 0; heading.normalize()
       targetCameraPosition.copy(mesh.position).add(new THREE.Vector3(0, 1.6, 0)).addScaledVector(heading, .18)
-      targetLookAt.copy(targetCameraPosition).addScaledVector(heading, 9); targetLookAt.y += .08
+      // A level target makes OrbitControls lift the eye above the indoor cutaway.
+      // Look slightly down the aisle so the counter and floor stay in view at 1.6 m.
+      targetLookAt.copy(targetCameraPosition).addScaledVector(heading, indoorView.value ? 3 : 9)
+      targetLookAt.y += indoorView.value ? -.65 : .08
     }
   }
 }

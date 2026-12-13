@@ -51,11 +51,13 @@ export function indoorCameraOffset(width: number, depth: number, aspect: number)
 }
 
 /** Keep neighbouring households and their status labels together in the director view. */
-export function kitchenFloorFrame(rooms: FloorRect[], aspect:number) {
+export function kitchenFloorFrame(rooms: FloorRect[], aspect:number, stairRun?:number) {
   const left=Math.min(...rooms.map(r=>r.x-r.width/2)),right=Math.max(...rooms.map(r=>r.x+r.width/2))
   const rear=Math.min(...rooms.map(r=>r.y-r.depth/2)),front=Math.max(...rooms.map(r=>r.y+r.depth/2))
   const width=right-left,depth=front-rear
-  const direction=new THREE.Vector3(.24,.76,1).normalize()
+  // A shallow angle hides the descending treads of short return flights.
+  const direction=stairRun ? new THREE.Vector3(.14,Math.max(1.08,.67+1.6/stairRun),1).normalize()
+    : new THREE.Vector3(.24,.76,1).normalize()
   const distance=Math.max(7.3+depth*.84+width*.10,(width+.32*depth+1.4)/(Math.max(.3,aspect)*.8)+1.5)
   return {x:(left+right)/2, y:(rear+front)/2, offset:direction.multiplyScalar(distance)}
 }

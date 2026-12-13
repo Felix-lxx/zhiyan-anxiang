@@ -171,7 +171,31 @@ def test_new_kitchen_rooms_clear_stairs_and_use_their_own_door_portals(kitchen):
         assert portal['y'] > room['y'] + room['depth']/2
         for stair in (edge for edge in graph['edges'] if edge['kind'] == 'stairs'
                       and nodes[edge['start_node_id']]['building_id'] == room['building_id']):
-            assert room['x'] - room['width']/2 > stair['start']['x'] + stair['width_meters']/2 + .08
+            left, right = sorted((stair['start']['x'], stair['end']['x']))
+            margin = stair['width_meters']/2 + .08
+            assert (room['x'] + room['width']/2 < left - margin or
+                    room['x'] - room['width']/2 > right + margin)
+
+
+def test_two_home_stairs_join_both_halls_with_a_level_turn(kitchen):
+    world = kitchen[4]['simulation']['world']
+    graph = world['spatial_network']
+    building = world['fire_source']['location']['object_id']
+    core = graph['stairwells'][building]
+    nodes = {node['id']: node for node in graph['nodes']}
+    hall = nodes['home:hall:2']
+    assert hall['y'] - core['front'] >= 1.2
+    for side in ('east', 'west'):
+        door = nodes[f'indoor:{building}:2:{side}:entry']
+        assert door['y'] == hall['y']
+        assert abs(door['x']-core['x']) > core['width']/2 + 1.2
+    route = ['home:hall:2','home:stair:2',*(f'home:stair:2:{i}' for i in range(1,6)),'home:hall:1']
+    links = {(e['start_node_id'],e['end_node_id']):e for e in graph['edges']}
+    path = [links[a,b] for a,b in zip(route,route[1:])]
+    assert [e['kind'] for e in path] == ['corridor'] + ['stairs']*5 + ['corridor']
+    assert [nodes[key]['height'] for key in route] == [3.38,3.38,1.78,1.78,1.78,1.78,.18,.18]
+    assert path[1]['end']['y'] < path[1]['start']['y']
+    assert path[-2]['end']['y'] > path[-2]['start']['y']
 
 
 def test_too_small_kitchen_building_is_rejected_without_mutating_the_map(kitchen):

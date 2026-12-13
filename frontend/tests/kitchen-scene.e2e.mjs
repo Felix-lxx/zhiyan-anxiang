@@ -55,6 +55,30 @@ try{
   assert.equal(await room.inputValue(),'west')
   await page.screenshot({path:resolve(output,`prepare-${width}.png`),fullPage:true})
   await page.goto(base+'/tests/kitchen-director.html')
+  if(width===1440){
+    const floorView=page.getByLabel('透视楼层')
+    const visibleFlights=()=>page.locator('.twin-stage').evaluate(el=>{
+      const flights=[]
+      el.__vueParentComponent.setupState.scene.traverseVisible(mesh=>{
+        if(mesh.name==='solid-stair-treads')flights.push(mesh.count)
+      })
+      return flights.sort((a,b)=>a-b)
+    })
+    await floorView.waitFor()
+    assert.deepEqual(await visibleFlights(),[9,9],'Both descending flights must render on the current floor')
+    await floorView.selectOption('1')
+    assert.deepEqual(await visibleFlights(),[1,9],'Ground floor shows the exit step and the flight up')
+    await floorView.selectOption('3')
+    assert.deepEqual(await visibleFlights(),[9,9])
+    await floorView.selectOption('2')
+    const navigation=page.getByLabel('选择沙盘对象')
+    await navigation.selectOption({label:'示例居民 01'})
+    const pov=page.locator('.resident-pov-hud')
+    await pov.getByText('示例居民 01',{exact:true}).waitFor()
+    assert.match(await pov.innerText(),/2层东侧厨房/)
+    await pov.getByRole('button',{name:'返回总控鸟瞰'}).click()
+    await pov.waitFor({state:'hidden'})
+  }
   const tools=page.getByRole('button',{name:'现场工具',exact:true})
   if(await tools.isVisible()&&await tools.getAttribute('aria-expanded')==='false')await tools.click()
   const control=page.getByRole('button',{name:'楼内烟气与门控',exact:true});await control.waitFor();await control.click()
@@ -95,5 +119,5 @@ try{
  await page.getByText('参数已保存，新场次将冻结此火点。',{exact:true}).waitFor()
  assert.equal(saved.fire_room,'kitchen_north')
  await page.screenshot({path:resolve(output,'custom-room-picking.png'),fullPage:true})
- assert.deepEqual(errors,[]);console.log(JSON.stringify({writes,checks:['厨房楼层房间配置','保存恢复','真实三维厨房与分区渲染','门控面板状态交互','桌面短屏手机布局','自定义房间三维点击保留编号'],errors,output},null,2))
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({writes,checks:['厨房楼层房间配置','保存恢复','真实三维厨房与分区渲染','首层与楼上折返楼梯','居民定位与第一视角切换','门控面板状态交互','桌面短屏手机布局','自定义房间三维点击保留编号'],errors,output},null,2))
 }finally{await browser.close()}

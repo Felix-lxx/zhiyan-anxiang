@@ -4,11 +4,11 @@
 
 ## 厨房工作台（2026-12-13）
 
-[楼层全景](../images/kitchen-workbench.jpg) · [西户近景](../images/kitchen-west.jpg) · [东户近景](../images/kitchen-east.jpg)
+[楼层全景](../images/kitchen-workbench.jpg) · [西户近景](../images/kitchen-west.jpg) · [东户近景](../images/kitchen-east.jpg) · [居民第一视角](../images/kitchen-first-person.jpg)
 
 导演台使用南巷厨房工程导出的轻量模型。打包脚本合并同组零件，保留印花和挂历等处的纹理。工作台根据本场户型和通道摆放家具，锅心对齐服务端起火点。分户墙随视角剖开，门槛与门垛随门框保留。模型来源和生成命令见[导出说明](../../frontend/tools/blender.md)。
 
-同一双户示例在 1340 × 780 的 Chrome 窗口中，楼层全景每帧的 WebGL 绘制调用从 415 次降至 156 次，东户近景从 407 次降至 69 次。该结果只反映示例视角的绘制工作量，实际帧率取决于设备、画质、住户数量和场景布局。
+加入折返楼梯和示例居民后，在 1440 × 900 的 Chromium 窗口中，二楼全景单帧记录到 182 次 WebGL 绘制调用。楼梯间静态构件按材质合批，踏步与栏杆填充件使用实例化绘制。该结果只反映示例视角的绘制工作量，实际帧率取决于设备、画质、住户数量和场景布局。
 
 在 `frontend` 运行 `npm test` 可核对交付模型的组件、几何范围、锅心位置、门槛与通行净空。启动本地前端后，配置 Playwright 和 `QA_BASE_URL`，运行 `node tests/kitchen-scene.e2e.mjs` 检查房间选点、门控及任务面板，运行 `node tools/inspect-clearance.mjs` 检查车辆回退和厨房布局。上述检查使用示例数据，不涉及完整演练评分。
 
