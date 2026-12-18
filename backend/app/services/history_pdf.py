@@ -12,8 +12,12 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from app.core.config import get_settings
-from app.services.history_charts import patrol_charts
-from app.services.history_report import Report, Run, clock, evacuation_overview, patrol_overview, progression, sample_row
+from app.services.history_charts import plot_groups
+from app.services.history_report import Report, Run, clock
+from app.services.debrief import review_sections
+from app.services.debrief_patrol import SAMPLE_HEADERS, samples_for_table
+from app.services.history_graphics import diagrams, draw_diagram
+from app.services.report_columns import widths
 
 
 W, H = A4
@@ -160,7 +164,7 @@ class HistoryPDF:
             self.y += 26
 
     def timeline(self, run):
-        self.heading('事件时间轴')
+        self.heading('附录    完整事件时间轴')
         if not run.events:
             self.paragraph('本场暂无已记录的事件。', color=MUTED)
         for event in run.events:
@@ -174,7 +178,7 @@ class HistoryPDF:
             # when unusually long user evidence spans more than one page.
             if self.y + max(39, 14 + 15 * len(rows)) > BOTTOM:
                 self.page(continued=True)
-                self.heading('事件时间轴')
+                self.heading('附录    完整事件时间轴')
             while rows:
                 count = int((BOTTOM - self.y - 14) // 15)
                 batch, rows = rows[:count], rows[count:]
@@ -195,34 +199,87 @@ class HistoryPDF:
                     self.heading('事件时间轴（接上页）')
         self.y += 14
 
-    def analysis(self, run):
-        if run.details:
-            self.space(min(70 + len(run.details) * 24, 300))
-            self.heading('分项得分')
-            for item in run.details:
-                self.space(24)
-                value, maximum = item.get('score'), item.get('max_score')
-                self.text(LEFT, self.y, short(item['name'], 140, 10))
-                if maximum and value is not None:
-                    self.bar(LEFT + 145, self.y + 5, WIDTH - 220, value, maximum)
-                    label = f'{value} / {maximum}'
-                else:
-                    label = '不适用'
-                self.text(RIGHT, self.y, label, 10, TEAL, True)
-                self.y += 24
-                if item.get('late_tasks'):
-                    self.paragraph(item['evidence'], size=9, color=MUTED)
-        if run.recommendations:
-            self.heading('复盘要点')
-            for i, note in enumerate(run.recommendations, 1):
-                self.paragraph(f'{i:02}    {note}')
+    def table(self, columns, rows, label):
+        widths_pt = [WIDTH * n / 100 for n in widths(columns)]
+        size = 9
+        line = 13.5
+
+        def lines(row):
+            return [wrap(item, width-12, size) for item, width in zip(row, widths_pt)]
+
+        def band(values, fill, color):
+            height = max(map(len, values))*line + 8
+            self.rect(LEFT, self.y, WIDTH, height, fill)
+            start = LEFT
+            for i, cell in enumerate(values):
+                for n, value in enumerate(cell):
+                    self.text(start+6, self.y+3+line*n, value, size, color)
+                start += widths_pt[i]
+            self.y += height
+            return height
+
+        head = lines(columns)
+        header_height = max(map(len, head))*line + 8
+        started = False
+        for index, row in enumerate(rows):
+            cells = lines(row)
+            height = max(map(len, cells))*line + 8
+            if not started:
+                self.space(header_height + min(100, height))
+                band(head, PALE, TEAL)
+                started = True
+            if self.y + min(height, 310) > BOTTOM:
+                self.page(continued=True)
+                self.heading(label + '（续）')
+                band(head, PALE, TEAL)
+            while any(cells):
+                capacity = int((BOTTOM - self.y - 8) // line)
+                if capacity <= 0:
+                    self.page(continued=True)
+                    self.heading(label + '（续）')
+                    band(head, PALE, TEAL)
+                    continue
+                band([cell[:capacity] for cell in cells], '#f6faf9' if index % 2 else '#ffffff', INK)
+                cells = [cell[capacity:] for cell in cells]
+            self.rect(LEFT, self.y, WIDTH, .4, LINE)
+        if started:
+            self.y += 11
+
+    def review(self, run):
+        for index, part in enumerate(review_sections(run), 1):
+            title = f"{index:02}    {part['title']}"
+            graphic = diagrams(run, index)
+            if graphic:
+                self.space(95 + graphic[0][-1])
+            elif part['rows']:
+                self.space(110)
+            self.heading(title)
+            for text in part['paragraphs']:
+                self.paragraph(text)
+            if part['rows']:
+                self.table(part['columns'], part['rows'], part['title'])
+            draw_diagram(self, graphic, LEFT, H)
+            if index == 6 and run.patrol:
+                plots = list(plot_groups(run.patrol))
+                for start in range(0, len(plots), 2):
+                    self.space(160)
+                    pair = plots[start:start+2]
+                    width = (WIDTH - 10) / 2 if len(pair) == 2 else WIDTH
+                    for offset, (key, chart) in enumerate(pair):
+                        self.patrol_plot(chart, key, LEFT + (width+10)*offset, width)
+                    self.y += 158
+            self.y += 7
+        if run.patrol and run.patrol['samples']:
+            self.space(105)
+            self.heading('附录    逐车采样明细')
+            self.table(SAMPLE_HEADERS, samples_for_table(run.patrol), '逐车采样明细')
 
     def patrol_plot(self, data, key, panel_x, panel_width):
         distance = key == 'distance'
         maximum = data['distanceLimit' if distance else 'coverageLimit']
         top = self.y
         self.rect(panel_x, top, panel_width, 148, '#f5faf7', 5)
-        self.text(panel_x + 11, top + 7, '探测距离（米）' if distance else '累计覆盖率（%）', 10, TEAL)
+        self.text(panel_x + 11, top + 7, (data.get('sensor', '') + '  探测距离（米）') if distance else '累计覆盖率（%）', 10, TEAL)
         if distance:
             note = '绿点命中 · 橙点未命中'
             if data['radius'] is not None:
@@ -285,38 +342,7 @@ class HistoryPDF:
         if distance and data['requiredHits'] is not None:
             notes.append(f"绿点标注连续次数（需 {data['requiredHits']} 次）")
         if notes:
-            self.text(panel_x + 11, top + 128, ' · '.join(notes), 7.5, MUTED)
-
-    def patrol(self, survey):
-        self.heading('巡检取证')
-        for line in patrol_overview(survey):
-            self.paragraph(line)
-        data = patrol_charts(survey)
-        plots = [key for key in ('distance', 'coverage') if data and data[f'{key}Limit'] is not None]
-        if plots:
-            self.space(155)
-            plot_width = (WIDTH - 10 * (len(plots) - 1)) / len(plots)
-            for index, key in enumerate(plots):
-                self.patrol_plot(data, key, LEFT + index * (plot_width + 10), plot_width)
-            self.y += 158
-        steps = (0,90,185,287,401)
-        def table_header():
-            self.space(42)
-            self.rect(LEFT,self.y,WIDTH,22,PALE,3)
-            for x,value in zip(steps,('事件','演练时刻','距离（米）','观测结果','连续有效次数')):
-                self.text(LEFT+8+x,self.y+6,value,9,TEAL)
-            self.y+=26
-        if survey['samples']:
-            table_header()
-        for sample in survey['samples']:
-            if self.y+22 > BOTTOM:
-                self.page(continued=True)
-                self.heading('巡检采样（续）')
-                table_header()
-            for x,value in zip(steps,sample_row(sample)):
-                self.text(LEFT+8+x,self.y+3,value,9)
-            self.rect(LEFT,self.y+20,WIDTH,.4,LINE)
-            self.y+=22
+            self.text(panel_x + 11, top + 128, short('   '.join(notes), panel_width-20, 7.5), 7.5, MUTED)
 
     def run(self, i: int, run: Run):
         self.page()
@@ -336,17 +362,8 @@ class HistoryPDF:
         population = run.summary.get('total', run.population)
         self.metrics([('演练时长', clock(run.elapsed)), ('居民人数', population if population is not None else '未记录'),
                       ('事件总数', len(run.events)), ('最终得分', run.score if run.score is not None else '未评分')])
-        for line in progression(run):
-            self.paragraph(line, color=TEAL)
-        self.y += 7
-        if run.patrol:
-            self.patrol(run.patrol)
-        if run.evacuation:
-            self.heading('封路重算与接应取证')
-            for line in evacuation_overview(run.evacuation):
-                self.paragraph(line)
+        self.review(run)
         self.timeline(run)
-        self.analysis(run)
 
 
 def render_report(report: Report) -> bytes:

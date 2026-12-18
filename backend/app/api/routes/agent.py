@@ -9,6 +9,7 @@ from app.api.routes import operations
 from app.api.routes.auth import AuthenticatedIdentity, get_current_identity
 from app.core.database import get_db
 from app.core.config import get_settings
+from app.services.goal_roads import road_options
 from app.models.agent import AgentRun
 from app.schemas.agent import GoalCreate, PlanAction
 from app.services.agent_planner import interpret_goal
@@ -60,7 +61,7 @@ def request_fingerprint(payload):
         values.pop('reviewed_interpretation', None)
     if not values.get('semantic_retrieval'):
         values.pop('semantic_retrieval', None)
-    for field in ('household_ids', 'priority_household_ids'):
+    for field in ('household_ids', 'priority_household_ids', 'forbidden_edge_ids'):
         if not values.get(field):
             values.pop(field, None)
     return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -84,7 +85,7 @@ def list_runs(drill_id: str, identity: AuthenticatedIdentity = Depends(get_curre
     drill = operations.require_drill(session, drill_id, identity.username)
     data = operations.snapshot(session, drill)
     runs = session.scalars(select(AgentRun).where(AgentRun.drill_session_id == drill_id, AgentRun.actor == identity.username).order_by(AgentRun.status.in_([*ACTIVE, 'awaiting_rollcall']).desc(), AgentRun.created_at.desc()).limit(8)).all()
-    return {"buildings": buildings_for(data), "runs": [run_payload(session, r, data) for r in runs],
+    return {"buildings": buildings_for(data), "roads":road_options(data), "runs": [run_payload(session, r, data) for r in runs],
             "drill_status": drill.status, "responsibilities": responsibility_view(data),
             "local_model_configured": bool(get_settings().decision_intent_url)}
 

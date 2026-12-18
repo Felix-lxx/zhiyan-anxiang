@@ -56,3 +56,8 @@ def bind_roads(data, request):
             'road_constraints':[{'id':k,'name':by_id[k]['name'],'status':by_id[k]['status']} for k in sorted(ids)],
             'text_forbidden_exits':facts['forbidden'], 'reported_smoke_exits':facts['smoke_exits'],
             'road_assumption':'hypothesis' if facts['hypothetical'] else 'planning_only'}
+
+
+def road_options(data):
+    return [{key:edge[key] for key in ('id','name','status')} for edge in
+            data['simulation'].get('road_network',{}).get('edges', [])]

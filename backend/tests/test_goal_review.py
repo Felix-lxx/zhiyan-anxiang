@@ -104,8 +104,10 @@ def test_new_optional_fields_preserve_existing_request_idempotency_digest():
     from app.api.routes.agent import request_fingerprint
     from app.schemas.agent import GoalCreate
     request = GoalCreate(request_id='legacy-request-001', goal='疏散居民')
-    legacy = request.model_dump(exclude={'request_id', 'goal_review_fingerprint', 'semantic_retrieval',
-                                         'household_ids', 'priority_household_ids'})
+    # Freeze the original wire format independently of newly added optional fields.
+    legacy = request.model_dump(include={'goal','building_id','resident_ids','priority_assist','robot_broadcast',
+                                         'use_model','floors','objective','forbidden_exits','pause_for_review',
+                                         'include_case_tasks'})
     expected = hashlib.sha256(json.dumps(legacy, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     assert request_fingerprint(request) == expected
 

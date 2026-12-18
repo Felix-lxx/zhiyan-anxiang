@@ -1,7 +1,9 @@
 from html import escape
 import re
 
-from app.services.history_report import clock, evacuation_overview, patrol_overview, progression, sample_row
+from app.services.history_report import clock
+from app.services.debrief import review_sections
+from app.services.debrief_patrol import SAMPLE_HEADERS, samples_for_table
 
 
 def markdown(value):
@@ -30,32 +32,17 @@ def render_markdown(report):
                 clock(run.elapsed), population if population is not None else '—',
                 len(run.events), run.score if run.score is not None else '未评分',
             )]),
-            '### 指挥摘要', '',
         ])
-        for item in list(progression(run)) or ['本场暂无过程证据。']:
-            lines.extend((markdown(item), ''))
-        if run.patrol:
-            lines.extend(('### 巡检取证', ''))
-            for item in patrol_overview(run.patrol):
-                lines.extend((markdown(item), ''))
-            if run.patrol['samples']:
-                lines.extend(table(('事件', '演练时刻', '距离（米）', '观测结果', '连续有效次数'),
-                                   map(sample_row, run.patrol['samples'])))
-        if run.evacuation:
-            lines.extend(('### 封路重算与接应取证', ''))
-            for item in evacuation_overview(run.evacuation):
-                lines.extend((markdown(item), ''))
-        lines.extend(('### 评分与证据', ''))
-        if run.details:
-            lines.extend(table(('项目', '得分', '依据'), (
-                (item.get('name', ''), '不适用' if item.get('max_score') == 0 else item.get('score', '—'),
-                 item.get('evidence', '—')) for item in run.details
-            )))
-        else:
-            lines.extend(('暂无最终评分依据。', ''))
-        lines.extend(('### 整改与复训', ''))
-        lines.extend(f'- {markdown(item)}' for item in run.recommendations or ['本场尚无冻结整改建议。'])
-        lines.extend(('', '### 事件时间线', ''))
+        for i, part in enumerate(review_sections(run), 1):
+            lines.extend([f"### {i:02} {part['title']}", ''])
+            for paragraph in part['paragraphs']:
+                lines.extend((markdown(paragraph), ''))
+            if part['rows']:
+                lines.extend(table(part['columns'], part['rows']))
+        if run.patrol and run.patrol['samples']:
+            lines.extend(['### 逐车采样明细', ''])
+            lines.extend(table(SAMPLE_HEADERS, samples_for_table(run.patrol)))
+        lines.extend(['### 完整事件时间线', ''])
         if run.events:
             lines.extend(table(('序号', '演练时钟', '岗位', '事件'), (
                 (f'#{event.sequence}', clock(event.seconds), event.actor, event.message) for event in run.events

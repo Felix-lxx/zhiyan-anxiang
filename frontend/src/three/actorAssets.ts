@@ -246,7 +246,18 @@ export class ActorAssets {
     try {
       const asset = await this.load('patrol')
       if (this.disposed || this.robots.has(root)) return
-      const rig = new BlenderVehicle(asset,false,true,[2.4,1.25])
+      // Adding the cached scene twice reparents it and leaves the first sensor without a body.
+      // Each rig owns its local transforms and lamp state. Geometry and maps remain shared.
+      const body=asset.scene.clone(true)
+      const lamps=new Map<THREE.Material,THREE.Material>()
+      body.traverse(child=>{
+        if(!(child instanceof THREE.Mesh)||Array.isArray(child.material)||!/蓝色导光|警灯.*发光单元/.test(child.material.name))return
+        const original=child.material as THREE.Material
+        if(!lamps.has(original))lamps.set(original,original.clone())
+        child.material=lamps.get(original)!
+        this.materials.add(child.material)
+      })
+      const rig = new BlenderVehicle({scene:body,animations:asset.animations},false,true,[2.4,1.25])
       rig.body.traverse(child => { child.userData.selection = root.userData.selection })
       for (const child of root.children) if (child !== root.userData.scan) child.visible = false
       root.add(rig.body)

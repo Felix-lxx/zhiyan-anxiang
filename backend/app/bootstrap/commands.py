@@ -50,8 +50,8 @@ class ExistingDrillRuntime:
     def robot_target(self, event):
         return self.operations.robot_target(event)
 
-    def plan_robot(self, session, drill, start, target):
-        return translate(self.operations.plan_robot_route, session, drill, start, target)
+    def plan_robot(self, session, drill, start, target, forbidden_edge_ids=()):
+        return translate(self.operations.plan_robot_route, session, drill, start, target, forbidden_edge_ids)
 
     def replan_robot(self, session, drill, robot, reason):
         return translate(self.operations.replan_robot_queue, session, drill, robot, reason)

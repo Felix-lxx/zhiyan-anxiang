@@ -79,16 +79,24 @@ def build_route(survey, edges, start_node, offset=0., origin=None):
                 visited.add(edge_id)
                 trips.append((other, edge_id))
                 stack.append((other, edge_id, iter(adjacent[other])))
+    speed = survey['detector'].get('speed_mps',2.)
+    if survey['detector'].get('strategy')=='loop' and trips:
+        outbound = list(trips)
+        if outbound[-1][0]!=start_node:
+            previous = [start_node]+[p[0] for p in outbound[:-1]]
+            trips.extend(reversed(list(zip(previous,[p[1] for p in outbound]))))
+        cycle = sum(2+dist(nodes[a],nodes[b])/speed for a,(b,_) in zip([start_node]+[p[0] for p in trips],trips))
+        trips *= max(1,int((survey['detector']['deadline_s']-offset)/cycle)+1)
     point = origin or nodes[start_node]
     frames = [{'at': offset, 'xy': tuple(point), 'node_id': start_node}]
     if dist(point, nodes[start_node]) > 1e-9:
-        offset += dist(point, nodes[start_node])/2
+        offset += dist(point, nodes[start_node])/speed
         point = nodes[start_node]
         frames.append({'at': offset, 'xy': point, 'node_id': start_node})
     for node_id, edge_id in trips:
         offset += 2.
         frames.append({'at': offset, 'xy': point, 'node_id': frames[-1]['node_id']})
-        offset += dist(point, nodes[node_id])/2
+        offset += dist(point, nodes[node_id])/speed
         point = nodes[node_id]
         frames.append({'at': offset, 'xy': point, 'node_id': node_id, 'edge_id': edge_id})
     return frames
@@ -269,6 +277,10 @@ def route_at(revisions, at):
 
 
 def patrol_records(survey, events, through):
+    if survey.get('hazards'):
+        from app.services.patrol_fleet import fleet_records
+        yield from fleet_records(survey,events,through)
+        return
     progress = Progress()
     for event in events:
         if event.event_type in SURVEY_EVENTS:
@@ -296,6 +308,9 @@ def event_payload(event):
 
 
 def project_patrol(survey, events, elapsed, status, *, instructor=False):
+    if survey.get('hazards'):
+        from app.services.patrol_fleet import fleet_projection
+        return fleet_projection(survey,events,elapsed,status,instructor)
     evidence = [event for event in events if event.elapsed_seconds <= elapsed and event.event_type in SURVEY_EVENTS]
     by_kind = {event.event_type: event for event in evidence}
     progress = Progress()

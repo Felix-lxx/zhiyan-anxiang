@@ -61,3 +61,58 @@ def outdoor_connector(start, targets, obstacles, clearance=.22):
                 costs[other], previous[other] = candidate, index
                 heapq.heappush(queue, (candidate, other))
     return None
+
+
+def connector_anchors(network, nodes, start, target, first, last):
+    """A first/last metre outside the graph cannot act as a bypass of an unavailable lane.
+
+    A patrol already on that lane may only clear it back to its recorded approach
+    junction. The planner must still find an open route to the requested end.
+    """
+    radius = network['actor_clearance']
+    retreat = None
+    closures = []
+    for edge in network['edges']:
+        if edge['status']!='blocked' and edge['width_meters']>=radius*2:
+            continue
+        a,b = nodes.get(edge['start_node_id']),nodes.get(edge['end_node_id'])
+        if not a or not b:
+            continue
+        dx,dy = b['x']-a['x'],b['y']-a['y']
+        length=math.hypot(dx,dy)
+        if length < 1e-6:
+            continue
+        dx,dy=dx/length,dy/length
+        def local(p):
+            x,y=p[0]-a['x'],p[1]-a['y']
+            return x*dx+y*dy,y*dx-x*dy
+        half = max(radius,edge['width_meters']/2)
+        u,v = local(start)
+        inside = .012<u<length-.012 and abs(v)<=half
+        if inside:
+            prior=network.get('approach_node_id')
+            if prior not in (a['id'],b['id']):
+                return None
+            if retreat and retreat!=prior:
+                return None
+            retreat=prior
+        u,v=local(target)
+        if .012<u<length-.012 and abs(v)<=half:
+            return None
+        closures.append((a,b,dx,dy,length,half,inside))
+    if retreat:
+        first=nodes[retreat]
+        if not clear_segment(start,(first['x'],first['y']),network.get('obstacles',[]),radius):
+            return None
+    for a,b,dx,dy,length,half,inside in closures:
+        # Intersect the whole access leg with the lane in its local coordinates.
+        # Exclude junction aprons shared with open edges.
+        inset=min(half,length*.18)
+        lane=[{'x':length/2,'y':0.,'width':length-2*inset,'depth':2*half}]
+        def local(p):
+            x,y=p[0]-a['x'],p[1]-a['y']
+            return x*dx+y*dy,y*dx-x*dy
+        for p, junction, backtracking in ((start,first,inside),(target,last,False)):
+            if not backtracking and not clear_segment(local(p),local((junction['x'],junction['y'])),lane):
+                return None
+    return first,last

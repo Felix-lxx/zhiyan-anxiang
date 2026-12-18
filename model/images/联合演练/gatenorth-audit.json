@@ -1,0 +1,66 @@
+{
+  "blender": "5.3.1",
+  "name": "gatenorth",
+  "source": {
+    "bounds_m": [
+      [
+        -6.989999771118164,
+        7.445000171661377
+      ],
+      [
+        -4.254171371459961,
+        1.8899999856948853
+      ],
+      [
+        0.0,
+        5.8989996910095215
+      ]
+    ],
+    "meshes_with_finite_uv": 210,
+    "mesh_count": 210,
+    "triangles": 33696,
+    "unclosed_solids": [],
+    "zero_area_faces": 0,
+    "material_count": 27,
+    "gate_clearance_m": {
+      "left": -4.1,
+      "right": 4.1,
+      "centred_width": 8.2,
+      "height": 5.2415
+    }
+  },
+  "glb_import": {
+    "bounds_m": [
+      [
+        -6.989999771118164,
+        7.445000171661377
+      ],
+      [
+        -4.254171371459961,
+        1.8899999856948853
+      ],
+      [
+        0.0,
+        5.8989996910095215
+      ]
+    ],
+    "meshes_with_finite_uv": 210,
+    "mesh_count": 210,
+    "triangles": 33696,
+    "unclosed_solids": [],
+    "zero_area_faces": 0,
+    "material_count": 27,
+    "gate_clearance_m": {
+      "left": -4.1,
+      "right": 4.1,
+      "centred_width": 8.2,
+      "height": 5.2415
+    }
+  },
+  "source_glb_bytes": 19970280,
+  "structure": {
+    "beam_clear_height_m": 5.259,
+    "road_surface_excluded": true,
+    "packed_images": 14
+  }
+}

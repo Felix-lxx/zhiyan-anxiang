@@ -76,18 +76,31 @@ def resolve_scope(data, request, interpretation):
     if not building and not request.resident_ids and re.search(r"[\d一二三四五六七八九十]+\s*号?楼", request.goal):
         raise HTTPException(422, "未能唯一定位目标楼栋，请在目标范围中明确选择建筑，避免误指派全部居民。")
     if building and building not in {b["id"] for b in buildings_for(data)}: raise HTTPException(422, "请选择本场建筑。")
-    constraints = goal_constraints(request)
+    from app.services.goal_roads import bind_roads
+    constraints = {**goal_constraints(request), **bind_roads(data, request)}
     from app.services.agent_household_schedule import request_households
     houses, household_ids, priority_households = request_households(data, request)
     household_people = {pid for key in household_ids for pid in next(h['resident_ids'] for h in
         data['simulation']['community']['households'] if h['id'] == key)}
     preference = interpretation['exit_preference']
-    if preference in constraints['forbidden_exits']:
+    if preference in constraints['forbidden_exits'] or preference in constraints['reported_smoke_exits']:
         preference = 'balanced'
     selected = [p for p in people if (not request.resident_ids or p["id"] in request.resident_ids) and (not building or p.get("building_id") == building)
                 and (not constraints['floors'] or p.get('floor') in constraints['floors'])
                 and (not household_ids or p['id'] in household_people)]
     selected = [p for p in selected if p["status"] != "evacuated"]
+    # Explicit people and households take precedence. References to an age
+    # group never invent new residents in a frozen exercise.
+    if not request.resident_ids and not household_ids and not re.search(r'全体|全部|所有居民|整栋|全楼|全区', request.goal):
+        minors=bool(re.search(r'儿童|小孩|孩子|未成年',request.goal))
+        seniors=bool(re.search(r'老人|老年人|长者',request.goal))
+        if (minors or seniors) and not re.search(r'优先.{0,8}(?:老人|儿童|小孩|孩子|未成年)',request.goal):
+            selected=[p for p in selected if (minors and 'child' in p.get('traits',[]))
+                      or (seniors and p.get('age',0)>=60)]
+            if not selected:
+                raise HTTPException(409,'本场指定范围没有相应年龄记录，请核对居民配置或明确勾选人员。')
+    if any('child' in p.get('traits',[]) for p in selected) and not (request.priority_assist and interpretation['priority_assist']):
+        raise HTTPException(422,'本场未成年人采用陪同撤离规则，请启用护送后再比较方案。')
     if not selected: raise HTTPException(409, "该范围内没有待撤离居民，请核对建筑或到集合点执行清点。")
     selected_ids = {p['id'] for p in selected}
     target_houses = {h['id'] for h in (data['simulation'].get('community') or {}).get('households', [])
@@ -120,7 +133,7 @@ def build_candidates(session, drill, data, scope, run=None):
     events = events_for(session, drill)
     routes = {}
     for exit in ("north", "south"):
-        preview = operations.spatial_preview(session, drill, ResidentCommand(resident_ids=ids, exit=exit), events) if ids else {"residents": []}
+        preview = operations.spatial_preview(session, drill, ResidentCommand(resident_ids=ids, exit=exit, forbidden_edge_ids=scope.get("forbidden_edge_ids",[])), events) if ids else {"residents": []}
         routes[exit] = {p["id"]: p for p in preview["residents"] if p["id"] in id_set}
     population = {p["id"]: p for p in data["simulation"]["residents"]}
     assist_required = sum(bool(scope["priority_assist"] and population[pid]["vulnerable"]) for pid in ids)
@@ -138,13 +151,15 @@ def build_candidates(session, drill, data, scope, run=None):
             'rule': 'path', 'description': '严格避开禁用出口；仅使用允许出口并重新核对可达性。'})]
     from app.core.config import get_settings
     solver_runs = []
+    from app.services.agent_solver import approach_times, DIAGNOSIS
+    assisted = {pid for pid in ids if scope['priority_assist'] and population[pid]['vulnerable']}
+    approaches = approach_times(data['simulation'], {k:population[k] for k in assisted}, scope.get('forbidden_edge_ids', []))
     if get_settings().decision_solver == 'ortools_cp_sat':
         from app.services.agent_solver import optimize
         spatial = data['simulation'].get('spatial_network', {}).get('edges', [])
         parameters = data['simulation'].get('world', {}).get('parameters', {})
-        assisted = {pid for pid in ids if scope['priority_assist'] and population[pid]['vulnerable']}
         optimized, solver_runs = optimize(routes, population, spatial, ids, forbidden=forbidden,
-            needs_assist=assisted, staff=capacity, at=at, seed=parameters.get('simulation_seed', 2026))
+            needs_assist=assisted, staff=capacity, at=at, seed=parameters.get('simulation_seed', 2026), approaches=approaches)
         alternatives.extend(optimized)
     from app.services.agent_containment import source_door
     door = source_door(data)
@@ -227,6 +242,8 @@ def build_candidates(session, drill, data, scope, run=None):
             release_policy = (data['simulation'].get('world', {}).get('community_training') or {}).get('release_policy')
             groups, candidate_robot_steps = staged_release(groups, population, candidate_robot_steps, spray_step_id,
                 (suppression.get('water_source') or {}).get('id'), release_policy=release_policy, routes=routes)
+        for group in groups:
+            group['forbidden_edge_ids'] = scope.get('forbidden_edge_ids', [])
         release_at = at + (int(math.ceil(suppression.get('duration_seconds') or 0)) + 1 if staged and not suppression.get('already_active') else 0)
         spray_at = at if suppression.get('already_active') else release_at - 1
         first_building = next((group.get('building_id') for group in groups), None)
@@ -304,6 +321,13 @@ def build_candidates(session, drill, data, scope, run=None):
                  'south_priority': '南侧出口优先', 'containment': '安全撤空与房门控烟',
                  'suppression_staged': '先压制后分批撤离', 'cp_exposure':'约束求解 · 暴露优先',
                  'cp_congestion':'约束求解 · 通道分流'}[allocation['rule']]
+        unassigned = (allocation.get('solver') or {}).get('unassigned_reasons', {})
+        reasons = {pid:unassigned.get(pid,'unreachable') for pid in unresolved}
+        if assist_required and not capacity:
+            reasons.update({pid:'staff_shortage' for pid in assisted})
+        from app.services.agent_allocation import estimate_timing
+        timing = estimate_timing(routes, population, data['simulation']['spatial_network']['edges'],
+                                 assignments, groups, approaches, capacity, release_at-at, at)
         results.append({"id": "candidate-" + str(index + 1), "title": title,
                         "allocation": {**allocation, 'solver_runs': solver_runs}, "baseline_metrics": baseline_metrics,
                         'household_schedule': schedule_view(groups, data, scope),
@@ -324,7 +348,9 @@ def build_candidates(session, drill, data, scope, run=None):
                                             "waves": math.ceil(assist_required / capacity) if capacity else None},
                         "reason": "首栋广播晚于本次有效喷水窗口，无法按此顺序放行；请调整机器人目标或选择立即撤离方案。" if not release_in_window else "本场没有可用值守员，重点护送无法执行；请取消该方案并核对值守资源或调整目标。" if assist_required and not capacity else "当前存在不可达居民，请调整道路或使用另一方案。" if unresolved else support["notice"] if support and not support["can_apply"] else suppression["notice"] if staged else "确认后按真实容量执行；居民与机器人并行，护送分批等待资源。",
                         "metrics": {"north": sum(exit == "north" for exit in assignments.values()), "south": sum(exit == "south" for exit in assignments.values()),
-                                    "unreachable": len(unresolved), "arrived": sum(p["status"] == "evacuated" for p in predicted),
+                                    "unreachable": sum(v=='unreachable' for v in reasons.values()),
+                                    "unassigned":len(reasons), "diagnostics":[{'id':pid,'code':code,'label':DIAGNOSIS[code]}
+                                        for pid,code in sorted(reasons.items())], **timing, "arrived": sum(p["status"] == "evacuated" for p in predicted),
                                     "exposed": sum(p.get("smoke_exposure", 0) > 5 for p in predicted), "queue_seconds": round(sum(p.get("queue_seconds", 0) for p in predicted)),
                                     "score": score, "score_delta": score - baseline_score,
                                     "cumulative_exposure": round(sum(p.get('smoke_exposure', 0) for p in predicted), 1),
@@ -339,12 +365,9 @@ def build_candidates(session, drill, data, scope, run=None):
     # decisions.  More alternatives increase review time without improving
     # the plan: keep the best forecast and one materially different fallback;
     # equivalent rules remain visible in ``equivalent_rules``.
-    for candidate in results:
-        checked = check_draft(candidate, data, scope)
-        candidate['draft_validation'] = checked
-        if not checked['valid']:
-            candidate.update(can_apply=False, reason='；'.join(error['message'] for error in checked['errors']))
-    candidates = distinct_candidates(sorted(results, key=lambda p: rank_candidate(p, scope.get('objective', 'balanced'))))
+    from app.services.agent_contract import tool_report
+    tool_report(data, scope, results)
+    candidates = results
     if data['simulation'].get('community'):
         pending = [h for h in data['simulation']['community']['households']
                    if h['notification_state']!='confirmed' and id_set.intersection(h['resident_ids'])]
@@ -356,6 +379,9 @@ def build_candidates(session, drill, data, scope, run=None):
                     item['coverage'] += ' 未取得的住户回执未计为完成，通知核实前相应居民保持等待。'
                 else:
                     item.update(can_apply=False, reason=f'{len(pending)} 户尚未确认收到通知，请先到当前任务核实住户，再重新比较。')
+    candidates = distinct_candidates(sorted(candidates, key=lambda p: rank_candidate(p, scope.get('objective', 'balanced'))))
+    if scope.get('vehicle_suppression') or scope.get('forbidden_edge_ids'):
+        return candidates[:2]
     staged_candidate = next((item for item in candidates if item.get('allocation', {}).get('rule') == 'suppression_staged'), None)
     immediate = next((item for item in candidates if not item.get('vehicle_support')), None)
     solved = [item for item in candidates if item['allocation'].get('solver') and item['can_apply']]

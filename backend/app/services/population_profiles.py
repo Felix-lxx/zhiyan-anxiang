@@ -64,11 +64,12 @@ def assign_profiles(people, parameters):
         members[trait] = fixed | set(indices[:profile[field]-len(fixed)])
     for index, person in enumerate(people):
         traits = [trait for trait in TRAIT_LABELS if index in members[trait]]
+        child = index<len(placements) and placements[index]['age']<18
         mobility, sleeping = 'mobility' in traits, 'sleeping' in traits
         person.update(
-            traits=traits, profile='mobility' if mobility else 'hearing' if 'direct_contact' in traits else 'sleeping' if sleeping else 'standard',
-            profile_label=' · '.join(TRAIT_LABELS[trait] for trait in traits) or '自主行动',
-            vulnerable=mobility, notification_need='direct_contact' if 'direct_contact' in traits else 'standard',
+            traits=traits+(['child'] if child else []), profile='mobility' if mobility else 'hearing' if 'direct_contact' in traits else 'sleeping' if sleeping else 'standard',
+            profile_label=' · '.join([TRAIT_LABELS[trait] for trait in traits]+(['未成年人需陪同'] if child else [])) or '自主行动',
+            vulnerable=mobility or child, notification_need='direct_contact' if 'direct_contact' in traits else 'standard',
             walking_speed=profile['mobility_walking_speed'] if mobility else profile['walking_speed'],
             preparation_seconds=profile['sleeping_preparation_seconds'] if sleeping else profile['awake_preparation_seconds'],
         )

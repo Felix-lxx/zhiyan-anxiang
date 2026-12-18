@@ -50,7 +50,9 @@ def normalized_name(value):
 
 
 def interpret_goal(goal, buildings, use_model):
-    local = {"building_id": None, "exit_preference": "north" if "北门" in goal and "南门" not in goal else "south" if "南门" in goal and "北门" not in goal else "balanced",
+    from app.services.goal_roads import parse_roads
+    roads = parse_roads(goal)
+    local = {"building_id": None, "exit_preference": roads['preference'],
              "priority_assist": not any(word in goal for word in ("不安排护送", "不要护送", "不要安排护送", "不需要护送", "无需护送"))}
     found = [b for b in buildings if b["name"] and normalized_name(b["name"]) in normalized_name(goal)]
     if len(found) == 1: local["building_id"] = found[0]["id"]
@@ -73,7 +75,7 @@ def interpret_goal(goal, buildings, use_model):
             building = aliases[result.building_id]['id'] if result.building_id is not None else None
             if local['building_id'] and building and building != local['building_id']:
                 raise ValueError('楼栋不符合已明确的目标')
-            return {**result.model_dump(), 'building_id': local['building_id'] or building,
+            return {**result.model_dump(), 'exit_preference':roads['preference'], 'building_id': local['building_id'] or building,
                     'model_receipt': receipt}, 'local_model', '本地千问已解析目标，范围与方案仍需核对。'
         except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
             return local, 'local', '本地千问暂不可用，已使用规则解析，请核对目标范围。'
@@ -92,6 +94,8 @@ def interpret_goal(goal, buildings, use_model):
         args = calls[0]["function"]["arguments"]
         result = GoalInterpretation.model_validate(json.loads(args) if isinstance(args, str) else args).model_dump()
         if result["building_id"] and result["building_id"] not in {b["id"] for b in buildings}: raise ValueError("建筑不在场次内")
+        result['exit_preference'] = roads['preference']
+        result['building_id'] = local['building_id'] or result['building_id']
         return result, "model", "模型已解析目标；路线、资源和执行条件由服务端计算。"
     except Exception:
         return local, "local", "模型解析暂不可用，已使用本地规划；尚未执行任何指令。"

@@ -24,7 +24,7 @@ jobs = {
     **{f'block{i}': (next(model.glob(f'0{i}_*.glb')), 1536, .82) for i in (1, 2, 4, 5)},
     'truck': (model / '消防车/消防车.glb', 1280, .66),
     'patrol': (model / '无人小区巡检火情通知车/无人小区巡检火情通知车.glb', 1280, .65),
-    **{name: (model / 'workbench-response' / f'{name}.glb', 1024, 1.)
+    **{name: (model / 'workbench-response' / f'{name}.glb', 1024, .70 if name == 'ambulance' else 1.)
        for name in ('ambulance', 'gatenorth', 'gatesouth')},
     'kitchen': (kitchen, 2048, 1),
     'stove': (kitchen, 512, .045),
@@ -199,6 +199,10 @@ def extract(source, target, name):
             if name in ('truck','patrol') and 'name' in n:
                 n['name'] = n['name'].replace('.', '_')
         baked = None
+        if name in ('ambulance', 'gatenorth', 'gatesouth'):
+            from response_lod import bake_response
+            f.seek(8, 1)
+            baked = bake_response(doc, f.read(), name)
         if name == 'stove':
             from kitchen_lod import bake_modules
             f.seek(8, 1)
@@ -233,7 +237,7 @@ def pack(name):
         if name in ('shed', 'stove'):
             args += ['-kn']
         if name in ('ambulance', 'gatenorth', 'gatesouth'):
-            args += ['-kn', '-km']
+            args += ['-kn', '-km', '-ke']
         if name == 'stove':
             args[args.index('-se') + 1] = '0.035'
             args += ['-sp', '-sv']

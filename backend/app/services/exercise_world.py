@@ -29,7 +29,10 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
         from app.services.patrol_world import freeze_patrol, validate_patrol_location
         config, site = validate_patrol_location(session, version.community_version_id, parameters)
         patrol = freeze_patrol(config, site)
-        parameters.pop('ground_point', None)
+        for key in ('ground_point','hazard_object_id','hazard_floor','hazard_room','additional_hazards','hazard_type','latent_s'):
+            parameters.pop(key,None)
+        if config.hazard_type=='kitchen':
+            parameters['patrol_indoor_layout']=True
         parameters['fire_source'] = {'schema_version': 1, 'source_type': 'outdoor_point',
                                      'location': {'kind': 'ground', 'community_version_id': version.community_version_id}}
         source_object = None
@@ -87,7 +90,9 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
             resident.update(building_id=placement['building_id'], floor=floor, current_floor=float(floor),
                             indoor_remaining=float(floor * 6), requested_room=placement.get('room_key'),
                             age=placement['age'], lives_alone=placement.get('lives_alone', False))
-            if placement['age'] >= 60:
+            if placement['age'] < 18:
+                resident['label'] = resident['label'].replace('居民','未成年人')
+            elif placement['age'] >= 60:
                 resident['label'] = resident['label'].replace('居民', '老人')
     for task in session.scalars(select(DecisionTask).where(DecisionTask.scene_version_id == version.id).order_by(DecisionTask.created_at)):
         point = session.get(DecisionPoint, task.decision_point_id)
@@ -111,7 +116,33 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
         world.update(patrol=patrol, ignition_mode='patrol_timeout')
         patrol['edges'] = deepcopy(world['road_network']['edges'])
         for task in tasks:
-            task['trigger'] = 'hazard_check'
+            task.update(trigger='hazard_check',hazard_id='hazard-1')
+        if tasks:
+            from uuid import uuid4
+            for index,hazard in enumerate(patrol['hazards'][1:],2):
+                tasks.append({**tasks[0], 'id':str(uuid4()), 'hazard_id':hazard['id'],
+                              'title':f'核查隐患 {index} 及处置结果'})
+        if parameters.get('patrol_indoor_layout'):
+            from app.services.indoor_fire import attach_indoor_environment
+            from app.services.kitchen_equipment import attach_kitchen_equipment
+            obj = session.get(MapObject,config.hazard_object_id)
+            address = fire_source_address(obj,{'fire_source_type':'kitchen','fire_floor':config.hazard_floor,
+                                               'fire_room':config.hazard_room})
+            zone = next((n for n in world['spatial_network']['nodes'] if n['id']==address['location']['node_id']),None)
+            if not zone:
+                from app.services.fire_sources import InvalidFireSource
+                raise InvalidFireSource('指定室内分区尚未建模。')
+            private = {**world,'fire_source':{**address,'name':zone['name'],
+                       'position':{k:zone[k] for k in ('x','y','height')},'access_position':dict(station['entry'])}}
+            attach_indoor_environment(private)
+            attach_kitchen_equipment(private)
+            patrol['indoor_environment'] = private['indoor_environment']
+            patrol['fire_source'] = private['fire_source']
+            position = private['fire_source'].get('ignition_position') or private['fire_source']['position']
+            patrol['hazard']['origin'] = [position['x'],position['y'],position.get('height',zone['height'])]
+            tasks[0]['title'] = '核查楼门告警及室内处置结果'
+        elif config.hazard_type=='charging_shed':
+            tasks[0]['title'] = '核查车棚告警及处置结果'
     from app.services.community_training import freeze_community
     freeze_community(world)
     from app.services.task_workflow import freeze_workflow
@@ -148,9 +179,14 @@ def projected_tasks(world: dict, events: list, elapsed: int, simulation: dict, r
     hazard_at = next((e.elapsed_seconds for e in events if e.event_type in {'hazard.detected', 'fire.ignited'}), None)
     result = []
     for source in world["tasks"]:
+        hid = source.get('hazard_id')
+        if hid:
+            hazard_at = next((e.elapsed_seconds for e in events if e.event_type in {'hazard.detected','fire.ignited'}
+                              and e.payload.get('hazard_id','hazard-1')==hid),None)
         confirmed = hazard_at if source.get('trigger') == 'hazard_check' else alarm_at
         if source.get('trigger') == 'hazard_check' and confirmed is not None:
-            location = (simulation.get('patrol') or {}).get('target_xy_m')
+            survey = simulation.get('patrol') or {}
+            location = next((h['target_xy_m'] for h in survey.get('hazards',[]) if h['id']==hid),survey.get('target_xy_m'))
             if location:
                 source = {**source, 'target_position': {'x': location[0], 'y': location[1]}}
         history = [e for e in events if e.payload.get("task_id") == source["id"]]

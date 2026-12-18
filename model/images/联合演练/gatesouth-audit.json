@@ -1,0 +1,66 @@
+{
+  "blender": "5.3.1",
+  "name": "gatesouth",
+  "source": {
+    "bounds_m": [
+      [
+        -6.989999771118164,
+        7.445000171661377
+      ],
+      [
+        -4.254171371459961,
+        2.049999952316284
+      ],
+      [
+        -1.792166970382425e-09,
+        5.8989996910095215
+      ]
+    ],
+    "meshes_with_finite_uv": 326,
+    "mesh_count": 326,
+    "triangles": 45822,
+    "unclosed_solids": [],
+    "zero_area_faces": 0,
+    "material_count": 29,
+    "gate_clearance_m": {
+      "left": -4.1,
+      "right": 4.1,
+      "centred_width": 8.2,
+      "height": 5.2415
+    }
+  },
+  "glb_import": {
+    "bounds_m": [
+      [
+        -6.989999771118164,
+        7.445000171661377
+      ],
+      [
+        -4.254171371459961,
+        2.049999952316284
+      ],
+      [
+        -2.0409874679216955e-08,
+        5.8989996910095215
+      ]
+    ],
+    "meshes_with_finite_uv": 326,
+    "mesh_count": 326,
+    "triangles": 45822,
+    "unclosed_solids": [],
+    "zero_area_faces": 0,
+    "material_count": 29,
+    "gate_clearance_m": {
+      "left": -4.1,
+      "right": 4.1,
+      "centred_width": 8.2,
+      "height": 5.2415
+    }
+  },
+  "source_glb_bytes": 20755900,
+  "structure": {
+    "beam_clear_height_m": 5.259,
+    "road_surface_excluded": true,
+    "packed_images": 14
+  }
+}

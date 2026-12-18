@@ -11,6 +11,7 @@ const format = ref<ReportFormat>('pdf')
   <div class="report-export" role="group" :aria-label="label" :aria-busy="exporting">
     <select v-model="format" aria-label="导出格式" :disabled="disabled || exporting">
       <option value="pdf">PDF</option>
+      <option value="docx">Word (.docx)</option>
       <option value="md">Markdown</option>
       <option value="html">HTML</option>
       <option value="json">JSON</option>

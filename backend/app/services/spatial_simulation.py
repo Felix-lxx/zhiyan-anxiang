@@ -32,6 +32,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
     ground_height = units.get('ground_floor_height_meters', .18)
     # Nodes/endpoints are frozen inputs. Only edge runtime fields are writable.
     # Avoid cloning thousands of immutable room/berth nodes on every live read.
+    road_ids = {road["id"] for road in world["road_network"]["edges"]}
     graph = {**world["spatial_network"], "edges": [dict(edge) for edge in world["spatial_network"]["edges"]]}
     nodes = {n["id"]: n for n in graph["nodes"]}
     edges = {e["id"]: e for e in graph["edges"]}
@@ -102,6 +103,16 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 status = 'blocked' if door['state'] == 'closed' else 'open'
                 if edge['status'] != status: edge['status'] = status; changed = True
         if changed: revision += 1; route_cache.clear()
+    def plume(point,relative=True):
+        sources = fire.get('sources') or ({'origin':(origin['x'],origin['y'],0),'smoke_radius':fire['smoke_radius']},)
+        value = 0.
+        for source in sources:
+            r = source['smoke_radius']
+            if r>0:
+                depth = r-math.dist(point,source['origin'][:len(point)])
+                value = max(value,depth/r if relative else depth)
+        return value
+
     def exposure_density(actor):
         if world.get('indoor_environment'):
             edge = edges.get(actor.get('edge_id'))
@@ -113,7 +124,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
             node = nodes.get(actor.get('node_id'), {})
             if (edge and edge.get('kind') not in {'outdoor', 'assembly'}) or (not edge and node.get('kind') not in {'outdoor', 'assembly', 'door'}):
                 return 0.
-        return max(0., 1-math.dist(xyz(actor), (origin['x'], origin['y'], 0))/max(.01, fire['smoke_radius'])) if fire['smoke_radius'] > 0 else 0
+        return plume(xyz(actor))
     sync_doors()
     occupied = defaultdict(list)
     waiting_counts = defaultdict(int)
@@ -145,19 +156,28 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         # per walker. Physical lane admission below always uses current occupancy.
         flow_dirty = True
 
-    def route(start, goal):
+    def avoided(actor):
+        if actor.get('resident_id') and actor.get('purpose')!='household_visit':
+            actor = by_id.get(actor['resident_id'],actor)
+        return tuple(actor.get('forbidden_edge_ids') or ())
+
+    def retreating(actor):
+        eid = actor.get('edge_id')
+        return eid and (edges[eid]['status']=='blocked' or eid in avoided(actor))
+
+    def route(start, goal, avoid=()):
         # Each person's private assembly berth is a leaf, not a distinct A* goal.
         # Share the road-to-hub search; preserve their unique final walking segment.
         if start != goal and nodes[goal]["kind"] == "assembly" and len(adjacent[goal]) == 1:
             hub, eid = adjacent[goal][0]
             if edges[eid]["status"] == "blocked" or eid in invalid_edges: return None
-            path = route_core(start, hub)
+            path = route_core(start, hub, avoid)
             return None if path is None else [*path, (eid, goal)]
-        return route_core(start, goal)
+        return route_core(start, goal, avoid)
 
-    def route_core(start, goal):
+    def route_core(start, goal, avoid):
         if start == goal: return []
-        key = (revision, flow_revision, int(now//4), start, goal)
+        key = (revision, flow_revision, int(now//4), start, goal, avoid)
         if key in route_cache: return route_cache[key]
         frontier, costs, previous = [(0., start)], {start: 0.}, {}
         while frontier:
@@ -167,9 +187,9 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 # Rooms and private berths cannot be transit shortcuts.
                 if other != goal and len(adjacent[other]) == 1: continue
                 edge = edges[eid]
-                if edge["status"] == "blocked" or eid in invalid_edges: continue
+                if edge["status"] == "blocked" or eid in invalid_edges or eid in avoid: continue
                 mid = ((nodes[current]["x"]+nodes[other]["x"])/2, (nodes[current]["y"]+nodes[other]["y"])/2)
-                risk = zone_density(env, edge=edge)*3 if world.get('indoor_environment') else max(0, fire["smoke_radius"]-math.dist(mid, (origin["x"], origin["y"]))) * .1
+                risk = zone_density(env, edge=edge)*3 if world.get('indoor_environment') else plume(mid,False) * .1
                 if world.get('outdoor_smoke_domain') == 'exterior_v1' and edge.get('kind') not in {'outdoor', 'assembly'}:
                     risk = 0.
                 congestion = pressure(eid)
@@ -234,8 +254,8 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
 
     def suffix(actor, goal):
         # An occupied blocked edge retreats continuously to the node it entered.
-        anchor = actor.get("edge_from") if actor.get("edge_id") and edges[actor["edge_id"]]["status"] == "blocked" else actor.get("edge_to") if actor.get("edge_id") else actor["node_id"]
-        return route(anchor, goal) if goal else None
+        anchor = actor.get("edge_from") if retreating(actor) else actor.get("edge_to") if actor.get("edge_id") else actor["node_id"]
+        return route(anchor, goal, avoided(actor)) if goal else None
 
     while True:
         if flow_dirty:
@@ -253,6 +273,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 for pid in payload.get("resident_ids", []):
                     p = by_id.get(pid)
                     if not p or p["status"] == "evacuated": continue
+                    p['forbidden_edge_ids'] = payload.get('forbidden_edge_ids', [])
                     if (world.get('community_training', {}).get('release_policy', {}).get('version', 1) >= 2
                             and p.get('household_id') and p.get('notification_confirmed_at') is None):
                         p.update(exit=payload['exit'], forced_exit=True, notification_waiting=True,
@@ -352,7 +373,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 or now < preparation_end(p)
                 or p.get('awaiting_escort')
                 or (helpers.get(p["id"], {}).get("state") == "blocked")
-                or not destination(p) or route(p["node_id"], destination(p)) is None
+                or not destination(p) or route(p["node_id"], destination(p), avoided(p)) is None
             ) for p in people)
         )
         if stationary:
@@ -394,6 +415,8 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 if person.get('awaiting_escort') and not person.get('edge_id'):
                     person['status'] = 'waiting'
                     continue
+                if 'child' in person.get('traits',[]) and not person.get('assisted'):
+                    continue
                 if person["status"] == "missing" or (helper and helper["state"] in {"approaching", "blocked"} and not person.get('edge_id')) or now < preparation_end(person): continue
                 goal = destination(person)
             else:
@@ -409,6 +432,8 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 if not is_visit and can_meet(actor, person, edges):
                     if actor.get('edge_id') and actor in occupied[actor['edge_id']]:
                         occupied[actor['edge_id']].remove(actor)
+                    # Contact and arrival can fall on the same half-second simulation tick.
+                    actor.setdefault("arrived_at_seconds", now)
                     actor.update(state="escorting", met_at_seconds=now, edge_id=None)
                     previous_wait = actor.pop('waiting_for_edge', None)
                     if previous_wait:
@@ -419,7 +444,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                     continue
             if not goal: continue
             if not actor.get("edge_id"):
-                path = route(actor["node_id"], goal)
+                path = route(actor["node_id"], goal, avoided(actor))
                 if path is None:
                     if is_helper: actor["state"] = "blocked"
                     previous_wait = actor.pop('waiting_for_edge', None)
@@ -470,7 +495,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 occupied[eid].append(actor)
                 invalidate_flow()
             edge = edges[actor["edge_id"]]
-            retreat = edge["status"] == "blocked"
+            retreat = retreating(actor)
             speed = 1.6 if is_helper else person.get('walking_speed', .8 if person["vulnerable"] else 1.3)*(1.2 if person["assisted"] else 1)
             if edge["kind"] == "stairs": speed *= .65
             lanes = lane_count(edge)
@@ -489,6 +514,13 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 progress = min(progress, person["edge_progress"])
             moved = abs(progress-actor["edge_progress"])
             if moved < travel*.5: actor["queue_seconds"] += dt; actor["congestion"] = 100.
+            if not is_helper and moved > 1e-7:
+                if person.get("assisted"):
+                    person.setdefault("escorted_departure_s", now)
+                if actor["edge_id"] in road_ids:
+                    walked = person.setdefault("walked_road_ids", [])
+                    if (not walked or walked[-1] != actor["edge_id"]) and len(walked) < 256:
+                        walked.append(actor["edge_id"])
             actor["travelled"] += moved; actor["edge_progress"] = progress
             a, b = nodes[actor["edge_from"]], nodes[actor["edge_to"]]
             ratio = progress/edge["length"]
@@ -517,6 +549,8 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 if not is_helper and nodes[actor["node_id"]]["kind"] == "door" and actor["node_id"].endswith(":door"):
                     actor.setdefault("building_exited_at_seconds", now+dt)
                 if not is_helper and nodes[actor["node_id"]].get("is_exit"): actor.setdefault("exit_reached_at_seconds", now+dt)
+            if is_helper and not is_visit and can_meet(actor, person, edges):
+                actor.setdefault("arrived_at_seconds", now + dt)
             if not is_helper and person["id"] in helpers and helpers[person["id"]]["state"] == "escorting":
                 follow_walked_path(helpers[person['id']], person, elapsed=now+dt)
         for actor in [*people, *helpers.values()]:
@@ -539,7 +573,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         points = [{k: person[k] for k in ("x", "y", "height")}]
         remaining = 0.
         if person.get("edge_id"):
-            end = person["edge_from"] if edges[person["edge_id"]]["status"] == "blocked" else person["edge_to"]
+            end = person["edge_from"] if retreating(person) else person["edge_to"]
             points.append(nodes[end]); remaining += math.dist(xyz(person), xyz(nodes[end]))
         if path:
             for eid, to in path: points.append(nodes[to]); remaining += edges[eid]["length"]
@@ -559,7 +593,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
             path = suffix(helper, goal)
             points = [{key:helper[key] for key in ('x','y','height')}]
             if helper.get('edge_id'):
-                end = helper['edge_from'] if edges[helper['edge_id']]['status']=='blocked' else helper['edge_to']
+                end = helper['edge_from'] if retreating(helper) else helper['edge_to']
                 points.append(nodes[end])
             if path: points.extend(nodes[to] for _,to in path)
             helper.update(route_points=points, route_reachable=path is not None)
@@ -583,7 +617,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
             path = None
         points = [{key: helper[key] for key in ("x", "y", "height")}]
         if helper.get("edge_id"):
-            end = helper["edge_from"] if edges[helper["edge_id"]]["status"] == "blocked" else helper["edge_to"]
+            end = helper["edge_from"] if retreating(helper) else helper["edge_to"]
             points.append(nodes[end])
         if path:
             points.extend(nodes[to] for _, to in path)
@@ -603,7 +637,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
     for live_edge in graph["edges"]:
         source = edges[live_edge["id"]]
         mid = ((source["start"]["x"]+source["end"]["x"])/2, (source["start"]["y"]+source["end"]["y"])/2)
-        smoke_risk = round(zone_density(env, edge=source)*100) if world.get('indoor_environment') else round(max(0, 1-math.dist(mid, (origin["x"], origin["y"]))/max(.01, fire["smoke_radius"]))*100) if fire["smoke_radius"] > 0 else 0
+        smoke_risk = round(zone_density(env, edge=source)*100) if world.get('indoor_environment') else round(plume(mid)*100)
         if world.get('outdoor_smoke_domain') == 'exterior_v1' and source.get('kind') not in {'outdoor', 'assembly'}:
             smoke_risk = 0
         capacity = edge_capacity(source)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import heapq
 import math
 from collections import Counter
-from app.services.navigation_geometry import clear_segment
+from app.services.navigation_geometry import clear_segment, connector_anchors
 
 
 def plan_route(network: dict, start: tuple[float, float], target: tuple[float, float], elapsed: float = 0) -> tuple[list[str], list[dict], list[str], float, list[dict]]:
@@ -19,6 +19,11 @@ def plan_route(network: dict, start: tuple[float, float], target: tuple[float, f
         return ["当前位置", "目标不可达"], [{"x": start[0], "y": start[1]}], [], 0.0, []
     first = min(starts, key=lambda node: math.dist(start, (node["x"], node["y"])))
     last = min(ends, key=lambda node: math.dist(target, (node["x"], node["y"])))
+    if clearance:
+        anchors = connector_anchors(network, nodes, start, target, first, last)
+        if not anchors:
+            return ["当前位置", "目标不可达"], [{"x": start[0], "y": start[1]}], [], 0.0, []
+        first, last = anchors
     adjacency: dict[str, list[tuple[str, float, str]]] = {key: [] for key in nodes}
     diagnostics = {}
     smoke_radius = network.get('fire_radius_m', min(48, 7 + elapsed * .34))

@@ -12,7 +12,7 @@ from app.domain.errors import CommandRejected
 from app.schemas.operations import LiveCommand
 from app.services.command_feedback import command_feedback
 from app.services.command_ledger import apply_feedback, safe_arguments, same_command, synchronize_records
-from app.services.command_lock import serialized_command
+from app.services.command_lock import serialized_command, timed_command
 from app.services.state_store import persist_snapshot
 
 
@@ -95,6 +95,7 @@ class DrillCommandApplication:
         session.commit()
 
     @serialized_command
+    @timed_command
     def execute(self, session: Session, drill_id: str, payload: LiveCommand, identity: Any,
                 origin: CommandOrigin | None = None) -> dict:
         runtime, origin = self.runtime, origin or CommandOrigin()

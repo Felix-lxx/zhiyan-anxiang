@@ -46,7 +46,9 @@ def replan(session, drill, run, data, request, identity):
     if request.objective is not None:
         scope['objective'] = request.objective
     if request.forbidden_exits is not None:
-        scope['forbidden_exits'] = sorted(set(request.forbidden_exits))
+        scope['forbidden_exits'] = sorted(set(request.forbidden_exits) | set(scope.get('text_forbidden_exits', [])))
+        if len(scope['forbidden_exits']) == 2:
+            raise HTTPException(422, '修订与原目标的禁行要求冲突，请重新核对目标。')
     if scope.get('exit_preference') in scope.get('forbidden_exits', []):
         scope['exit_preference'] = 'balanced'
     if broadcast:

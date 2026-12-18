@@ -246,7 +246,7 @@ def robot_support(operations, session, drill, data, scope, run=None):
     previous_broadcast = None
     for building in buildings:
         entry = building["entry"]
-        route, points, edges, distance, _ = operations.plan_robot_route(session, drill, cursor, (entry["x"], entry["y"]))
+        route, points, edges, distance, _ = operations.plan_robot_route(session, drill, cursor, (entry["x"], entry["y"]), scope.get("forbidden_edge_ids", []))
         segment_reachable = len(points) >= 2 and "目标不可达" not in route
         reachable = reachable and segment_reachable
         move_energy = max(1, round(distance / 18))
@@ -261,6 +261,7 @@ def robot_support(operations, session, drill, data, scope, run=None):
         steps.extend([
             {"id": move_id, "label": "机器人前往" + label, "kind": "robot.command",
              "building_id": building['id'], "planned_duration_seconds": segment_duration,
+             "forbidden_edge_ids": scope.get("forbidden_edge_ids", []),
              "arguments": {"command": "move", "x": entry["x"], "y": entry["y"], "target": label},
              "depends_on": [previous_broadcast] if previous_broadcast else [], "resident_ids": [],
              "route_edge_ids": edges, "battery_required": move_energy + 3},

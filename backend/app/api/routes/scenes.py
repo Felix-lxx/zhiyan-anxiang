@@ -132,7 +132,7 @@ def repair_scene_tasks(scene_id: str, identity: AuthenticatedIdentity = Depends(
     return serialize(scene)
 
 def build_preview(session: Session, scene: Scene, minute: int, parameter_override: dict | None = None,
-                  at_seconds: int | None = None) -> SimulationPreviewRead:
+                  at_seconds: int | None = None, *, trial: bool = False) -> SimulationPreviewRead:
     if minute < 0 or minute > 10:
         raise HTTPException(status_code=422, detail="预览时间必须在 0 至 10 分钟内。")
     if not scene.versions:
@@ -142,7 +142,13 @@ def build_preview(session: Session, scene: Scene, minute: int, parameter_overrid
     from app.services.scene_validation import validate_configuration
     validation = validate_configuration(session, scene, parameters)
     if not validation['passed']:
-        raise HTTPException(status_code=422, detail='；'.join(validation['issues']))
+        # Unobservable drafts can be inspected before explicit operator consent.
+        # Keep the original failed validation and never change stored parameters.
+        issues=validation.get('issue_details') or []
+        if trial and parameter_override and issues and all(i.get('code')=='insufficient_observations' for i in issues):
+            parameters={**parameters,'allow_missed_detection':True}
+        else:
+            raise HTTPException(status_code=422, detail='；'.join(validation['issues']))
     from app.services.exercise_world import capture_world
     from app.services.drill_simulation import simulate_residents
     import math
@@ -159,7 +165,7 @@ def build_preview(session: Session, scene: Scene, minute: int, parameter_overrid
         records = [{'event_type': kind, 'elapsed_seconds': at, 'payload': info, 'sequence': index}
             for index, (kind, at, info) in enumerate(patrol_records(patrol, [], elapsed), start=1)]
         events = [SimpleNamespace(**event) for event in records]
-        world = observed_patrol_world(world, patrol, events, elapsed)
+        world = observed_patrol_world(world, patrol, events, elapsed, designer=True)
     else:
         records = []
     simulation = simulate_residents(world["road_network"], records, elapsed, world=world)
@@ -186,12 +192,12 @@ def get_preview(scene_id: str, minute: int = 0, at_seconds: int | None = None, i
 
 
 @router.post("/scenes/{scene_id}/preview", response_model=SimulationPreviewRead)
-def post_preview(scene_id: str, payload: SceneParameters, minute: int = 0, at_seconds: int | None = None, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+def post_preview(scene_id: str, payload: SceneParameters, minute: int = 0, at_seconds: int | None = None, trial: bool = False, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     scene = session.get(Scene, scene_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="未找到该场景草稿。")
     owned_community(session, scene.community_id, identity.username)
-    return build_preview(session, scene, minute, payload.model_dump(exclude_unset=True), at_seconds)
+    return build_preview(session, scene, minute, payload.model_dump(exclude_unset=True), at_seconds, trial=trial)
 
 @router.post('/scenes/{scene_id}/validate')
 def validate_scene(scene_id:str,identity:AuthenticatedIdentity=Depends(get_current_identity),session:Session=Depends(get_db)):

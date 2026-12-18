@@ -1,5 +1,5 @@
 export interface ResidentPlacement {
-  building_id:string; floor:number; room_key:string; age:number
+  building_id:string; floor:number; room_key?:string|null; age:number
   lives_alone:boolean; mobility:boolean; direct_contact:boolean; sleeping:boolean
 }
 
@@ -20,8 +20,8 @@ export function populationIssue(value:PopulationProfile|null,total:number):strin
   if(!value)return ''
   const placed=value.placed_members??[]
   if(placed.length>total||placed.length>100)return '指定成员不能超过居民总数或 100 人。'
-  if(placed.some(member=>!member.building_id||!member.room_key||!Number.isInteger(member.floor)||member.floor<1||member.floor>20
-    ||!Number.isInteger(member.age)||member.age<18||member.age>120))return '请核对指定成员的楼栋、楼层、房间和年龄。'
+  if(placed.some(member=>!member.building_id||member.room_key===''||!Number.isInteger(member.floor)||member.floor<1||member.floor>20
+    ||!Number.isInteger(member.age)||member.age<1||member.age>120))return '请核对指定成员的楼栋、楼层、房间和年龄。'
   for (const [count, flag] of [['mobility_count','mobility'],['direct_contact_count','direct_contact'],['sleeping_count','sleeping']] as const) {
     const fixed=placed.filter(member=>member[flag]).length
     if(value[count]<fixed||value[count]>fixed+total-placed.length)return '指定成员与需求总数不一致，请核对总数。'

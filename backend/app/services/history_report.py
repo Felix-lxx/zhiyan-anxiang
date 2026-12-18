@@ -41,6 +41,7 @@ class Run:
     event_sequence: int = 0
     patrol: dict | None = None
     evacuation: dict | None = None
+    context: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -122,20 +123,8 @@ def read_history_report(session, community_id, username, ids):
             message += '  ' + row.evidence
         actor = row.role or '参演人员' if row.event_type.startswith(('participant.', 'task.')) else row.actor
         run.events.append(Entry(row.elapsed_seconds, row.sequence, row.event_type, actor, message))
-        if run.patrol is not None and row.event_type in {'hazard.detected','hazard.resolved','fire.ignited'}:
-            run.patrol[row.event_type] = {'seconds':row.elapsed_seconds,'sequence':row.sequence}
-    patrol_ids = [key for key,run in runs.items() if run.patrol is not None]
-    if patrol_ids:
-        samples = select(DrillEvent.drill_session_id, DrillEvent.sequence, DrillEvent.elapsed_seconds,
-            DrillEvent.payload).where(DrillEvent.drill_session_id.in_(patrol_ids),DrillEvent.event_type=='patrol.sampled')
-        for drill_id, sequence, elapsed, sample in sorted(session.execute(samples), key=lambda item: item.sequence):
-            survey = runs[drill_id].patrol
-            if sequence > limits[drill_id]:
-                continue
-            keys = {'sample_index','sensor_xy_m','covered_m2','eligible_m2','coverage_delta','visible_polygon_xy_m'}
-            if runs[drill_id].status=='ended' or 'hazard.detected' in survey or 'fire.ignited' in survey:
-                keys.update({'target_xy_m','distance_m','reason','first_blocker_id','first_intersection_xy_m','consecutive_hits'})
-            survey['samples'].append({'sequence':sequence,'seconds':elapsed,**{key:sample[key] for key in sorted(keys & sample.keys())}})
+    from app.services.report_evidence import attach_evidence
+    attach_evidence(session, runs)
     return Report(rows[0][2], now, [runs[key] for key in ids])
 
 
@@ -171,7 +160,9 @@ def evacuation_overview(evidence):
             yield f"第 {approval['approved_at']} 秒批准 V{approval['revision']}「{approval['title']}」。"
     for person in evidence['residents']:
         need = '需陪同' if person['needs_assistance'] else '自主行动'
-        yield f"{person['label']}，{person['age']} 岁，{person['household'] or str(person['floor']) + '层'}，{need}。通知收到 {receipt(person['notification'])}。"
+        age = f"{person['age']} 岁，" if person.get('age') is not None else ''
+        origin = person['household'] or (str(person['floor']) + '层' if person.get('floor') else '起点未记录')
+        yield f"{person['label']}，{age}{origin}，{need}。通知收到 {receipt(person['notification'])}。"
         if person['needs_assistance']:
             meet = person['meet_seconds']
             yield (f"{person['label']} 接应指令 {receipt(person['assignment'])}，"
@@ -219,7 +210,7 @@ def progression(run):
 
 
 PATROL_REASONS = {'hit':'命中','out_of_range':'超出量程','out_of_view':'超出视场',
-                  'occluded':'视线遮挡','signal_missing':'信号缺失'}
+                  'occluded':'视线遮挡','signal_missing':'信号缺失','latent':'信号潜伏'}
 
 
 def patrol_overview(survey):

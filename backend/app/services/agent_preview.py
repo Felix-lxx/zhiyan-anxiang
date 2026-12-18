@@ -47,7 +47,7 @@ def resident_batches(operations, session, drill, data, events, groups, notices, 
             sequence += 1
             forecast_events.append(SimpleNamespace(id='agent-preview-batch-' + step['id'], sequence=sequence,
                 elapsed_seconds=elapsed, event_type='resident.command',
-                payload={key: step[key] for key in ('resident_ids', 'exit', 'action')}))
+                payload={key: step[key] for key in ('resident_ids', 'exit', 'action', 'forbidden_edge_ids') if key in step}))
             sent.add(step['id'])
         pending = [s for s in steps if s['kind'] == 'residents.assign' and
                    s['id'] not in sent and s['id'] not in complete]

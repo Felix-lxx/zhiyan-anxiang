@@ -122,7 +122,7 @@ class StagedPreview:
         robot, args = data['robot'], step['arguments']
         if args['command'] == 'move':
             route, points, edges, distance, _ = self.operations.plan_robot_route(
-                self.session, self.drill, (robot['x'], robot['y']), (args['x'], args['y']))
+                self.session, self.drill, (robot['x'], robot['y']), (args['x'], args['y']), step.get('forbidden_edge_ids', []))
             if len(points) < 2 or '目标不可达' in route:
                 step.update(status='blocked', reason='预演中楼门广播点不可达。')
                 return False
@@ -172,7 +172,7 @@ class StagedPreview:
         if step['action'] == 'priority_assist' and len(active) + len(needed) > self.capacity:
             step.update(status='waiting', reason='等待接应岗位释放。')
             return False
-        self.append('resident.command', {key: step[key] for key in ('resident_ids', 'exit', 'action')})
+        self.append('resident.command', {key: step[key] for key in ('resident_ids', 'exit', 'action', 'forbidden_edge_ids') if key in step})
         self.sent[step['id']] = self.at
         step.update(status='accepted', reason='预演指令已受理，等待模拟到场。')
         return True

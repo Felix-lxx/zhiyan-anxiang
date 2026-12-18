@@ -43,8 +43,12 @@ export function fitDetailedExit(model:THREE.Group, marker:THREE.Group, roads:Roa
     const position={x:marker.position.x+50+right.x*centre.x+forward.x*centre.z,
       y:marker.position.z+50+right.y*centre.x+forward.y*centre.z}
     const shape=orientedRect(position,right,forward,extent.x/2,extent.z/2)
+    // gltfpack keeps the semantic tag on the parent of a quantized mesh.
+    let owner:THREE.Object3D|null=part
+    while(owner && owner!==model && owner.userData.road_surface!==true)owner=owner.parent
+    const onRoad=owner?.userData.road_surface===true && bounds.min.y>=-.001 && bounds.max.y<=.055
     safe=!buildings.some(building=>intersects(shape,building)) &&
-      (bounds.min.y>=marker.userData.clearHeight-.002 || !ground.some(lane=>intersects(shape,lane)))
+      (onRoad || bounds.min.y>=marker.userData.clearHeight-.002 || !ground.some(lane=>intersects(shape,lane)))
   })
   return safe
 }

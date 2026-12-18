@@ -52,7 +52,7 @@ class KitchenSmokeTimeline:
         self.world, self.model, self.base_at = world, world['indoor_environment'], base_at
         self.now = 0.; self.index = 0
         self.density = {zone['id']: 0. for zone in self.model['zones']}
-        self.density[self.model['source_zone_id']] = .08
+        self.density[self.model['source_zone_id']] = 0. if world.get('ignition_mode')=='patrol_timeout' else .08
         self.doors = {door['id']: door['state'] for door in self.model['doors']}
         self.changes = sorted((event for event in events if event['event_type'] == 'indoor.door_changed'), key=lambda event: (event['elapsed_seconds'], event['sequence']))
         self.frames = OrderedDict()

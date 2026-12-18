@@ -3,10 +3,12 @@ import type { Vehicle } from '../domain/drill'
 import { loadBlenderAsset } from './blenderAssets'
 import { BlenderVehicle } from './blenderVehicle'
 import { fitVehicleModel, poseVehicleWheels, poseAmbulanceRearDoors } from './vehicleModel'
+import { vehicleShadow } from './sceneDetail'
 import { VEHICLE_GROUND_Y } from './roadSurface'
 import { ActorMotion } from './actorMotion'
 import { routeHeading } from './routeHeading'
 import { createFiretruckEquipment } from './firetruckEquipment'
+import { collectResponseLenses, setResponseLighting } from './responseLighting'
 import { createFallbackVehicle } from './vehicleFallback'
 
 function dispose(root: THREE.Object3D) {
@@ -50,7 +52,7 @@ export class VehicleVisuals {
       const detail = modelNotice+(vehicle.service ? `${vehicle.service.label} · 剩余 ${vehicle.service.remaining_seconds} 秒。${vehicle.service.reason}` : `${vehicle.reason}${vehicle.passenger ? ` 车内人员：${vehicle.passenger.label}。` : ''}${vehicle.remaining_seconds === null ? '' : ` 剩余 ${vehicle.remaining_seconds} 秒。`}`)
       root.traverse(object => { object.userData.selection = { title: vehicle.name, type: '可调度应急车辆', detail, vehicleId: vehicle.id, x: vehicle.x, y: vehicle.y } })
       root.userData.moving = vehicle.state === 'moving'
-      root.userData.beacon.visible = !this.trucks.has(root) && running && (['moving','yielding','blocked'].includes(vehicle.state) || Boolean(vehicle.service))
+      setResponseLighting(root.userData.beacon,root.userData.lenses??null,vehicle,running,false,0)
       const position = new THREE.Vector3(vehicle.x - 50, VEHICLE_GROUND_Y, vehicle.y - 50)
       const route = vehicle.route_points.map(point => new THREE.Vector3(point.x - 50, VEHICLE_GROUND_Y, point.y - 50))
       const reconciled=this.motion.accept(root, position, route, elapsed, running, performance.now(),
@@ -113,8 +115,9 @@ export class VehicleVisuals {
         root.userData.rearDoorOpen = openness
         poseAmbulanceRearDoors(root.userData.body, openness)
       }
-      const beacon = root.userData.beacon as THREE.Mesh
-      if (beacon.visible) (beacon.material as THREE.MeshBasicMaterial).opacity = effects ? .55 + Math.sin(time * 8) ** 2 * .45 : .8
+      const beacon = root.userData.beacon as THREE.Mesh | undefined
+      setResponseLighting(beacon,root.userData.lenses??null,root.userData.vehicle,running,effects,time)
+      if (beacon?.visible) (beacon.material as THREE.MeshBasicMaterial).opacity = effects ? .55 + Math.sin(time * 8) ** 2 * .45 : .8
     }
   }
 
@@ -125,7 +128,7 @@ export class VehicleVisuals {
     const {body,wheels,roofHeight,length} = createFallbackVehicle(firetruck)
     const beacon = new THREE.Mesh(new THREE.BoxGeometry(1.4, .16, .32), new THREE.MeshBasicMaterial({ color: 0x60c8ff, transparent: true }))
     beacon.position.set(0, roofHeight+.08, -length / 2 + 1)
-    root.add(body, beacon); root.userData.body = body; root.userData.beacon = beacon;root.userData.wheels=wheels;root.userData.assetStatus='loading'
+    root.add(body, beacon, vehicleShadow(firetruck?2.36:2.06,length)); root.userData.body = body; root.userData.beacon = beacon;root.userData.wheels=wheels;root.userData.assetStatus='loading'
     if(firetruck){const equipment=createFiretruckEquipment(roofHeight);root.add(equipment.group);root.userData.fireEquipment=equipment}
     this.register(root)
     return root
@@ -149,7 +152,7 @@ export class VehicleVisuals {
         root.add(rig.body)
         this.trucks.set(root,rig)
         Object.assign(root.userData,{body:rig.body,wheels:[],assetStatus:'ready'})
-        root.userData.beacon.visible=false
+        dispose(root.userData.beacon); delete root.userData.beacon
         this.dirty()
         return
       }
@@ -161,11 +164,12 @@ export class VehicleVisuals {
         object.userData.selection = root.userData.selection
         if ((object as THREE.Mesh).isMesh) { object.castShadow = true; object.receiveShadow = true }
       })
-      const modelHeight=new THREE.Box3().setFromObject(scene).max.y
+      const lenses=collectResponseLenses(scene)
 
       dispose(root.userData.body); root.add(scene); root.userData.body = scene;candidate=undefined
       root.userData.wheels=wheels;root.userData.assetStatus='ready'
-      root.userData.beacon.position.y=modelHeight+.08
+      dispose(root.userData.beacon); delete root.userData.beacon
+      root.userData.lenses=lenses
       poseAmbulanceRearDoors(scene, root.userData.rearDoorOpen ?? 0)
       this.dirty()
     } catch { if(candidate)dispose(candidate);if(!this.disposed){root.userData.assetStatus='fallback';this.dirty()} }

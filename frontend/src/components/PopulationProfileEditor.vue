@@ -24,12 +24,12 @@ function replaceMember(index:number,changes:Partial<ResidentPlacement>){
 }
 function changeBuilding(index:number,id:string){
   const building=buildingFor(id)
-  replaceMember(index,{building_id:id,floor:1,room_key:building?.rooms?.[0]?.id??''})
+  replaceMember(index,{building_id:id,floor:1,room_key:building?.rooms?.[0]?.id??null})
 }
 function addMember(){
   const building=props.buildings?.[0]
   if(!building)return
-  setMembers([...members.value,{building_id:building.id, floor:1, room_key:building.rooms?.[0]?.id??'', age:70,
+  setMembers([...members.value,{building_id:building.id, floor:1, room_key:building.rooms?.[0]?.id??null, age:70,
     lives_alone:false,mobility:false,direct_contact:false,sleeping:false}])
 }
 </script>
@@ -45,7 +45,7 @@ function addMember(){
     </div>
     <p v-if="!modelValue">当前按人数与种子分配，修改种子不会改变各项人数。</p>
     <details v-if="modelValue&&buildings?.length" :open="members.length>0">
-      <summary>指定成员与房间</summary>
+      <summary>指定成员与位置</summary>
       <fieldset v-for="(member,index) in members" :key="index" class="population-editor__member">
         <legend>成员 {{index+1}}</legend>
         <label>楼栋<select :value="member.building_id" @change="changeBuilding(index,($event.target as HTMLSelectElement).value)">
@@ -53,11 +53,12 @@ function addMember(){
         </select></label>
         <label>楼层<input type="number" min="1" :max="buildingFor(member.building_id)?.floors??20" :value="member.floor"
           @change="replaceMember(index,{floor:($event.target as HTMLInputElement).valueAsNumber})"/></label>
-        <label>房间<select :value="member.room_key" @change="replaceMember(index,{room_key:($event.target as HTMLSelectElement).value})">
+        <label v-if="buildingFor(member.building_id)?.rooms?.length">房间<select :value="member.room_key" @change="replaceMember(index,{room_key:($event.target as HTMLSelectElement).value})">
           <option v-for="room in buildingFor(member.building_id)?.rooms" :key="room.id" :value="room.id">{{room.label}}</option>
         </select></label>
-        <label>年龄<input type="number" min="18" max="120" :value="member.age"
+        <label>年龄<input type="number" min="1" max="120" :value="member.age"
           @change="replaceMember(index,{age:($event.target as HTMLInputElement).valueAsNumber})"/></label>
+        <p v-if="member.age<18">本场将为未成年人安排陪同，行动能力可另行指定。</p>
         <label v-for="([key,label]) in ([['lives_alone','独居'],['mobility','需要陪同'],['direct_contact','需直接联系'],['sleeping','熟睡']] as const)"
           :key="key" class="population-editor__toggle"><input type="checkbox" :checked="member[key]"
           @change="replaceMember(index,{[key]:($event.target as HTMLInputElement).checked})"/>{{label}}</label>

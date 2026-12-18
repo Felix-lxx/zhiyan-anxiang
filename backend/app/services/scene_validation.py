@@ -55,6 +55,8 @@ def validate_configuration(session, scene, parameter_override=None):
         except ValidationError as exc:
             for error in exc.errors():
                 key = str(error['loc'][0]) if error['loc'] else 'population_profile'
+                if key not in FIELDS:
+                    key = 'patrol' if contract.code=='outdoor_patrol' else 'fire_source_type'
                 if key in FIELDS:
                     message = error['msg'].removeprefix('Value error, ') if key=='population_profile' else '缺失或格式不正确。'
                     issue(key, f'请检查{FIELDS[key][0]}：{message}')
@@ -68,11 +70,13 @@ def validate_configuration(session, scene, parameter_override=None):
             issue('fire_source_type', '起火类型与当前案例不一致，请返回参数页重新保存。')
         if contract.code == 'outdoor_patrol':
             if not details:
-                from app.services.patrol_world import validate_patrol_location
+                from app.services.patrol_world import InsufficientObservations, validate_patrol_location
                 try:
                     validate_patrol_location(session, version.community_version_id, parameters)
                 except InvalidFireSource as exc:
                     issue('ground_point', str(exc))
+                    if isinstance(exc,InsufficientObservations):
+                        details[-1]['code']='insufficient_observations'
         else:
             try:
                 resolve_fire_source(session, version.community_version_id, parameters)

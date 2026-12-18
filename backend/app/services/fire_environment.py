@@ -17,6 +17,17 @@ class EnvironmentTimeline:
         if sources is not None:
             failed = sources.get(primary_id, {}).get('state') == 'failed'
         delayed = world.get('ignition_mode') == 'patrol_timeout'
+        self.ignitions = sorted((e for e in events if delayed and e['event_type']=='fire.ignited' and
+                                 e['payload'].get('origin')),key=lambda e:(e['elapsed_seconds'],e['sequence']))
+        self.secondary = []
+        if len(self.ignitions)>1:
+            common = [e for e in events if e['event_type']!='fire.ignited']
+            for source in self.ignitions[1:]:
+                # A spray assigned to one origin cannot extinguish another fire.
+                linked = [e for e in common if e['payload'].get('action')!='spray' or
+                          e['payload'].get('hazard_id')==source['payload']['hazard_id']]
+                self.secondary.append(EnvironmentTimeline(world,[*linked,source]))
+            events = [*common,self.ignitions[0]]
         resource, power, intensity, smoke, previous = False, False, 0. if delayed else 18., 0. if delayed else 7., 0.
         electric_off, gas_off = False, False
         active = {}
@@ -83,6 +94,18 @@ class EnvironmentTimeline:
 
     def at(self, elapsed):
         fire, environment = self._base_at(elapsed)
+        if self.ignitions:
+            sources = []
+            for index,event in enumerate(self.ignitions):
+                if event['elapsed_seconds']>elapsed:
+                    continue
+                state = self.secondary[index-1]._base_at(elapsed)[0] if index else fire
+                sources.append({**state,'hazard_id':event['payload']['hazard_id'],'origin':event['payload']['origin'],
+                                'ignited_s':event['elapsed_seconds']})
+            if sources:
+                fire['sources'] = sources
+                for key in ('intensity','smoke_radius','temperature'):
+                    fire[key] = max(x[key] for x in sources)
         if self.indoor:
             indoor = self.indoor.at(elapsed)
             environment['indoor'] = indoor

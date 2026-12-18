@@ -16,12 +16,18 @@ def assign_residents(runtime, session, drill, payload, identity):
         raise CommandRejected(409, '只有运行中的演练可以指挥居民。')
     world = frozen_world(session, drill)
     valid_ids = {p['id'] for p in world['residents']} if world else {f'resident-{i}' for i in range(1, 19)}
+    if set(payload.forbidden_edge_ids) - {e['id'] for e in (world or {}).get('road_network', {}).get('edges', [])}:
+        raise CommandRejected(422, '禁行路段不属于本场冻结路网。')
     if not set(payload.resident_ids).issubset(valid_ids):
         raise CommandRejected(422, '包含无效居民编号。')
     events = list(session.scalars(select(DrillEvent).where(DrillEvent.drill_session_id == drill.id).order_by(DrillEvent.sequence)))
     exit_name = '北门' if payload.exit == 'north' else '南门'
     action_name = '重点护送' if payload.action == 'priority_assist' else '分流疏散'
     before = runtime.simulation(session, drill, events, runtime.elapsed(drill))
+    if payload.action!='priority_assist' and any(
+        p['id'] in payload.resident_ids and 'child' in p.get('traits',[]) and not p.get('assisted')
+        for p in before['residents']):
+        raise CommandRejected(409,'本场未成年人需陪同撤离，请单独选中并下达重点护送。')
     waiting_ids = set()
     receipt_gated = bool(world and (world.get('community_training') or {}).get('release_policy', {}).get('version', 1) >= 2)
     if world and world.get('community_training'):
@@ -37,6 +43,9 @@ def assign_residents(runtime, session, drill, payload, identity):
     agent_id = origin.plan_id if origin and origin.kind == 'agent' else None
     if not agent_id:
         manual_takeover(session, drill.id, 'residents.assign', payload.model_dump(), runtime.elapsed(drill))
+    if agent_id:
+        from app.models.agent import AgentRun
+        payload = payload.model_copy(update={'forbidden_edge_ids':session.get(AgentRun,agent_id).scope.get('forbidden_edge_ids',[])})
     bindings = {}
     if world and payload.action == 'priority_assist':
         selected = [p for p in before['residents'] if p['id'] in payload.resident_ids and p['status'] != 'evacuated']
@@ -112,7 +121,13 @@ def command_robot(runtime, session, drill, payload, identity):
             robot.x, robot.y = runtime.robot_target(session.get(DrillEvent, pending[-1]['id']))
         else:
             robot.x, robot.y = live['x'], live['y']
-        route, points, edges, distance, risks = runtime.plan_robot(session, drill, (robot.x, robot.y), (payload.x, payload.y))
+        forbidden = []
+        if origin and origin.kind == 'agent' and origin.plan_id:
+            from app.models.agent import AgentRun
+            plan = session.get(AgentRun, origin.plan_id)
+            if plan and plan.drill_session_id==drill.id:
+                forbidden = list(plan.scope.get('forbidden_edge_ids', []))
+        route, points, edges, distance, risks = runtime.plan_robot(session, drill, (robot.x, robot.y), (payload.x, payload.y), forbidden)
         if len(points) < 2 or '目标不可达' in route:
             raise CommandRejected(409, '目标在当前道路封锁条件下不可达，请调整目标或解除封锁。')
         robot.state, robot.route = 'executing', route
@@ -124,6 +139,7 @@ def command_robot(runtime, session, drill, payload, identity):
         data = {'state': robot.state, 'x': robot.x, 'y': robot.y, 'target_x': payload.x, 'target_y': payload.y,
             'target': payload.target or '空间目标处置', 'task_id': payload.task_id, 'route': route,
             'route_points': points, 'route_edge_ids': edges, 'route_distance': distance, 'route_risks': risks,
+            'forbidden_edge_ids': forbidden,
             'planned_duration_seconds': max(8, round(distance/3.5)), 'queue_position': len(pending)+1}
     elif payload.command == 'replan':
         runtime.replan_robot(session, drill, robot, '依据当前道路封锁、宽度与烟气风险重新规划任务队列。')

@@ -109,7 +109,9 @@ def test_two_clients_receive_same_road_delta_and_reconnect_snapshot(exercise, mo
     original = operations.snapshot
     monkeypatch.setattr(operations, "snapshot", lambda *a, **kw: (calls.append(1), original(*a, **kw))[1])
     def socket_url():
-        ticket = client.post(root + '/socket-ticket', headers=headers).json()["ticket"]
+        response = client.post(root + '/socket-ticket', headers=headers)
+        assert response.status_code == 200, response.json().get("detail")
+        ticket = response.json()["ticket"]
         return f"/api/v1/ws/drills/{demo['drill_id']}?ticket={ticket}&protocol=2"
     with client.websocket_connect(socket_url()) as director, client.websocket_connect(socket_url()) as phone:
         base = director.receive_json()["data"]

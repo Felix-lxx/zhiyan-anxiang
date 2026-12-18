@@ -42,14 +42,28 @@ def review_goal(data, request, interpretation):
                 'vehicle_suppression_forbidden': scope.get('vehicle_suppression_forbidden', False),
                 'include_case_tasks': normalized.include_case_tasks, 'task_ids': task_ids,
                 'completion': scope['completion']}
+    contract.update(forbidden_edge_ids=scope['forbidden_edge_ids'], reported_smoke_exits=scope['reported_smoke_exits'],
+                    road_assumption=scope['road_assumption'])
     contract.update(household_ids=scope['household_ids'], priority_household_ids=scope['priority_household_ids'])
     # A confirmation fingerprint is not an authorization credential. All scope,
     # access and command checks still run again when a plan is created/approved.
     digest = sha256(json.dumps({'goal': request.goal, 'contract': contract}, sort_keys=True,
                              ensure_ascii=False).encode()).hexdigest()
     warnings = []
+    if scope['forbidden_edge_ids'] or scope['forbidden_exits']:
+        warnings.append('假设或文字禁行只约束本计划。现场封路与复通请在路网操作中单独确认。')
+    if scope['reported_smoke_exits']:
+        labels = '、'.join('南门' if e=='south' else '北门' for e in scope['reported_smoke_exits'])
+        warnings.append(labels+'附近报告有烟，尚未作为实测烟气写入环境。请复核该出口的可用性和现场风险。')
     if any(p.get('vulnerable') for p in people) and not scope['priority_assist']:
         warnings.append('范围内存在重点人员，但本计划未安排护送；请确认其行动条件或启用护送。')
+    children=sum('child' in p.get('traits',[]) for p in people)
+    elderly=sum(p.get('age',0)>=60 for p in people)
+    if children:
+        warnings.append(f'选中 {children} 位未成年人，按本场模型占用陪同岗位，与行动受限分别计数。')
+    if elderly:
+        mobility=sum(p.get('age',0)>=60 and 'mobility' in p.get('traits',[]) for p in people)
+        warnings.append(f'有年龄记录的老人 {elderly} 位，其中 {mobility} 位行动受限。请核对文字描述与本场记录。')
     if normalized.robot_broadcast != request.robot_broadcast:
         warnings.append('已按目标文字识别机器人广播要求，请核对下方动作范围。')
     if re.search(r'(?:优先|先).{0,16}(?:层|户|楼)', request.goal):

@@ -86,6 +86,13 @@ def check_draft(candidate, data, scope):
     if not isinstance(assignments, list) or any(not isinstance(p, dict) or not isinstance(p.get('id'), str) for p in assignments):
         error('FORECAST_SCOPE', '预演对象名单格式不正确。')
         assignments = []
+    forbidden = set(scope.get('forbidden_edge_ids', []))
+    if forbidden:
+        used = {eid for item in [*assignments, *groups] for eid in (item.get('route_edge_ids') or [])}
+        for support in ('robot_support','vehicle_support'):
+            used.update((candidate.get(support) or {}).get('route_edge_ids') or [])
+        for eid in sorted(used & forbidden):
+            error('FORBIDDEN_ROAD', '居民或资源路径经过已确认禁行路段，请调整派遣点或先在现场封路重算。', target_id=eid)
     allocation = {p['id']: p.get('exit') for p in assignments}
     if len(allocation) != len(assignments) or set(allocation) != expected:
         error('FORECAST_SCOPE', '预演名单与待执行目标不一致，请重新比较。')

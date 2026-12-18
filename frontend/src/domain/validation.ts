@@ -1,4 +1,5 @@
 export interface ConfigurationIssue {
+  code?:string
   key: string
   message: string
   target: 'scenes'

@@ -18,6 +18,9 @@ const props = withDefaults(defineProps<{
   selectedSourceName?: string
   roomSelection?:boolean
   groundSelection?:boolean
+  facilityIds?:string[]
+  placementPoints?:PointM[]
+  setupGuide?:string
   atSeconds?:number
 }>(), { loading: false, error: '', minute: 0, draft: false, fireLevel: '—', smokeLevel: '—', riskLevel: '—', compact: false })
 const emit = defineEmits<{ fireSourcePick: [objectId: string]; fireRoomPick:[value:{floor:number;room:string}];groundPick:[point:PointM] }>()
@@ -44,31 +47,43 @@ watch(structuralKey,()=>{roomDetail.value=false})
 
 <template>
   <section class="scene-live-preview" :class="{ 'scene-live-preview--large': !compact }" aria-label="场景三维实时预览">
-    <header>
+    <header v-if="!setupGuide">
       <div><AppIcon name="eye" /><span>三维现场预览</span></div>
       <button v-if="arenaSimulation?.environment.indoor" type="button" class="scene-live-preview__inspect" :aria-pressed="roomDetail" @click="inspectRoom">{{roomDetail ? '楼层全景' : '厨房近景'}}</button>
       <span :data-draft="draft">{{ draft ? '未保存试算' : '已保存版本' }}</span>
     </header>
-    <div v-if="roomSelection" class="scene-live-preview__source-guide"><AppIcon name="building" :size="20"/><p><strong>厨房起火 · 楼内分区预览</strong><span>点击厨房台面或地面标记选房间；配置区切换楼栋、楼层和房门。烟气颜色随推演时刻更新。</span></p></div>
+    <div v-if="setupGuide" class="patrol-setup-guide"><span>{{setupGuide}}</span>
+      <button v-if="arenaSimulation?.environment.indoor" type="button" :aria-pressed="roomDetail" @click="inspectRoom">{{roomDetail?'楼层全景':'厨房近景'}}</button>
+    </div>
+    <div v-else-if="roomSelection" class="scene-live-preview__source-guide"><AppIcon name="building" :size="20"/><p><strong>厨房起火 · 楼内分区预览</strong><span>点击厨房台面或地面标记选房间；配置区切换楼栋、楼层和房门。烟气颜色随推演时刻更新。</span></p></div>
     <div v-if="fireSourceSelection" class="scene-live-preview__source-guide" role="status"><AppIcon name="fire" :size="20"/><p><strong>点选高亮充电棚设置火点</strong><span>当前选择：{{ selectedSourceName || '尚未选择' }}。金色为已选，浅绿为候选；保存后用于新场次。</span></p></div>
     <div class="scene-live-preview__viewport">
-      <DigitalTwinArena v-if="arenaSimulation" ref="arena" :key="structuralKey" :simulation="arenaSimulation" :robot="null" status="running" :elapsed-seconds="atSeconds??minute * 60" compact :interactive="false" :effects-enabled="true" :camera-enabled="false" :fire-source-selection="fireSourceSelection" :room-selection="roomSelection" :ground-selection="groundSelection" @ground-pick="point=>emit('groundPick',point)" @fire-source-pick="id => emit('fireSourcePick', id)" @fire-room-pick="value=>emit('fireRoomPick',value)" />
+      <DigitalTwinArena v-if="arenaSimulation" ref="arena" :key="structuralKey" :simulation="arenaSimulation" :robot="null" :status="arenaSimulation.map_only?'paused':'running'" :elapsed-seconds="atSeconds??minute * 60" compact :interactive="false" :effects-enabled="true" :camera-enabled="false" :fire-source-selection="fireSourceSelection" :room-selection="roomSelection" :ground-selection="groundSelection" :facility-ids="facilityIds" :placement-points="placementPoints" @ground-pick="point=>emit('groundPick',point)" @fire-source-pick="id => emit('fireSourcePick', id)" @fire-room-pick="value=>emit('fireRoomPick',value)" />
       <div v-else-if="loading" class="scene-live-preview__state"><AppIcon name="refresh" /><strong>正在计算三维现场</strong><span>读取社区版本、路网与人员配置…</span></div>
       <div v-else class="scene-live-preview__state" :data-error="Boolean(error)"><AppIcon :name="error ? 'pulse' : 'building'" /><strong>{{ error ? '暂时无法生成预览' : '等待场景参数' }}</strong><span>{{ error || '选择起火点后即可生成与正式演练一致的现场。' }}</span></div>
       <div v-if="loading && arenaSimulation" class="scene-live-preview__updating"><AppIcon name="refresh" />正在更新</div>
-      <div v-if="error && arenaSimulation" class="scene-live-preview__error" role="alert"><strong>当前显示上一次成功预览</strong><span>{{ error }} 修改参数后将重新计算。</span></div>
+      <div v-if="error && arenaSimulation" class="scene-live-preview__error" role="alert"><strong>{{arenaSimulation.map_only?'当前仅显示底图':'当前显示上一次成功预览'}}</strong><span>{{ error }} 修改参数后将重新计算。</span></div>
     </div>
-    <footer>
+    <footer v-if="!setupGuide">
       <span><small>时刻</small><strong>{{ atSeconds===undefined?`${minute} 分钟`:`${atSeconds} 秒` }}</strong></span>
       <span><small>火势</small><strong>{{ fireLevel }}</strong></span>
       <span><small>烟气</small><strong>{{ smokeLevel }}</strong></span>
       <span><small>风险</small><strong>{{ riskLevel }}</strong></span>
       <p>拖动旋转 · 滚轮缩放</p>
     </footer>
+    <div v-else-if="arenaSimulation&&!arenaSimulation.map_only" class="patrol-readout">
+      <span>火势 <b>{{fireLevel}}</b></span><span>烟气 <b>{{smokeLevel}}</b></span>
+      <span v-if="arenaSimulation.patrol">覆盖 <b>{{arenaSimulation.patrol.covered_m2}} m²</b></span>
+    </div>
   </section>
 </template>
 
 <style scoped>
+.patrol-readout,.patrol-setup-guide{display:flex;align-items:center;gap:16px;color:#cbe8df;font-size:14px;padding:5px 14px}
+.patrol-setup-guide button{white-space:nowrap;cursor:pointer;margin-left:auto;padding:4px 8px;background:none;border:1px solid #70a092;border-radius:4px;color:inherit}
+.patrol-readout{border-top:1px solid #45635d;justify-content:space-around}
+.patrol-readout b{color:white}
+.patrol-setup-guide{padding:6px 14px;background:#193e35;color:#dff9ee;font-size:14px;line-height:1.5}
 .scene-live-preview>header{flex-wrap:wrap;gap:8px}
 .scene-live-preview__inspect{margin-left:auto;min-height:44px;padding:8px 12px;border:1px solid #648b7e;border-radius:6px;background:#1b4639;color:#eef5ef;font:inherit;font-size:14px;cursor:pointer}
 .scene-live-preview__inspect:focus-visible{outline:2px solid #a1e4c9;outline-offset:2px}

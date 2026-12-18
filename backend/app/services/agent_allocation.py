@@ -88,3 +88,38 @@ def allocate_exits(routes, population, spatial_edges, selected_ids, preference="
                 "risk_score": edges.get(eid, {}).get("risk_score", 0),
                 "resident_id": next(pid for pid, exit in assignment.items() if eid in profiles[pid][exit]["edges"])} for eid in hotspots]}))
     return result
+
+
+def estimate_timing(routes, population, edges, assignments, groups, approaches, capacity, dispatch, at):
+    """A lower-bound estimate, separate from observed arrivals and bounded previews."""
+    edge_map = {e['id']:e for e in edges}
+    staff = [0.] * capacity
+    meetings, arrivals = [], []
+    assisted, occupied = 0, 0.
+    for group in groups:
+        for pid in group.get('resident_ids', []):
+            exit = assignments.get(pid)
+            if not exit:
+                continue
+            info = route_profile(routes[exit][pid],population[pid],edge_map)
+            if not info['reachable']:
+                continue
+            start = max(dispatch,group.get('release_delay_s',0))
+            prep = population[pid].get('preparation_seconds',0)
+            if group.get('action')=='priority_assist':
+                assisted += 1
+                if not staff or pid not in approaches:
+                    continue
+                slot = min(range(capacity),key=staff.__getitem__)
+                meet = max(start,staff[slot])+approaches[pid]
+                meetings.append(meet)
+                finish = max(start+prep,meet)+info['travel']/(1.2 if not population[pid].get('assisted') else 1)
+                occupied += finish-max(start,staff[slot])
+                staff[slot] = finish
+            else:
+                finish = start+prep+info['travel']
+            arrivals.append(finish)
+    return {'estimated_duration_s':math.ceil(max(arrivals)) if arrivals and len(arrivals)==len(assignments) else None,
+            'estimated_last_meeting_s':math.ceil(max(meetings)) if meetings and len(meetings)==assisted else None,
+            'escort_post_seconds':round(occupied,1) if not assisted or assisted==len(meetings) else None,
+            'timing_basis':'从本次比较时刻起，按路线长度、楼梯速度、准备时间、接应路程与岗位轮转估算。未计通知等待、后续回程及动态拥堵，实际以回放为准。'}

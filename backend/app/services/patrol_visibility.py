@@ -1,6 +1,7 @@
 """Line-of-sight and survey coverage in the frozen community's metre grid."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 import math
 
 
@@ -76,6 +77,7 @@ def observation(origin: Point, target: Point, heading_deg, walls, *, radius_m, f
             'signal_present': signal_present, 'hit': reason == 'hit', 'reason': reason}
 
 
+@lru_cache(maxsize=32)
 def coverage_cells(width: int, height: int, walls: tuple[Occluder, ...]):
     """Cell index is row * width + column, with coordinates at each centre."""
     return frozenset(y * width + x for y in range(height) for x in range(width)

@@ -1,4 +1,4 @@
-export type ReportFormat = 'pdf' | 'md' | 'html' | 'json'
+export type ReportFormat = 'pdf' | 'md' | 'html' | 'json' | 'docx'
 
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown
@@ -110,7 +110,7 @@ export class ApiClient {
     return response.blob()
   }
   async reportBlob(path: string, format: ReportFormat, body?: unknown, signal?: AbortSignal) {
-    const mediaType = { pdf: 'application/pdf', md: 'text/markdown', html: 'text/html', json: 'application/json' }[format]
+    const mediaType = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', md: 'text/markdown', html: 'text/html', json: 'application/json' }[format]
     const headers = new Headers({ Accept: mediaType })
     if (body !== undefined) headers.set('Content-Type', 'application/json')
     const response = await this.response(path, { method: body === undefined ? 'GET' : 'POST',

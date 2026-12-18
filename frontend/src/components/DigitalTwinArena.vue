@@ -19,6 +19,9 @@ import { CrowdRenderer } from '../three/crowdRenderer'
 import { ActorAssets, type ActorAssetStatus } from '../three/actorAssets'
 import { ActorMotion } from '../three/actorMotion'
 import { helperIdentity, helperPresentation, meetingRoute, presentHelpers, type HelperState } from '../three/helperPresentation'
+import { closeSky, detailVisibility } from '../three/sceneDetail'
+import { responseCamera, type ResponseView } from '../three/responseCamera'
+import ResponseViewSelect from './ResponseViewSelect.vue'
 import { VehicleVisuals } from '../three/vehicleVisuals'
 import { RescueVisuals, type RescueResident } from '../three/rescueVisuals'
 import type { Vehicle, SpatialPreview } from '../domain/drill'
@@ -44,6 +47,7 @@ import { alignPlanarTexture } from '../three/planarGeometry'
 import { createFloorArchitecture, createCorridorFinish } from '../three/floorArchitecture'
 import { createExitMarker, fitDetailedExit } from '../three/exitMarker'
 import { fitStaticFootprint } from '../three/staticFootprint'
+import { PatrolMotion } from '../three/patrolMotion'
 import { PatrolCoverage } from '../three/patrolCoverage'
 import type { PointM, SurveyProjection } from '../domain/patrol'
 
@@ -52,13 +56,14 @@ interface SpatialEdgeState { id: string; name?:string; start_node_id?:string; en
 interface Resident { traits?:string[];walking_speed?:number;preparation_seconds?:number;household_label?:string;profile_label?:string;notification_state?:'unnotified'|'sent'|'confirmed'; motion_trace?: Array<{ x:number; y:number; height:number; at_seconds:number }> }
 interface RoadEdgeState { geometry_blocked?: boolean; blocked_reason?: string; reserved_by_vehicle?: string | null; id: string; name: string; start: { x: number; y: number }; end: { x: number; y: number }; width_meters: number; status: 'open' | 'restricted' | 'blocked'; blocked_by_event: boolean; risk_score: number; smoke_risk?: number; density_percent?: number; live_occupancy?: number; waiting_count?: number; capacity_persons?: number; flow_capacity_per_second?: number }
 interface Simulation {
+  map_only?:boolean
   patrol?: SurveyProjection
   community?: import('../domain/community').CommunityTraining | null
   vehicles?: Vehicle[]
   spatial_network?: { nodes: Array<{id:string;name:string;x:number;y:number;height:number;kind:string;floor:number;is_exit?:boolean;building_id?:string;width?:number;depth?:number;door_aperture_width?:number}>; edges: SpatialEdgeState[]; stairwells?:Record<string,KitchenStairwell> }
   world?: { residential_units?:{dwellings:DwellingDoorways[]};schema_version?: number; spatial_units?:{height_mode?:string;ground_floor_height_meters?:number}; parameters?: { start_time?: string; wind_direction?: string; fire_floor?:number }; fire_source?: { location: { object_id: string }; device_id?: string; ignition_position?: { x: number; y: number; height: number } }; objects: Array<{ id: string; name: string; type: string; x: number; y: number; width: number; depth: number; floors: number; entry: { x: number; y: number } }>; fire_origin: { x: number; y: number; height?:number } } | null
   helpers?: HelperState[]
-  fire: { intensity: number; smoke_radius: number; temperature: number }
+  fire: { intensity: number; smoke_radius: number; temperature: number; sources?:Array<{hazard_id:string;origin:[number,number,number];intensity:number;smoke_radius:number}> }
   environment: { indoor?:IndoorState; primary_hydrant_id?:string|null; hydrants?:Array<{id:string;name:string;state:string}>; south_lane: string; east_hydrant: string; visibility: number; blockages?: Array<{ x: number; y: number; target: string; road_edge_id?: string }> }
   sensors: { temperature: number; smoke_ppm: number; alarm: boolean }
   residents: Resident[]
@@ -66,7 +71,7 @@ interface Simulation {
   road_network?: { nodes: Array<{ id: string; name: string; x: number; y: number; is_exit: boolean }>; edges: RoadEdgeState[] }
 }
 interface Robot { state: string; battery: number; x: number; y: number; route: string[]; reason: string; task_queue?: Array<{ id: string; label: string; status: string; progress?: number; ends_at_seconds?: number; route_points?: Array<{ x: number; y: number; height?: number }> }> }
-interface DrillEvent { sequence: number; event_type: string; message: string; payload?: { x?: number; y?: number; target?: string; route_points?: Array<{ x: number; y: number; height?: number }>; severity?: string } }
+interface DrillEvent { sequence: number; event_type: string; message: string; payload?: { origin?:number[]; target_xy_m?:number[]; x?: number; y?: number; target?: string; route_points?: Array<{ x: number; y: number; height?: number }>; severity?: string } }
 export interface AssistantSceneContext { kind: 'resident' | 'road' | 'robot' | 'object'; id?: string; label: string; type?: string; detail?: string; x?: number; y?: number }
 type SelectedObject = { zoneId?:string; objectId?:string; hydrantId?:string; fireRoom?:{floor:number;room:string}; title: string; type: string; detail: string; action?: string; residentId?: string; roadEdgeId?: string; spatialEdgeId?:string; vehicleId?: string; x?: number; y?: number }
 type SpatialIntent =
@@ -79,6 +84,8 @@ type OperationPreview = Omit<SpatialPreview, 'intent' | 'expected_sequence' | 'r
 }
 
 const props = defineProps<{
+  patrolEvidence?:SurveyProjection|null
+  placementPoints?:PointM[]
   buildingSignals?:BuildingReleaseSignal[]
   routePreview?: Array<{id:string;exit?:'north'|'south';route_kind?:'robot';route_points?: Array<{x:number;y:number;height?:number}>}>
   robotRoutePreview?: Array<{ x: number; y: number; height?: number }>
@@ -98,6 +105,7 @@ const props = defineProps<{
   fireSourceSelection?: { enabled: boolean; selectedId: string; eligibleIds: string[] }
   roomSelection?: boolean
   groundSelection?: boolean
+  facilityIds?:string[]
   indoorFloor?: number
 }>()
 const emit = defineEmits<{
@@ -161,6 +169,8 @@ const communityContext = new Set<THREE.Object3D>()
 const roomInspection = ref(false)
 const inspectionZoneId = ref<string>()
 let groundPlane: THREE.Mesh
+let sky:ReturnType<typeof closeSky>
+let isNight=false
 let courtyardShading: ContactShading | undefined
 let blockageLayer: THREE.Group
 let environmentAssetLayer: THREE.Group
@@ -180,12 +190,15 @@ let frameCount = 0
 let sampleStarted = 0
 let slowFrameSamples = 0
 const fps = ref(0)
-const quality = ref<'low' | 'medium' | 'high'>(window.innerWidth < 760 ? 'low' : (navigator.hardwareConcurrency ?? 8) <= 4 ? 'medium' : 'high')
+const quality = ref<'low' | 'medium' | 'high'>(window.innerWidth < 760 ? 'low' : props.placementPoints || (navigator.hardwareConcurrency ?? 8) <= 4 ? 'medium' : 'high')
 const residentMeshes = new Map<string, THREE.Group>()
 let crowdRenderer: CrowdRenderer | undefined
+const gateChoices = ref<Array<'gatenorth'|'gatesouth'>>([])
+const incompatibleGates = ref(new Set<string>())
+const pendingGates = ref(new Set<string>())
 const failedGates = ref(new Set<'gatenorth'|'gatesouth'>())
 const library = new BlenderLibrary(markRenderDirty, name => {
-  if (name === 'gatenorth' || name === 'gatesouth') failedGates.value.add(name)
+  if (name === 'gatenorth' || name === 'gatesouth') {failedGates.value.add(name);pendingGates.value.delete(name)}
   flashNotice('模型载入失败 · '+name)
 })
 // Keep off-screen buildings and street props off the network until the first exterior view.
@@ -209,6 +222,27 @@ const buildingReleaseVisuals=new BuildingReleaseVisuals()
 const fireSourceMarkers = new Map<string, THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>>()
 let fireCore: THREE.Mesh
 let indoorFireVisuals: IndoorFireVisuals | undefined
+let indoorVisualKey=''
+const indoorTargets=new Set<THREE.Object3D>()
+function syncIndoorVisuals(){
+  const indoor=props.simulation?.environment.indoor
+  const key=indoor?.building_id??''
+  if(!scene||key===indoorVisualKey)return
+  if(indoorFireVisuals){
+    for(let i=interactiveMeshes.length-1;i>=0;i--)if(indoorTargets.has(interactiveMeshes[i]!))interactiveMeshes.splice(i,1)
+    indoorTargets.clear()
+    indoorFireVisuals.group.removeFromParent();indoorFireVisuals.dispose();indoorFireVisuals=undefined
+    if(selected.value?.zoneId||selected.value?.action?.startsWith('indoor-'))selected.value=null
+  }
+  indoorVisualKey=key
+  if(indoor){
+    indoorFireVisuals=new IndoorFireVisuals(indoor,worldPoint,(object,data)=>{
+      register(object,data as Parameters<typeof register>[1]);indoorTargets.add(object)
+    },props.simulation?.spatial_network?.edges,markRenderDirty)
+    indoorFireVisuals.setQuality(quality.value)
+    scene.add(indoorFireVisuals.group)
+  }else if(indoorView.value)toggleIndoor(true)
+}
 const visibleIndoorFloor = ref<number>()
 const visibleIndoorBuilding = ref('')
 const indoorBuildings = computed(() => props.simulation?.world?.objects.filter(object => object.type === 'building' &&
@@ -222,10 +256,31 @@ const stairSurfaces:StairSurface[]=[]
 const stairHeatMeshes = new Map<string, THREE.Mesh>()
 let roadHeatMesh: THREE.InstancedMesh | null = null
 const indoorView = ref(false)
-const showFireSource = computed(() => props.simulation?.patrol ? props.simulation.fire.intensity>0 :
-  !props.simulation?.environment.indoor || !indoorView.value ||
-  (visibleIndoorBuilding.value === props.simulation.environment.indoor.building_id && visibleIndoorFloor.value === props.simulation.world?.parameters?.fire_floor))
+const showFireSource = computed(() => !props.simulation?.map_only && (!props.simulation?.patrol||props.simulation.fire.intensity>0) &&
+  (!props.simulation?.environment.indoor || !indoorView.value ||
+  (visibleIndoorBuilding.value === props.simulation.environment.indoor.building_id && visibleIndoorFloor.value === props.simulation.world?.parameters?.fire_floor)))
 const patrolCoverage=new PatrolCoverage()
+const patrolMotion=new PatrolMotion()
+const patrolActors=new Map<string,THREE.Group>()
+const followedCar=ref('R-01')
+const extraFires:FireEffects[]=[]
+const placementPins:THREE.Mesh[]=[]
+const survey=computed(()=>props.patrolEvidence??props.simulation?.patrol)
+const currentPatrolCar=computed(()=>survey.value?.vehicles?.find(car=>car.robot_id===followedCar.value)??survey.value)
+function patrolView(mode:'robot'|'overview'|'director',id='R-01'){
+  if(!controls)return
+  if(indoorView.value)toggleIndoor(true)
+  followedCar.value=id
+  setView(mode==='robot'?'robot':'director')
+  if(mode==='overview'){
+    normalLens()
+    targetLookAt.set(0,0,0)
+    const height=57/Math.tan(camera.fov*Math.PI/360)/Math.min(1,camera.aspect)
+    controls.maxDistance=Math.max(controls.maxDistance,height+10)
+    targetCameraPosition.set(0,height,.5)
+    renderDirty=true
+  }
+}
 const displayToolsOpen = ref(false)
 const sceneToolsExpanded = ref(false)
 const sceneToolsId = useId()
@@ -257,7 +312,7 @@ const assemblyCounts = computed(() => selectedAssembly.value ? assemblyAttendanc
 const assemblyPending = computed(() => selectedAssembly.value ? assemblyPeople.value.filter(person => person.node_id === selectedAssembly.value!.id && person.status === 'evacuated' && !person.counted) : [])
 const actorAssetStatus = ref<ActorAssetStatus>('ready')
 const vehicleModelFailures=ref(0),vehicleModelLoading=ref(0)
-const modelResourceStatus=computed<ActorAssetStatus>(()=>actorAssetStatus.value==='loading'||vehicleModelLoading.value?'loading':actorAssetStatus.value==='fallback'||vehicleModelFailures.value||failedGates.value.size?'fallback':'ready')
+const modelResourceStatus=computed<ActorAssetStatus>(()=>actorAssetStatus.value==='loading'||vehicleModelLoading.value||pendingGates.value.size?'loading':actorAssetStatus.value==='fallback'||vehicleModelFailures.value||failedGates.value.size?'fallback':'ready')
 const retryingModels = ref(false)
 function walkingSurface(x:number,z:number,reference:number):number {
   let nearest:number|undefined
@@ -353,13 +408,24 @@ function register(object: THREE.Object3D, data: SelectedObject): void {
   interactiveMeshes.push(object)
 }
 
-function addBuilding(lot:{name:string;floors:number;x:number;y:number}, residence:Residence):THREE.Group {
+function addBuilding(lot:{id:string;name:string;floors:number;x:number;y:number}, residence:Residence):THREE.Group {
   const {name,floors}=lot
   const {x,y,width,depth,variant}=residence
   const building = new THREE.Group()
+  // Keep real surveyed massing visible and pickable during progressive GLB loading.
+  const volume=new THREE.Mesh(new THREE.BoxGeometry(width,residence.height,depth),
+    new THREE.MeshStandardMaterial({color:0x79817b,roughness:.85}))
+  volume.position.y=residence.height/2
+  volume.name='surveyor-building-envelope'
+  volume.material.userData.rest={transparent:false,opacity:1,depthWrite:true}
+  const trim=new THREE.LineSegments(new THREE.EdgesGeometry(volume.geometry),
+    new THREE.LineBasicMaterial({color:0xadc1ba,transparent:true,opacity:.4}))
+  volume.add(trim);building.add(volume)
   const hour=Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0]??'20',10)
   attachExterior(variant, building, model => {
     fitResidence(model,width,depth)
+    volume.removeFromParent();volume.geometry.dispose();volume.material.dispose()
+    trim.geometry.dispose();trim.material.dispose()
     model.traverse(child => {
       if (child instanceof THREE.Mesh) {
         // Cutaway opacity belongs to this building alone.
@@ -376,7 +442,7 @@ function addBuilding(lot:{name:string;floors:number;x:number;y:number}, residenc
   })
   building.position.set(x-50,0,y-50)
   scene.add(building)
-  register(building, {title:name,type:`${floors} 层老旧住宅`,detail:'点击定位楼栋；使用楼内剖面查看居民与楼梯通行',x:lot.x,y:lot.y})
+  register(building, {objectId:lot.id,title:name,type:`${floors} 层老旧住宅`,detail:'点击定位楼栋；使用楼内剖面查看居民与楼梯通行',x:lot.x,y:lot.y})
   return building
 }
 
@@ -452,9 +518,24 @@ function addExit(name: string, x: number, z: number, access?:{x:number;y:number}
   if (!gate) return
   const fallback=group.children.filter(child=>child.name.startsWith('exit-')&&child.name!=='exit-painted-threshold')
   visual.gate=gate
-  visual.load=()=>attachExterior(gate,group,model=>{
+  if(!gateChoices.value.includes(gate))gateChoices.value.push(gate)
+  visual.load=()=>{
+    pendingGates.value.add(gate)
+    attachExterior(gate,group,model=>{
+    pendingGates.value.delete(gate)
     failedGates.value.delete(gate)
-    if (!fitDetailedExit(model,group,roads,solids)) return false
+    if (!fitDetailedExit(model,group,roads,solids)) {
+      incompatibleGates.value.add(gate)
+      return false
+    }
+    incompatibleGates.value.delete(gate)
+    if(isNight) {
+      const entrance=new THREE.PointLight(0xffd494,23,9,2)
+      entrance.position.set(.8,5.09,.41)
+      const desk=new THREE.PointLight(0xffda95,5.9,3.6,2)
+      desk.position.set(6.18,2.39,-.17)
+      model.add(entrance,desk)
+    }
     model.traverse(part=>{
       if(!(part instanceof THREE.Mesh) || !(part.material instanceof THREE.MeshStandardMaterial) || !part.material.name.startsWith('门灯暖白漫射罩'))return
       part.material=part.material.clone()
@@ -462,7 +543,8 @@ function addExit(name: string, x: number, z: number, access?:{x:number;y:number}
       marker.materials.push(part.material)
     })
     fallback.forEach(child=>child.visible=false)
-  })
+    })
+  }
   visual.load()
 }
 
@@ -482,6 +564,7 @@ function createRobot(): void {
   scan.rotation.x = -Math.PI / 2; scan.position.set(0, 1, -6); scan.visible=false;robotGroup.add(scan);robotGroup.userData.scan=scan
   robotGroup.position.copy(worldPoint(18, 53)); scene.add(robotGroup)
   register(robotGroup, { title: '巡检广播机器人 R-01', type: '具身智能体', detail: '点击后可推进感知—复核—上报—执行闭环', action: 'robot', x: 18, y: 53 })
+  patrolActors.set('R-01',robotGroup)
   if(props.robot)void actorAssets.robot(robotGroup)
 }
 
@@ -523,10 +606,12 @@ function buildScene(): void {
   sceneMaterials.setQuality(quality.value)
   const hour = Number.parseInt(props.simulation?.world?.parameters?.start_time?.split(':')[0] ?? '20', 10)
   const night = hour >= 18 || hour < 6
+  isNight=night
   const background = night ? 0x061710 : 0x13261f
   scene = new THREE.Scene(); scene.background = new THREE.Color(background); scene.fog = new THREE.FogExp2(background, night ? .00135 : .0009)
+  sky=closeSky(night);scene.add(sky)
   camera = new THREE.PerspectiveCamera(48, 1, .1, 400); camera.position.copy(targetCameraPosition)
-  renderer = new THREE.WebGLRenderer({ antialias: qualityFactor === 1, powerPreference: 'high-performance' }); renderer.setPixelRatio(Math.min(window.devicePixelRatio, qualityFactor === 1 ? 1.5 : 1)); renderer.shadowMap.enabled = quality.value !== 'low'; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer = new THREE.WebGLRenderer({ antialias: qualityFactor >= .72, powerPreference: 'high-performance' }); renderer.setPixelRatio(Math.min(window.devicePixelRatio, qualityFactor === 1 ? 1.5 : 1)); renderer.shadowMap.enabled = quality.value !== 'low'; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = night ? 1.03 : .8
   if (renderer.extensions.has('EXT_color_buffer_float') && !matchMedia('(pointer:coarse)').matches) {
     courtyardShading = new ContactShading()
@@ -563,12 +648,7 @@ function buildScene(): void {
   for(const object of scene.children)if(!beforeCommunity.has(object))communityContext.add(object)
   scene.add(patrolCoverage.group)
   createFireSystem(); createRobot(); createResidents(); updateEntities(); indoorGeometry.visible = false
-  if(props.simulation?.environment.indoor) {
-    indoorFireVisuals=new IndoorFireVisuals(props.simulation.environment.indoor,worldPoint,(object,data)=>register(object,data as Parameters<typeof register>[1]),props.simulation.spatial_network?.edges,()=>markRenderDirty())
-    indoorFireVisuals.setQuality(quality.value)
-    scene.add(indoorFireVisuals.group)
-    focusIndoorFloor(props.indoorFloor??props.simulation.world?.parameters?.fire_floor??1)
-  }
+  if(props.simulation?.environment.indoor)focusIndoorFloor(props.indoorFloor??props.simulation.world?.parameters?.fire_floor??1)
   if (!indoorView.value) loadExterior()
   renderer.domElement.addEventListener('pointerdown', onPointerDown)
   renderer.domElement.addEventListener('pointerup', onPointerUp)
@@ -583,7 +663,7 @@ function buildScene(): void {
     frameFireSources()
   } else if (!props.simulation?.environment.indoor) {
     const origin = props.simulation?.world?.fire_source?.ignition_position ?? props.simulation?.world?.fire_origin
-    const overview=!props.compact&&frameCommunityOverview()
+    const overview=(!props.compact||props.simulation?.map_only||props.simulation?.patrol)&&frameCommunityOverview()
     if (!overview && origin) {
       targetLookAt.copy(worldPoint(origin.x, origin.y, origin.height))
       targetCameraPosition.copy(targetLookAt).add(props.compact ? new THREE.Vector3(24, 32, 30) : new THREE.Vector3(42, 48, 48))
@@ -980,6 +1060,33 @@ function indoorActorVisible(person:{height?:number;building_id?:string;indoor_st
   const height=person.height??0, level=floorHeight(visibleIndoorFloor.value)
   return height===0||floorContainsHeight(height,level,visibleIndoorFloor.value===1?0:floorHeight(visibleIndoorFloor.value-1)+.06)
 }
+function inspectResponse(value:string) {
+  if(!controls || !camera || !value)return
+  if(indoorView.value)toggleIndoor(true)
+  if(toolMode.value!=='inspect')toolMode.value='inspect'
+  viewMode.value='director';controls.enabled=true;selected.value=null
+  if(value==='overview'){setView('director');return}
+  const split=value.indexOf(':'), id=value.slice(split+1)
+  let mode=value.slice(0,split) as ResponseView
+  const gate=exitModels.find(item=>item.gate===id)
+  const vehicle=props.simulation?.vehicles?.find(item=>item.id===id)
+  const root=gate?.group??(mode==='scan'?patrolActors.get(id):vehicleVisuals?.layer.children.find(item=>item.name===id))
+  if(!root||!root.visible){flashNotice('当前时刻无法定位该对象。');return}
+  if(incompatibleGates.value.has(id)){
+    mode='gate'
+    flashNotice('该处精细门岗会占用道路或建筑，已保留净空标记。')
+  }
+  if(vehicle?.kind==='firetruck')mode='truck'
+  normalLens()
+  const frame=responseCamera(mode,root,camera.aspect)
+  camera.fov=frame.fov;camera.updateProjectionMatrix()
+  targetLookAt.copy(frame.target);targetCameraPosition.copy(frame.position)
+  // Avoid flying the camera through closed buildings when jumping between entrances.
+  camera.position.copy(frame.position);controls.target.copy(frame.target);controls.update()
+  sceneToolsExpanded.value=false
+  renderDirty=true
+}
+
 function focusPoint(x: number, y: number): void {
   normalLens()
   if(indoorView.value)toggleIndoor(true)
@@ -1077,7 +1184,7 @@ function selectCurrentResident(): void {
   selectedResidents.value = [id]; toolMode.value = 'residents'; controls.enabled = false
   emit('selection', selectedResidents.value); updateEntities()
 }
-defineExpose({ focusPoint, focusBuilding, focusResident, focusPassage, showIndoor, selectResidents, focusIndoorFloor, focusIndoorZone, focusKitchen, focusTaskTarget })
+defineExpose({ inspectResponse, patrolView, focusPoint, focusBuilding, focusResident, focusPassage, showIndoor, selectResidents, focusIndoorFloor, focusIndoorZone, focusKitchen, focusTaskTarget })
 
 function animate(time = 0): void {
   animationFrame = requestAnimationFrame(animate)
@@ -1096,7 +1203,12 @@ function animate(time = 0): void {
   if(activelyAnimating)visualSeconds+=delta
   const effectTime=effectClock.at(props.elapsedSeconds,activelyAnimating&&!reducedMotion&&props.effectsEnabled!==false,performance.now())
   const wind = props.simulation?.world?.parameters?.wind_direction ?? '微风'
-  fireEffects?.update(effectTime, showFireSource.value ? props.simulation?.fire.intensity ?? 0 : 0, props.simulation?.fire.smoke_radius ?? 8, wind, camera, qualityFactor,Boolean(props.simulation?.environment.indoor),indoorFlameBounds.value)
+  const primary=props.simulation?.fire.sources?.[0]??props.simulation?.fire
+  for(const [i,effect] of extraFires.entries()){
+    const source=props.simulation?.fire.sources?.[i+1]
+    if(source && effect.group.visible)effect.update(effectTime,source.intensity,source.smoke_radius,wind,camera,qualityFactor,false)
+  }
+  fireEffects?.update(effectTime, showFireSource.value ? primary?.intensity ?? 0 : 0, primary?.smoke_radius ?? 8, wind, camera, qualityFactor,Boolean(props.simulation?.environment.indoor),indoorFlameBounds.value)
   if(fireLight)fireLight.visible=showFireSource.value
   if(fireCore)fireCore.visible=showFireSource.value
   for(const mesh of [...residentMeshes.values(),...helperMeshes.values()]) {
@@ -1110,11 +1222,14 @@ function animate(time = 0): void {
   }
   crowdRenderer?.update(camera, new Set([...selectedResidents.value, activeResident.value?.id ?? '']), quality.value === 'high' ? 24 : quality.value === 'medium' ? 12 : 6, time / 1000, activelyAnimating,
     (model, actor) => { if (!actorAssets.updatePerson(model, delta, actor.userData.frameDistance ?? 0, activelyAnimating, camera)) posePerson(model, actor.userData.moved, visualSeconds, actor.userData.exposed, actor.userData.crowded) })
-  if(robotGroup?.userData.targetPosition) {
-    const distance=actorMotion.step(robotGroup, delta, activelyAnimating)
-    for(const wheel of robotGroup.userData.wheels as THREE.Mesh[])wheel.rotation.x-=distance/.23
-    actorAssets.updateRobot(robotGroup, distance, props.robot?.state ?? 'idle', activelyAnimating, visualSeconds)
+  for(const actor of patrolActors.values()){
+    if(!actor.visible)continue
+    const distance=actor.userData.patrol?patrolMotion.step(actor,activelyAnimating,time):actorMotion.step(actor,delta,activelyAnimating)
+    for(const wheel of actor.userData.wheels as THREE.Mesh[])wheel.rotation.x-=distance/.23
+    const state=actor.userData.patrol?(survey.value?.sensor_active?'scanning':'idle'):props.robot?.state??'idle'
+    actorAssets.updateRobot(actor,distance,state,activelyAnimating,visualSeconds)
   }
+  if(patrolCoverage.group.visible)patrolCoverage.step(effectTime,activelyAnimating&&!reducedMotion,patrolActors)
   if (fireLight) {
     const strength=THREE.MathUtils.clamp((props.simulation?.fire.intensity??0)/100,0,1)
     const pulse=reducedMotion || props.effectsEnabled===false ? 0 : Math.sin(effectTime*11)+.4*Math.sin(effectTime*19)
@@ -1140,10 +1255,28 @@ function animate(time = 0): void {
     else { camera.position.lerp(targetCameraPosition, 1-Math.exp(-delta*7)); controls.target.lerp(targetLookAt, 1-Math.exp(-delta*8)) }
   }
   controls.update()
+  const distanceToFocus=camera.position.distanceTo(controls.target)
+  const detail=detailVisibility(distanceToFocus,indoorView.value)
+  sky.visible=detail.sky>0
+  if(sky.visible){
+    sky.position.copy(camera.position)
+    sky.material.uniforms.fade!.value=detail.sky
+  }
+  if(!indoorView.value)scene.environmentIntensity=.12+detail.sky*(isNight?.135:.34)
+  for(const point of assemblyModels.values()){
+    const sign=point.group.getObjectByName('assembly-wayfinding-label')
+    if(sign)sign.visible=detail.labels
+  }
+  for(const pin of placementPins)if(pin.visible){
+    pin.scale.setScalar(detail.markerScale)
+    const paint=pin.material as THREE.MeshBasicMaterial
+    paint.depthTest=distanceToFocus<30
+    pin.position.y=1.65*detail.markerScale
+  }
   for(const child of scene.children)if(child instanceof THREE.Sprite && child.userData.buildingLabel) {
     const distance=child.position.distanceTo(camera.position)
     const width=Math.min(13,Math.max(2,distance*.21*Math.tan(camera.fov*Math.PI/360)));child.scale.set(width,width*72/384,1)
-    child.visible=viewMode.value!=='resident' && distance>12 && !indoorView.value && !props.buildingSignals?.some(signal=>signal.id===child.userData.buildingLabel)
+    child.visible=viewMode.value!=='resident' && distance>12 && detail.labels && !props.buildingSignals?.some(signal=>signal.id===child.userData.buildingLabel)
   }
   buildingReleaseVisuals.step(camera,!indoorView.value&&viewMode.value!=='resident'&&!props.compact)
   if(indoorFireVisuals?.group.visible)indoorFireVisuals.step(effectTime,camera,qualityFactor,roomInspection.value,delta,activelyAnimating&&!reducedMotion&&props.effectsEnabled!==false)
@@ -1153,12 +1286,12 @@ function animate(time = 0): void {
   frameCount++
   if(time-sampleStarted>=1000) {
     fps.value=activelyAnimating?Math.round(frameCount*1000/(time-sampleStarted)):0
-    if (activelyAnimating && !reducedMotion && fps.value > 0 && fps.value < 22) slowFrameSamples++
+    if (activelyAnimating && modelResourceStatus.value==='ready' && !reducedMotion && fps.value > 0 && fps.value < 22) slowFrameSamples++
     else if (fps.value >= 28 || !activelyAnimating) slowFrameSamples=0
-    if (slowFrameSamples >= 3 && quality.value !== 'low') {
+    if (slowFrameSamples >= 5 && quality.value !== 'low' && (quality.value==='high'||fps.value<13)) {
       quality.value = quality.value === 'high' ? 'medium' : 'low'
       slowFrameSamples=0
-      flashNotice(`设备帧率偏低，已切换为${quality.value === 'medium' ? '均衡' : '流畅'}画质`)
+      if(!props.compact)flashNotice(`设备帧率偏低，已切换为${quality.value === 'medium' ? '均衡' : '流畅'}画质`)
     }
     frameCount=0;sampleStarted=time
   }
@@ -1168,9 +1301,10 @@ function animate(time = 0): void {
 
 function updateCameraFollow(): void {
   if (viewMode.value === 'robot' && robotGroup) {
-    const offset = new THREE.Vector3(2.8, 2.3, 4.4).applyAxisAngle(new THREE.Vector3(0, 1, 0), robotGroup.rotation.y)
-    targetCameraPosition.copy(robotGroup.position).add(offset)
-    targetLookAt.copy(robotGroup.position).add(new THREE.Vector3(0, .65, 0))
+    const actor=patrolActors.get(followedCar.value)??robotGroup
+    const offset = new THREE.Vector3(2.8, 3.4, 5.8).applyAxisAngle(new THREE.Vector3(0, 1, 0), actor.rotation.y)
+    targetCameraPosition.copy(actor.position).add(offset)
+    targetLookAt.copy(actor.position).add(new THREE.Vector3(0, .65, -1.2).applyAxisAngle(new THREE.Vector3(0,1,0),actor.rotation.y))
   }
   if (viewMode.value === 'resident' && activeResident.value) {
     const mesh = residentMeshes.get(activeResident.value.id)
@@ -1249,7 +1383,23 @@ function updateStairHeat(): void {
 }
 
 function updateEntities(): void {
-  patrolCoverage.update(props.simulation?.patrol,worldPoint)
+  if(!scene||destroyed)return
+  syncIndoorVisuals()
+  patrolCoverage.update(survey.value,worldPoint,props.elapsedSeconds)
+  for(const pin of placementPins)pin.visible=false
+  props.placementPoints?.forEach(([x,y],i)=>{
+    const pin=placementPins[i]??=new THREE.Mesh(new THREE.OctahedronGeometry(.76),
+      new THREE.MeshBasicMaterial({color:i?0x73ecdb:0xffbb42,toneMapped:false,depthTest:false,transparent:true}))
+    if(!pin.parent){scene.add(pin);pin.renderOrder=200}
+    pin.visible=true;pin.position.copy(worldPoint(x,y));pin.position.y=1.65
+  })
+  for(const effect of extraFires)effect.group.visible=false
+  props.simulation?.fire.sources?.slice(1).forEach((source,i)=>{
+    const effect=extraFires[i]??=new FireEffects()
+    if(!effect.group.parent)scene.add(effect.group)
+    effect.group.position.copy(worldPoint(...source.origin))
+    effect.group.visible=source.intensity>0&&!indoorView.value
+  })
   patrolCoverage.group.visible=!indoorView.value
   if(selected.value?.spatialEdgeId){
     const id=selected.value.spatialEdgeId
@@ -1381,18 +1531,36 @@ function updateEntities(): void {
   for (const [id, mesh] of helperMeshes) if (!visibleStaff.has(id)) mesh.visible = false
   for (const [id, line] of helperLinkLines) if (!visibleStaff.has(id)) line.visible = false
   if (robotGroup) {
-    robotGroup.visible=Boolean(props.robot)&&!indoorView.value
-    if(props.robot&&!robotGroup.userData.assetModelStatus)void actorAssets.robot(robotGroup)
+    const fleet=survey.value?.vehicles??[]
+    for(const actor of patrolActors.values())actor.visible=false
+    const now=performance.now()
+    for(const car of fleet){
+      let actor=patrolActors.get(car.robot_id)
+      if(!actor){
+        actor=createPatrolRobot()
+        scene.add(actor);patrolActors.set(car.robot_id,actor)
+        register(actor,{title:'巡检车 '+car.robot_id,type:'协同巡检',detail:'独立采样，覆盖面积按全队去重。'})
+      }
+      actor.userData.patrol=true
+      actor.visible=!indoorView.value
+      if(!actor.userData.assetModelStatus)void actorAssets.robot(actor)
+      patrolMotion.accept(actor,car,props.elapsedSeconds,props.status==='running',worldPoint,now)
+      Object.assign(actor.userData.selection,{x:car.sensor_xy_m[0],y:car.sensor_xy_m[1]})
+      if(actor.userData.scan)actor.userData.scan.visible=false
+    }
+    if(!fleet.length&&props.robot){
+      robotGroup.userData.patrol=false
+      robotGroup.visible=!indoorView.value
+      if(!robotGroup.userData.assetModelStatus)void actorAssets.robot(robotGroup)
+      const next=worldPoint(props.robot.x, props.robot.y)
+      const taskRoute = currentRobotTask.value?.route_points ?? props.robot.task_queue?.filter(task => task.status === 'completed').slice(-1)[0]?.route_points ?? []
+      actorMotion.accept(robotGroup,next,taskRoute.map(p=>worldPoint(p.x,p.y,p.height)),props.elapsedSeconds,props.status==='running')
+      if(robotGroup.userData.scan)robotGroup.userData.scan.visible=!survey.value&&['sensing','inspecting','scanning','verifying'].includes(props.robot.state)
+    }
+    if (!props.robot && selected.value?.action === 'robot')selected.value=null
+    if(props.robot)rebuildRoute()
   }
-  if (!props.robot && selected.value?.action === 'robot') selected.value = null
-  if (props.robot && robotGroup) {
-    const next=worldPoint(props.robot.x, props.robot.y)
-    const taskRoute = currentRobotTask.value?.route_points ?? props.robot.task_queue?.filter(task => task.status === 'completed').slice(-1)[0]?.route_points ?? []
-    actorMotion.accept(robotGroup, next, taskRoute.map(p => worldPoint(p.x, p.y, p.height)), props.elapsedSeconds, props.status === 'running')
-    robotGroup.userData.targetPosition=next
-    if(robotGroup.userData.scan)robotGroup.userData.scan.visible=!props.simulation?.patrol&&['sensing','inspecting','scanning','verifying'].includes(props.robot.state)
-    rebuildRoute()
-  }
+
   for (const resident of props.simulation?.residents ?? []) {
     const mesh = residentMeshes.get(resident.id)
     if (mesh) {
@@ -1567,6 +1735,14 @@ function onPointerUp(event: PointerEvent): void {
   if (pointerStart.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 5) return
   const bounds = renderer.domElement.getBoundingClientRect(); pointer.x = ((event.clientX - bounds.left) / bounds.width) * 2 - 1; pointer.y = -((event.clientY - bounds.top) / bounds.height) * 2 + 1
   raycaster.setFromCamera(pointer, camera)
+  if(props.facilityIds?.length){
+    const match=raycaster.intersectObjects(interactiveMeshes,true).find(item=>
+      isVisibleTarget(item.object)&&item.object.userData.selection?.objectId)
+    const id=match?.object.userData.selection?.objectId
+    if(id&&props.facilityIds.includes(id))emit('fireSourcePick',id)
+    else flashNotice('请选择与当前隐患类型相符的设施。')
+    return
+  }
   if(props.groundSelection){
     const point=raycaster.intersectObject(groundPlane)[0]?.point
     if(point){emit('groundPick',[Number((point.x+50).toFixed(2)),Number((point.z+50).toFixed(2))])}
@@ -1698,7 +1874,7 @@ function selectAccessibleObject(event: Event): void {
   if (!key.startsWith('resident-')) setView('director')
   if (key.startsWith('vehicle:')) {
     const vehicle = props.simulation?.vehicles?.find(v => v.id === key.slice(8))
-    if (vehicle) { selected.value = { title: vehicle.name, type: '可调度应急车辆', detail: vehicle.reason, vehicleId: vehicle.id, x: vehicle.x, y: vehicle.y }; focusPoint(vehicle.x, vehicle.y) }
+    if (vehicle) { inspectResponse('vehicle:'+vehicle.id); selected.value = { title: vehicle.name, type: '可调度应急车辆', detail: vehicle.reason, vehicleId: vehicle.id, x: vehicle.x, y: vehicle.y } }
     return
   }
   if (key.startsWith('object:')) {
@@ -1758,7 +1934,7 @@ function onContextRestored(): void { recoveringContext.value = false; renderErro
 
 // Live messages replace the affected state branches; avoid traversing every route
 // and frozen model twice for each population tick.
-watch(() => [props.robot, props.simulation, props.highContrast, props.status, props.elapsedSeconds], () => { void nextTick(updateEntities) })
+watch(() => [props.patrolEvidence, props.placementPoints, props.robot, props.simulation, props.highContrast, props.status, props.elapsedSeconds], () => { void nextTick(updateEntities) })
 watch(() => props.fireSourceSelection, () => updateEntities(), { deep: true })
 watch(()=>props.buildingSignals,()=>{updateEntities();renderDirty=true})
 watch(()=>props.simulation?.environment.indoor?.source_zone_id,()=>{if(roomInspection.value&&scene)focusKitchen()})
@@ -1782,12 +1958,16 @@ watch(()=>[viewMode.value,activeResident.value?.id,activeResident.value?.current
 })
 watch(quality,applyQuality)
 watch(() => props.elapsedSeconds,value=>{visualSeconds=value;renderDirty=true},{immediate:true})
+let lastCueSequence=0
 watch(() => props.events?.[0]?.sequence, () => {
-  const event = props.events?.[0]
-  if (!event || !scene) return
+  const event=props.events?.find(e=>['hazard.detected','fire.ignited','hazard.resolved'].includes(e.event_type)&&e.sequence>lastCueSequence)
+    ??props.events?.[0]
+  lastCueSequence=props.events?.[0]?.sequence??0
+  if (!event || !scene || event.event_type==='patrol.sampled')return
   directorCue.value = event.message
-  const target = event.payload?.x !== undefined && event.payload?.y !== undefined ? worldPoint(event.payload.x, event.payload.y) : null
-  if (target && !props.compact && !indoorView.value && props.cameraEnabled !== false) { normalLens(); targetLookAt.copy(target); targetCameraPosition.copy(target).add(new THREE.Vector3(18, 24, 22)); renderDirty = true }
+  const xy=event.payload?.target_xy_m??event.payload?.origin
+  const target=xy?.length?worldPoint(xy[0]!,xy[1]!,xy[2]):event.payload?.x!==undefined&&event.payload?.y!==undefined?worldPoint(event.payload.x,event.payload.y):null
+  if (target && !userOrbiting && viewMode.value==='director' && !props.compact && !indoorView.value && props.cameraEnabled !== false) { normalLens(); targetLookAt.copy(target); targetCameraPosition.copy(target).add(new THREE.Vector3(18, 24, 22)); renderDirty = true }
   window.setTimeout(() => { if (directorCue.value === event.message) directorCue.value = '' }, 4200)
 })
 onMounted(() => {
@@ -1798,8 +1978,9 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   patrolCoverage.dispose()
+  patrolActors.clear();extraFires.length=0;placementPins.length=0
   clearPassageFocus()
-  indoorFireVisuals?.dispose()
+  indoorFireVisuals?.dispose();indoorTargets.clear()
   studioEnvironment?.dispose(); studioEnvironment=undefined;communityContext.clear();stairSurfaces.length=0
   vehicleVisuals?.dispose(); vehicleVisuals = null
   rescueVisuals?.dispose(); rescueVisuals = null
@@ -1817,7 +1998,7 @@ onBeforeUnmount(() => {
   roadVisuals.dispose()
   buildingReleaseVisuals.dispose()
   assemblyModels.clear()
-  exitModels.length=0
+  exitModels.length=0;gateChoices.value=[];incompatibleGates.value.clear();pendingGates.value.clear()
   scene?.traverse((object) => {
     const mesh = object as THREE.Mesh
     mesh.geometry?.dispose()
@@ -1836,8 +2017,12 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
 </script>
 
 <style scoped>
+.compact-scene-views{position:absolute;top:10px;right:12px;z-index:6;box-shadow:0 2px 8px #041b164d}
+
 .robot-execution { margin-block: 16px; padding-block: 14px; border-block: 1px solid var(--border-default); font-size: 14px; line-height: 1.6; }
 .robot-execution__state { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+.patrol-follow{position:absolute;left:18px;top:88px;z-index:6;display:grid;gap:5px;padding:12px 16px;border-radius:10px;background:rgba(11,35,36,.91);color:#e6fffa;font-size:14px;line-height:1.45;font-variant-numeric:tabular-nums}
+.patrol-follow button{color:#93edcd;border:1px solid #558d82;padding:6px;background:transparent;border-radius:6px;cursor:pointer}
 .robot-execution__state strong { font-size: 16px; }
 .robot-execution p { margin-block: 10px; overflow-wrap: anywhere; }
 .robot-execution progress { display: block; width: 100%; height: 6px; margin-block: 12px; border: 0; appearance: none; accent-color: var(--action-primary); }
@@ -1867,8 +2052,15 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
 </style>
 
 <template>
-  <section class="twin-stage" :class="{ 'twin-stage--compact': compact, 'twin-stage--indoor': indoorView, 'twin-stage--object-open': inspectorOpen, 'twin-stage--resident-view': viewMode === 'resident' }" :data-status="status">
+  <section class="twin-stage" :class="{ 'twin-stage--compact': compact, 'twin-stage--indoor': indoorView, 'twin-stage--object-open': inspectorOpen, 'twin-stage--resident-view': viewMode === 'resident' }" :data-status="status" :data-models="modelResourceStatus" :data-clearance-fallback="incompatibleGates.size">
     <div class="twin-stage__viewport" ref="host" role="application" aria-label="安巷社区三维消防演练沙盘。方向键旋转，加减键缩放，Home 返回鸟瞰；按 Tab 使用对象导航与操作工具。" tabindex="0" @keydown="onSceneKeydown" @dragover.prevent @drop="dropEvent">
+      <div v-if="viewMode==='robot'&&survey&&currentPatrolCar" class="patrol-follow" aria-label="跟车巡检">
+        <strong>{{followedCar}} · {{currentPatrolCar.speed_mps?.toFixed(1)??'—'}} m/s</strong>
+        <span>覆盖 {{survey.covered_m2}} m² · {{survey.eligible_m2?(100*survey.covered_m2/survey.eligible_m2).toFixed(1)+'%':'—'}}</span>
+        <span v-if="survey.sensor_active">连续命中 {{currentPatrolCar.last_sample?.consecutive_hits??0}} / {{survey.required_hits}} · {{Math.max(0,survey.deadline_s-elapsedSeconds)}} s</span>
+        <button type="button" @click="patrolView('director')">退出跟车</button>
+      </div>
+      <ResponseViewSelect v-if="compact && !indoorView && simulation?.vehicles?.length" class="compact-scene-views" :vehicles="simulation.vehicles" :patrol-ids="survey?.vehicles?.map(v=>v.robot_id)" :gates="gateChoices" @pick="inspectResponse"/>
       <div v-if="marquee" class="spatial-marquee" :style="{left:marquee.left+'px',top:marquee.top+'px',width:marquee.width+'px',height:marquee.height+'px'}"></div>
       <div v-if="worldLabel" class="twin-world-label"><span>平行世界</span><strong>{{ worldLabel }}</strong></div>
       <div v-if="!compact" class="twin-stage__topline">
@@ -1881,6 +2073,7 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
       <div v-if="!compact" ref="sceneUtilities" class="scene-utilities" role="group" aria-label="现场显示与车辆工具" :data-expanded="sceneToolsExpanded">
         <button class="scene-utilities-toggle" type="button" aria-label="现场工具" :aria-expanded="sceneToolsExpanded" :aria-controls="sceneToolsId" @click="sceneToolsExpanded=!sceneToolsExpanded"><AppIcon name="eye" :size="18" />{{sceneToolsExpanded?'收起工具':'现场工具'}}<AppIcon name="chevron" :size="16" /></button>
         <div :id="sceneToolsId" class="scene-utilities-content">
+        <ResponseViewSelect v-if="simulation?.vehicles?.length||gateChoices.length" :vehicles="simulation?.vehicles" :patrol-ids="survey?.vehicles?.map(v=>v.robot_id)" :gates="gateChoices" @pick="inspectResponse"/>
         <a class="scene-tour" href="/tour" target="_blank" rel="noopener" title="在新标签页打开小区三维漫游"><AppIcon name="compass" :size="18" />小区三维漫游</a>
         <label v-if="displayToolsOpen" class="scene-quality">画面品质<select v-model="quality" aria-label="三维画质"><option value="high">精细</option><option value="medium">均衡</option><option value="low">流畅</option></select><small role="status" :title="actorAssetLabel">{{ modelResourceStatus === 'loading' ? '模型加载中' : modelResourceStatus === 'fallback' ? '轻量模型' : status === 'running' && fps ? fps + ' fps' : '静止省电' }}</small></label>
         <button type="button" :disabled="!indoorBuildings.length" :title="indoorBuildings.length ? '显示楼内通道、楼梯与居民位置' : '当前场次没有可观察的室内通道，请检查场景配置或新建连续空间演练'" :aria-pressed="indoorView" @click="showIndoor"><AppIcon name="building" :size="18" />{{ indoorView ? '恢复建筑外观' : '查看楼内透视' }}</button>
@@ -2008,6 +2201,8 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
 
 
 <style scoped>
+.compact-scene-views{position:absolute;top:10px;right:12px;z-index:6;box-shadow:0 2px 8px #041b164d}
+
 .spatial-marquee{position:absolute;z-index:15;pointer-events:none;border:1px solid #b5eede;background:#a2e9d329}.indoor-toggle{position:absolute;left:16px;bottom:155px;z-index:12;padding:10px 14px;border:1px solid #628a7d;border-radius:8px;background:#16392fee;color:#e9f2e9;font-size:13px;cursor:pointer;min-height:40px}.spatial-action-preview{position:absolute;z-index:16;right:4.75rem;bottom:4.7rem;width:min(25rem,calc(100% - 19rem));border:1px solid #5c8179;border-radius:.85rem;background:#edf1e9;color:#172c28;padding:1rem;box-shadow:0 22px 52px rgba(0,0,0,.34)}.spatial-action-preview header{display:flex;align-items:start;justify-content:space-between;gap:1rem;border-bottom:1px solid #c6d1cb;padding-bottom:.7rem}.spatial-action-preview header span,.spatial-action-preview header strong{display:block}.spatial-action-preview header span{color:#58716b;font-size:.65rem}.spatial-action-preview header strong{margin-top:.2rem;font-size:.9rem;overflow-wrap:anywhere}.spatial-action-preview header button{display:grid;place-items:center;flex:0 0 auto;width:2rem;height:2rem;border:0;border-radius:.4rem;background:transparent;color:#46605a}.spatial-action-loading{display:flex;align-items:center;gap:.65rem;padding:1.3rem 0;color:#58716b;font-size:.75rem}.spatial-action-loading i{width:1rem;height:1rem;border:2px solid #a8bbb5;border-top-color:#1b6a60;border-radius:50%;animation:spatial-spin .75s linear infinite}.spatial-action-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;margin-top:.75rem}.spatial-action-metrics>div{min-width:0;border:1px solid #d1d9d5;border-radius:.5rem;background:#f9faf6;padding:.55rem}.spatial-action-metrics span,.spatial-action-metrics strong{display:block}.spatial-action-metrics span{color:#71827e;font-size:.58rem}.spatial-action-metrics strong{margin-top:.18rem;font-size:.76rem;font-variant-numeric:tabular-nums}.spatial-action-metrics small{font-size:.58rem;font-weight:500}.spatial-impact{margin-top:.7rem;border-top:1px solid #c6d1cb;padding-top:.65rem}.spatial-impact>span{color:#9a4b36;font-size:.62rem;font-weight:700}.spatial-impact>div{display:grid;grid-template-columns:1fr 1fr;gap:.45rem;margin-top:.4rem}.spatial-impact p{display:flex;justify-content:space-between;gap:.4rem;margin:0;border-radius:.45rem;background:#e0e8e1;padding:.5rem;color:#58716b;font-size:.62rem}.spatial-impact p strong{color:#183b34;font-variant-numeric:tabular-nums}.spatial-action-note{margin:.7rem 0 0;color:#536b65;font-size:.67rem;line-height:1.55}.spatial-evidence{display:flex;align-items:center;gap:.4rem;margin:.55rem 0 0;color:#736025;font-size:.62rem}.spatial-action-buttons{display:grid;grid-template-columns:.7fr 1fr;gap:.5rem;margin-top:.8rem}.spatial-action-buttons button{display:flex;align-items:center;justify-content:center;gap:.35rem;min-height:2.5rem;border:1px solid #91a39e;border-radius:.55rem;background:transparent;color:#284b44;font-size:.7rem;font-weight:700}.spatial-action-buttons button:last-child{border-color:#1d685e;background:#1d685e;color:#fff}.spatial-action-buttons button:disabled{opacity:.45;cursor:not-allowed}@keyframes spatial-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spatial-action-loading i{animation:none}}@media(max-width:900px){.spatial-action-preview{right:4rem;bottom:3.3rem;width:min(23rem,calc(100% - 15rem))}}@media(max-width:700px){.indoor-toggle{bottom:12px;left:12px}.spatial-action-preview{position:fixed;z-index:120;right:.55rem;bottom:4.4rem;left:.55rem;width:auto;max-height:calc(100dvh - 9rem);overflow:auto;padding:.85rem}.spatial-action-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .resident-pov-hud{position:absolute;z-index:11;right:1rem;bottom:1rem;width:min(27rem,calc(100% - 2rem));padding:.85rem 1rem;border:1px solid rgba(111,193,181,.42);border-radius:.7rem;background:rgba(5,25,23,.9);color:#edf8f4;box-shadow:0 18px 42px rgba(0,0,0,.32),inset 0 1px rgba(255,255,255,.06);backdrop-filter:blur(12px)}.resident-pov-hud header{display:flex;align-items:center;justify-content:space-between;gap:1rem}.resident-pov-hud header span,.resident-pov-hud header strong{display:block}.resident-pov-hud header span{color:#73cdbf;font-size:.6rem;letter-spacing:.1em}.resident-pov-hud header strong{margin-top:.18rem;font-size:.9rem}.resident-pov-hud>p{margin:.55rem 0 .7rem;color:#9eb6b0;font-size:.66rem}.resident-pov-switch{display:flex;gap:.25rem}.resident-pov-switch button{display:grid;place-items:center;width:2rem;height:2rem;border:1px solid #426c64;border-radius:.35rem;background:#103c36;color:#a8e2d7}.resident-pov-switch button:last-child svg{transform:rotate(180deg)}.resident-pov-grid{display:grid;grid-template-columns:1fr 1fr;gap:.4rem}.resident-pov-grid>span{min-width:0;padding:.46rem .55rem;border:1px solid rgba(112,153,144,.22);background:rgba(29,68,62,.45);color:#789a92;font-size:.57rem}.resident-pov-grid strong{display:block;margin-top:.18rem;overflow:hidden;color:#eaf4f0;font-size:.66rem;text-overflow:ellipsis;white-space:nowrap}.resident-pov-exposure{margin-top:.65rem}.resident-pov-exposure>span{display:flex;justify-content:space-between;color:#95aba6;font-size:.6rem}.resident-pov-exposure>span strong{color:#ff826b;font-variant-numeric:tabular-nums}.resident-pov-exposure>i{display:block;height:.28rem;margin-top:.3rem;overflow:hidden;border-radius:1rem;background:#263f3a}.resident-pov-exposure b{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#58c9a4,#e8b64a 55%,#ff5640)}.risk-scale{display:grid!important;grid-template-columns:1fr auto;gap:.1rem .35rem!important;min-width:8.4rem}.risk-scale>i{grid-column:1/-1;width:100%;height:.28rem;border-radius:1rem;background:linear-gradient(90deg,#39c99b,#e2b03e 55%,#ff4935)}.risk-scale small{color:#a8bbb6;font-size:.55rem}.risk-scale small:last-child{text-align:right}.stair-density{padding:.18rem .35rem;border:1px solid rgba(255,180,61,.45);border-radius:.25rem;color:#ffd07a!important;background:rgba(118,68,15,.3)}
 @media(max-width:700px){.resident-pov-hud{right:.55rem;bottom:9rem;width:calc(100% - 1.1rem);padding:.72rem}.resident-pov-grid{grid-template-columns:1fr 1fr}.resident-pov-hud>p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}

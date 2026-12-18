@@ -7,13 +7,21 @@ from html import escape
 import json
 from pathlib import Path
 
-from app.services.history_charts import patrol_charts
-from app.services.history_report import clock, evacuation_overview, patrol_overview, progression, sample_row
+from app.services.history_charts import plot_groups
+from app.services.history_report import clock
+from app.services.debrief import review_sections
+from app.services.debrief_patrol import SAMPLE_HEADERS, samples_for_table
+from app.services.history_graphics import as_svg, diagrams
 
 
 STYLE = '''
 @page{size:A4;margin:16mm}
 *{box-sizing:border-box}body{margin:0;background:#f1f5f2;color:#172c2a;font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+.evidence-chart{width:100%;display:block;margin:12px 0;break-inside:avoid}.analysis{padding:6px 0 13px;border-top:1px solid #dfe9e5}.analysis p{margin:0 0 .7em}
+h3 span{font-size:.82em;margin-right:12px;color:#40736d}.toc{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:5px 20px}.toc a{text-decoration:none}.toc a:hover{text-decoration:underline}
+details{margin:16px 0}summary{cursor:pointer;font-weight:650;color:#115c55}tbody tr:nth-child(even){background:#f7faf9}
+@media(max-width:600px){main section,main header{padding:14px 12px}td,th{padding:5px;font-size:14px;min-width:70px}.evidence-chart{min-width:490px}}
+@media print{.toc,details>summary{display:none}details>div{display:block!important}}
 main{max-width:1050px;margin:auto;padding:clamp(16px,4vw,52px)}header,section{background:white;padding:24px 28px;margin-bottom:20px;border:1px solid #d5e3dc;border-radius:12px}
 header{border-top:5px solid #115c55}h1,h2,h3{color:#115c55;line-height:1.2}a{color:#155a52}small{color:#46625a}
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}dt{font-size:14px}dd{font-size:22px;font-weight:650;margin:0}
@@ -55,47 +63,56 @@ def chart_figures(charts):
             note.append(f'横虚线量程 {radius:g} 米')
         if hits is not None:
             note.append(f'连续 {hits} 次确认')
-        figures.append(('distance', '探测距离（米）', ' · '.join(note)))
+        figures.append(('distance', (charts.get('sensor','') + ' 探测距离（米）').strip(), ' · '.join(note)))
     if charts['coverageLimit'] is not None:
         figures.append(('coverage', '累计覆盖率（%）', '覆盖率按当前已覆盖面积占可巡检面积计算'))
     return '<div class="charts">' + ''.join(
-        f'<figure class="{key}-chart" data-patrol-chart="{data}"><figcaption><strong>{title}</strong>'
-        f'<small>{note}</small></figcaption><div class="chart" role="img" aria-label="{title}"></div></figure>'
+        f'<figure class="{key}-chart" data-patrol-chart="{data}"><figcaption><strong>{html(title)}</strong>'
+        f'<small>{note}</small></figcaption><div class="chart" role="img" aria-label="{html(title)}"></div></figure>'
         for key, title, note in figures
     ) + '</div>'
 
 
-def patrol_section(survey):
-    samples = survey['samples']
-    overview=''.join(f'<p>{html(line)}</p>' for line in patrol_overview(survey))
-    rows=''.join('<tr>'+''.join(f'<td>{html(value)}</td>' for value in sample_row(sample))+'</tr>' for sample in samples)
-    charts = chart_figures(patrol_charts(survey))
-    return f'<h3>巡检取证</h3>{overview}{charts}<div class="table"><table><thead><tr><th>事件</th><th>演练时刻</th><th>距离（米）</th><th>观测结果</th><th>连续有效次数</th></tr></thead><tbody>{rows}</tbody></table></div>'
+def evidence_table(headings, rows):
+    headers = ''.join(f'<th scope="col">{html(value)}</th>' for value in headings)
+    body = ''.join('<tr>' + ''.join(f'<td>{html(cell)}</td>' for cell in row) + '</tr>' for row in rows)
+    return f'<div class="table"><table><thead><tr>{headers}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
 def run_section(run, index):
-    stages = ''.join(f'<p>{html(line)}</p>' for line in progression(run))
-    evacuation = '<h3>封路重算与接应取证</h3>' + ''.join(
-        f'<p>{html(line)}</p>' for line in evacuation_overview(run.evacuation)) if run.evacuation else ''
-    items = ''.join(f'<li>{html(line)}</li>' for line in run.recommendations) or '<li>本场尚无冻结整改建议。</li>'
-    scores = ''.join(f'<tr><th scope="row">{html(item.get("name", ""))}</th>'
-        f'<td>{"不适用" if item.get("max_score") == 0 else html(item.get("score", "—"))}</td>'
-        f'<td>{html(item.get("evidence", "—"))}</td></tr>' for item in run.details)
+    parts = review_sections(run)
+    title = f"场次 {index:02}    {html(run.name)}"
+    scope = '已结束' if run.status == 'ended' else '过程截面'
+    population = run.summary.get('total', run.population)
+    sections, toc = [], []
+    for i, part in enumerate(parts, 1):
+        anchor = f'run-{index}-section-{i}'
+        toc.append(f'<a href="#{anchor}">{i:02}　{html(part["title"])}</a>')
+        paragraphs = ''.join(f'<p>{html(p)}</p>' for p in part['paragraphs'])
+        table = evidence_table(part['columns'], part['rows']) if part['rows'] else ''
+        graphic = as_svg(diagrams(run, i))
+        figures = f'<div class="table">{graphic}</div>' if graphic else ''
+        if i == 6 and run.patrol:
+            figures += ''.join(chart_figures(chart) for _, chart in plot_groups(run.patrol))
+        sections.append(f'<div class="analysis" id="{anchor}"><h3><span>{i:02}</span>{html(part["title"])}</h3>'
+                        f'{paragraphs}{figures}{table}</div>')
+    samples = ''
+    if run.patrol and run.patrol['samples']:
+        samples = ('<details open><summary>附录　逐车采样明细</summary>' +
+                   evidence_table(SAMPLE_HEADERS, samples_for_table(run.patrol)) + '</details>')
     events = ''.join(f'<tr id="run-{index}-event-{event.sequence}"><th scope="row">#{event.sequence}</th>'
         f'<td><time>{clock(event.seconds)}</time></td><td>{html(event.actor)}</td><td>{html(event.message)}</td></tr>'
         for event in run.events)
-    return f'''<section id="run-{index}"><h2>{html(run.name)}</h2><p>{html(run.scene)}</p>
-    <p>场次编号 {html(run.drill_id or '—')} · 证据截至 #{run.event_sequence}</p>
+    return f'''<section id="run-{index}"><h2>{title}</h2>
+    <p>{html(run.scene)}　{scope}　场次编号 {html(run.drill_id or '—')}　证据截至 #{run.event_sequence}</p>
     <dl class="metrics"><div><dt>演练时长</dt><dd>{clock(run.elapsed)}</dd></div>
-    <div><dt>时钟倍率</dt><dd>{run.time_scale:g}×</dd></div><div><dt>人口</dt><dd>{html(run.population if run.population is not None else '—')}</dd></div>
-    <div><dt>最终评分</dt><dd>{html(run.score if run.score is not None else '—')}</dd></div></dl>
-    <h3>指挥摘要</h3>{stages or '<p>本场暂无过程证据。</p>'}
-    {patrol_section(run.patrol) if run.patrol else ''}
-    {evacuation}
-    <h3>评分与证据</h3><div class="table"><table><thead><tr><th>项目</th><th>得分</th><th>依据</th></tr></thead><tbody>{scores or '<tr><td colspan="3">暂无最终评分依据。</td></tr>'}</tbody></table></div>
-    <h3>整改与复训</h3><ol>{items}</ol>
-    <h3>事件时间线</h3><div class="table"><table><thead><tr><th>序号</th><th>演练时钟</th><th>岗位</th><th>事件</th></tr></thead>
-    <tbody>{events or '<tr><td colspan="4">暂无事件记录。</td></tr>'}</tbody></table></div></section>'''
+    <div><dt>事件数量</dt><dd>{len(run.events)}</dd></div>
+    <div><dt>居民人数</dt><dd>{html(population if population is not None else '—')}</dd></div>
+    <div><dt>最终评分</dt><dd>{html(run.score if run.score is not None else '未评分')}</dd></div></dl>
+    <nav aria-label="复盘目录" class="toc">{''.join(toc)}</nav>
+    {''.join(sections)}{samples}
+    <details open><summary>附录　完整事件时间线</summary><div class="table"><table><thead><tr><th>序号</th><th>演练时钟</th><th>岗位</th><th>事件</th></tr></thead>
+    <tbody>{events or '<tr><td colspan="4">暂无事件记录。</td></tr>'}</tbody></table></div></details></section>'''
 
 
 def render_html(report):

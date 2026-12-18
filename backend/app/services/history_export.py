@@ -5,13 +5,18 @@ from typing import Literal
 from fastapi import HTTPException, Response
 
 from app.services.history_report import Report
+from app.services.debrief import review_sections
 
 
-ReportFormat = Literal['pdf', 'md', 'html', 'json']
+ReportFormat = Literal['pdf', 'md', 'html', 'json', 'docx']
 
 
 def report_response(report: Report, filetype: ReportFormat) -> Response:
-    if filetype == 'html':
+    if filetype == 'docx':
+        from app.services.history_word import render_word
+        content = render_word(report)
+        media_type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    elif filetype == 'html':
         from app.services.history_html import render_html
         content, media_type = render_html(report), 'text/html'
     elif filetype == 'md':
@@ -24,7 +29,7 @@ def report_response(report: Report, filetype: ReportFormat) -> Response:
             'evidence_sha256': report.fingerprint(),
             'community': report.community,
             'generated_at': report.generated,
-            'runs': [asdict(run) for run in report.runs],
+            'runs': [{**asdict(run), 'review': review_sections(run)} for run in report.runs],
         }, ensure_ascii=False, default=str, indent=2)
         media_type = 'application/json'
     else:

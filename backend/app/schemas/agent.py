@@ -27,6 +27,7 @@ class GoalCreate(BaseModel):
     use_model: bool = False
     floors: list[int] = Field(default_factory=list, max_length=30)
     objective: Literal['balanced', 'low_exposure', 'fast_arrival'] = 'balanced'
+    forbidden_edge_ids: list[str] = Field(default_factory=list, max_length=64)
     forbidden_exits: list[Literal['north', 'south']] = Field(default_factory=list, max_length=2)
 
     @field_validator('household_ids', 'priority_household_ids')

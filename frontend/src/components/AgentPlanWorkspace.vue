@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { createApiClient } from '../api/client'
 import { canApplyAgentRun, type AgentAssignment, type AgentCandidate, type AgentRun, type AgentLiveState } from '../domain/agent'
+import CandidateComparison from './CandidateComparison.vue'
 import AppIcon from './AppIcon.vue'
 import AgentOutcomeReview from './AgentOutcomeReview.vue'
 import SpeechInput from './SpeechInput.vue'
@@ -26,6 +27,8 @@ const localModel = ref(false)
 const decisionModelAvailable = computed(() => localModel.value || props.modelAvailable)
 const goal = ref('将目标居民分流疏散，重点人员安排护送'), building = ref(''), assist = ref(true), useModel = ref(false)
 const robotBroadcast = ref(false)
+const roads=ref<NonNullable<AgentLiveState['roads']>>([]), forbiddenEdges=ref<string[]>([])
+const roadStatus=(status:string)=>({open:'通行',restricted:'受限',blocked:'已封闭'}[status]??status)
 const householdIds=ref<string[]>([]), priorityHouseholds=ref<string[]>([])
 const goalReview=ref<GoalReview|null>(null), sceneResponsibilities=ref<ResponsibilityView|null>(null)
 const semanticRetrieval=ref(false), revisionSemantic=ref(false)
@@ -128,7 +131,7 @@ function applyStream() {
   // An in-flight pre-creation frame cannot erase an HTTP-confirmed new plan.
   if(!incoming && run.value)return
   generation++;readController?.abort();loading.value=false;syncError.value=''
-  buildings.value=value.buildings;drillStatus.value=value.drill_status;sceneResponsibilities.value=value.responsibilities??null
+  buildings.value=value.buildings;roads.value=value.roads??[];drillStatus.value=value.drill_status;sceneResponsibilities.value=value.responsibilities??null
   if(incoming)setRun(incoming)
   runs.value=value.runs
 }
@@ -139,9 +142,9 @@ async function read(initial=false, reconcile=false) {
   readController?.abort(); const controller=new AbortController();readController=controller
   if (initial) loading.value=true
   try {
-    const value=await api.get<{buildings:Array<{id:string;name:string}>;runs:AgentRun[];drill_status:string;responsibilities?:ResponsibilityView;local_model_configured?:boolean}>(`/drills/${scope}/agent/runs`,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])})
+    const value=await api.get<{roads?:AgentLiveState['roads'];buildings:Array<{id:string;name:string}>;runs:AgentRun[];drill_status:string;responsibilities?:ResponsibilityView;local_model_configured?:boolean}>(`/drills/${scope}/agent/runs`,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])})
     if (version!==generation || scope!==props.drillId || disposed) return
-    buildings.value=value.buildings;drillStatus.value=value.drill_status;sceneResponsibilities.value=value.responsibilities??null;syncError.value=''
+    buildings.value=value.buildings;roads.value=value.roads??[];drillStatus.value=value.drill_status;sceneResponsibilities.value=value.responsibilities??null;syncError.value=''
     localModel.value = Boolean(value.local_model_configured)
     const incoming=value.runs.find(r=>r.id===run.value?.id)??value.runs[0]
     if(incoming)setRun(incoming)
@@ -163,7 +166,7 @@ async function create() {
   requestId ||= globalThis.crypto?.randomUUID?.() ?? `goal-${Date.now()}-${Math.random().toString(36).slice(2)}`
   try {
     const householdScope={...(householdIds.value.length?{household_ids:householdIds.value}:{}),...(priorityHouseholds.value.length?{priority_household_ids:priorityHouseholds.value}:{})}
-    const body={request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],...householdScope,priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,include_case_tasks:true,use_model:useModel.value&&decisionModelAvailable.value,semantic_retrieval:semanticRetrieval.value&&!!props.embeddingAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value}
+    const body={request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],...householdScope,priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,include_case_tasks:true,use_model:useModel.value&&decisionModelAvailable.value,semantic_retrieval:semanticRetrieval.value&&!!props.embeddingAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value,forbidden_edge_ids:forbiddenEdges.value}
     if(!goalReview.value){
       const review=await api.post<GoalReview>(`/drills/${scope}/agent/goal-review`,body,{signal:AbortSignal.timeout(65000)})
       if(version===generation&&!disposed){
@@ -205,7 +208,7 @@ function showRoute(value:AgentCandidate){
   }
   emit('preview',sample)
 }
-watch([goal,building,assist,useModel,robotBroadcast,floorInput,objective,forbiddenExits,semanticRetrieval,householdIds,priorityHouseholds,()=>props.focusId],()=>{requestId='';goalReview.value=null},{deep:true,flush:'sync'})
+watch([goal,building,assist,useModel,robotBroadcast,floorInput,objective,forbiddenExits,forbiddenEdges,semanticRetrieval,householdIds,priorityHouseholds,()=>props.focusId],()=>{requestId='';goalReview.value=null},{deep:true,flush:'sync'})
 watch(()=>props.drillId,()=>{householdIds.value=[];priorityHouseholds.value=[]})
 watch(building,()=>{const allowed=new Set(householdOptions.value.map(h=>h.id));householdIds.value=householdIds.value.filter(id=>allowed.has(id));priorityHouseholds.value=priorityHouseholds.value.filter(id=>allowed.has(id))})
 watch([()=>run.value?.id,()=>run.value?.revision],()=>{
@@ -218,11 +221,11 @@ watch([()=>props.planFocus,runs],([focus])=>{
 watch([()=>props.goalDraft,busy],([draft,isBusy])=>{
   if(!draft||isBusy||draft.id===appliedDraft)return
   appliedDraft=draft.id;goal.value=draft.text;composing.value=!!run.value;detail.value='plan'
-  building.value='';floorInput.value='';objective.value='balanced';forbiddenExits.value=[];assist.value=true;robotBroadcast.value=false
+  building.value='';floorInput.value='';objective.value='balanced';forbiddenExits.value=[];forbiddenEdges.value=[];assist.value=true;robotBroadcast.value=false
 },{immediate:true})
 watch([()=>props.liveFeed,streamReady,()=>props.active,()=>props.historical,busy],applyStream,{flush:'post'})
 watch(chosen,()=>emit('preview',[]),{flush:'sync'})
-watch(()=>props.drillId,()=>{runs.value=[];buildings.value=[];chosen.value='';expandedStep.value='';building.value='';floorInput.value='';objective.value='balanced';forbiddenExits.value=[];requestId='';error.value='';syncError.value='';drillStatus.value=''})
+watch(()=>props.drillId,()=>{runs.value=[];buildings.value=[];chosen.value='';expandedStep.value='';building.value='';floorInput.value='';objective.value='balanced';forbiddenExits.value=[];forbiddenEdges.value=[];requestId='';error.value='';syncError.value='';drillStatus.value=''})
 watch(selectedRunId,()=>{chosen.value=run.value?.planning?.recommended_candidate_id??run.value?.candidates[0]?.id??'';expandedStep.value='';emit('preview',[]);detail.value=run.value?.steps.length?'execution':'plan'})
 watch([()=>props.active,()=>props.historical,()=>props.drillId],()=>{
   goalReview.value=null
@@ -274,6 +277,11 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <div class="agent-workspace__constraint-fields"><label>居住楼层（可选）<input v-model="floorInput" :disabled="busy" placeholder="例如：3，4；留空按目标解析" maxlength="120"/></label>
           <label>方案优化取向<select v-model="objective" aria-label="方案优化取向" :disabled="busy"><option value="balanced">风险与效率均衡</option><option value="low_exposure">优先降低暴露</option><option value="fast_arrival">优先尽快到场</option></select></label></div>
           <fieldset :disabled="busy"><legend>禁止使用的出口</legend><label class="agent-workspace__check"><input v-model="forbiddenExits" type="checkbox" value="north"/>北侧出口</label><label class="agent-workspace__check"><input v-model="forbiddenExits" type="checkbox" value="south"/>南侧出口</label></fieldset>
+          <label v-if="roads.length">计划禁行路段（可多选）
+            <select v-model="forbiddenEdges" multiple size="4" :disabled="busy" aria-label="计划禁行路段">
+              <option v-for="road in roads" :key="road.id" :value="road.id">{{road.name}} · {{roadStatus(road.status)}} · {{road.id.slice(0,8)}}</option>
+            </select>
+          </label>
           <p class="agent-workspace__meta">按冻结的居住楼层确定人员，移动途中名单保持不变。约束参与路径和仿真计算；不可达时不自动放宽禁用条件。</p>
         </details>
         <label class="agent-workspace__check"><input type="checkbox" v-model="assist" :disabled="busy" />重点人员安排护送</label>
@@ -290,6 +298,12 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <h4>确认本次训练目标</h4>
           <p>{{goalReview.summary.building_name}} · {{goalReview.summary.total}} 人，其中 {{goalReview.summary.priority}} 人需要重点保障</p>
           <dl><dt>优化取向</dt><dd>{{goalReview.summary.objective_label}}</dd><dt>楼层</dt><dd>{{goalReview.scope.floors.length?goalReview.scope.floors.join('、')+'层':'目标范围内全部楼层'}}</dd><dt>禁用出口</dt><dd>{{goalReview.scope.forbidden_exits.map(item=>item==='north'?'北侧出口':'南侧出口').join('、')||'无额外限制'}}</dd><dt>动作范围</dt><dd>居民撤离{{goalReview.scope.priority_assist?'、重点护送':''}}{{goalReview.scope.robot_broadcast?'、机器人到位广播':''}}{{goalReview.contract.vehicle_suppression?'、供水压制后放行':''}}；{{goalReview.contract.task_ids.length}} 项案例任务保留人工报告与核验</dd></dl>
+          <section v-if="goalReview.scope.road_constraints?.length">
+            <strong>{{goalReview.scope.road_assumption==='hypothesis'?'假设封路':'计划禁行'}} · 仅本次方案</strong>
+            <p v-for="road in goalReview.scope.road_constraints" :key="road.id" style="overflow-wrap:anywhere">
+              {{road.name}} · 现场{{roadStatus(road.status)}}<br><small>{{road.id}}</small>
+            </p>
+          </section>
           <ul v-if="goalReview.warnings.length"><li v-for="warning in goalReview.warnings" :key="warning">{{warning}}</li></ul>
           <p class="agent-workspace__meta">{{goalReview.notice}}</p>
           <button type="button" :disabled="busy" @click="goalReview=null">返回修改目标</button>
@@ -344,6 +358,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <p v-if="run.status==='needs_review'" class="agent-workspace__notice">后续自动下令已暂停；下面保留的是原方案。请先“按当前现场重新比较”，不会取消已经受理的行动。</p>
           <p v-if="run.candidates.length" class="agent-workspace__meta">同一起点按所选路线最长预计耗时进行限时预演。预估分只反映预演时域内已形成的结果，尚未完成的核验、清点与结束项不计入，最终得分以结束复盘为准。居民北侧蓝线、南侧金线，机器人为紫线。</p>
           <p v-if="run.candidates.length===1" role="status" class="agent-workspace__meta">当前条件下没有第二个不同的可执行方案；相同动作已合并。</p>
+          <CandidateComparison v-if="run.candidates.length" :candidates="run.candidates" :selected="candidate?.id" :disabled="busy" @choose="id=>chosen=id"/>
           <div class="agent-workspace__candidates">
             <article v-for="item in run.candidates" :key="item.id" :data-selected="candidate?.id===item.id">
               <label class="agent-workspace__check"><input type="radio" :name="'candidate-'+run.id" :value="item.id" v-model="chosen" :disabled="busy" /><strong>{{item.title}}{{run.planning?.recommended_candidate_id===item.id?' · 当前推荐':''}}</strong></label>

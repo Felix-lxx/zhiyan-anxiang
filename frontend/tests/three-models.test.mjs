@@ -1298,3 +1298,285 @@ test('door threshold and jambs meet the floor without obstructing the open doorw
     assert.ok(base.intersectObject(door.frame,true).length>0)
   }
 })
+
+
+test('patrol footprint follows live anchor, clips at walls and keeps the old evidence ray fixed',async()=>{
+  const {PatrolCoverage,rangeToObstacle}=await load('patrolCoverage')
+  assert.equal(rangeToObstacle([0,0],1,0,10,[{left:4,right:5,top:-1,bottom:1,height:3}]),4)
+  assert.equal(rangeToObstacle([0,0],0,1,10,[{left:4,right:5,top:-1,bottom:1,height:3}]),10)
+  const point=(x,y,h=0)=>new THREE.Vector3(x-50,h,y-50)
+  const layer=new PatrolCoverage()
+  const sample={at:2,sequence:3,radius_m:10,fov_deg:90,sensor_xy_m:[15,20],heading_deg:0,
+    target_xy_m:[23,20],first_intersection_xy_m:[19,20],required_hits:3,reason:'occluded'}
+  const car={robot_id:'R-01',sensor_xy_m:[16,20],heading_deg:0,last_sample:sample,
+    route:[{xy:[15,20],at:2},{xy:[18,20],at:5}],visible_polygon_xy_m:[[16,20],[20,16],[20,24]]}
+  const data={...car,sensor_active:true,vehicles:[car],radius_m:10,fov_deg:90,coverage:[[0,5]],
+    bounds_m:[100,100],state:'surveying',covered_m2:5}
+  layer.update(data,point,3)
+  assert.equal(layer.group.getObjectByName('live-R-01').position.x,-34)
+  const ray=layer.group.getObjectByName('evidence-R-01')
+  assert.equal(ray.geometry.attributes.position.getX(0),-35)
+  assert.equal(ray.geometry.attributes.position.getX(1),-31)
+  const count=layer.group.children.length
+  for(let i=0;i<200;i++){
+    layer.update({...data,vehicles:[{...car,sensor_xy_m:[17+i*.001,20]}]},point,4)
+    layer.step(i/60,true)
+  }
+  assert.equal(layer.group.children.length,count)
+  assert.equal(layer.group.getObjectByName('evidence-R-01').geometry.attributes.position.getX(0),-35)
+  layer.dispose()
+  assert.equal(layer.group.children.length,0)
+})
+
+test('patrol motion uses the timed corner and reverse pivot without extrapolating or moving after pause',async()=>{
+  const {PatrolMotion}=await load('patrolMotion')
+  const motion=new PatrolMotion()
+  const actor=new THREE.Group(),point=(x,y)=>new THREE.Vector3(x-50,0,y-50)
+  const route=[{at:0,xy:[20,20]},{at:1,xy:[21,20]},{at:2,xy:[21,21]},{at:3,xy:[21,20]}]
+  const car=(i,heading_deg)=>({robot_id:'R-01',route,sensor_xy_m:route[i].xy,heading_deg})
+  motion.accept(actor,car(0,0),0,true,point,0)
+  motion.accept(actor,car(2,-90),2,true,point,1000)
+  motion.step(actor,true,1500)
+  assert.deepEqual(actor.position.toArray(),[-29,0,-30])
+  assert.ok(Math.abs(actor.rotation.y+Math.PI)<.00001)
+  motion.accept(actor,car(2,-90),2,true,point,1500)
+  motion.step(actor,true,2200)
+  assert.deepEqual(actor.position.toArray(),[-29,0,-29])
+  assert.equal(actor.rotation.y,0)
+  motion.accept(actor,car(3,-90),3,true,point,2300)
+  motion.step(actor,false,2301)
+  assert.deepEqual(actor.position.toArray(),[-29,0,-30])
+  motion.accept(actor,car(0,0),0,true,point,2350)
+  assert.deepEqual(actor.position.toArray(),[-30,0,-30])
+})
+
+test('a moving second patrol robot clips the live fan at its displayed body',async()=>{
+  const {PatrolCoverage}=await load('patrolCoverage')
+  const point=(x,y)=>new THREE.Vector3(x-50,0,y-50)
+  const cars=[10,19].map((x,i)=>({robot_id:'R-0'+(i+1),route:[],sensor_xy_m:[x,10],heading_deg:0}))
+  const layer=new PatrolCoverage()
+  layer.update({...cars[0],sensor_active:true,vehicles:cars,radius_m:10,fov_deg:90,coverage:[],
+    bounds_m:[100,100],vehicle_occlusion:true,state:'surveying',covered_m2:0},point,1)
+  const actors=new Map(cars.map(c=>{
+    const actor=new THREE.Group()
+    actor.position.copy(point(...c.sensor_xy_m))
+    actor.rotation.y=-Math.PI/2
+    return [c.robot_id,actor]
+  }))
+  actors.get('R-02').position.x=-35
+  layer.step(0,false,actors)
+  const ray=layer.group.getObjectByName('live-R-01').children.at(-1)
+  assert.ok(Math.abs(ray.geometry.attributes.position.getX(1)-4.35)<.001)
+  layer.dispose()
+})
+
+test('private patrol evidence must belong to the displayed drill, time and measurement',async()=>{
+  const {attachEvidence,observationAt}=await load('../domain/patrol')
+  const sample={sequence:23,at:13,robot_id:'R-01',consecutive_hits:2,required_hits:3}
+  const live={vehicles:[{robot_id:'R-01',sensor_xy_m:[12,12],last_sample:sample}],last_sample:sample,route_revision:2,state:'surveying',target_xy_m:null}
+  const reading={...sample,target_xy_m:[10,10],observations:[{hazard_id:'h2',target_xy_m:[15,19],consecutive_hits:1}]}
+  const report={...live,drill_id:'B',at_seconds:14,target_xy_m:[10,10],vehicles:[{...live.vehicles[0],sensor_xy_m:[13,13],last_sample:reading}],samples:[reading]}
+  assert.equal(attachEvidence(live,report,'A',14,'h2'),null)
+  assert.equal(attachEvidence(live,report,'B',15,'h2'),null)
+  assert.equal(attachEvidence(live,{...report,last_sample:{...reading,sequence:22}},'B',14,'h2'),null)
+  const result=attachEvidence(live,report,'B',14,'h2')
+  assert.deepEqual(result.vehicles[0].sensor_xy_m,[12,12])
+  assert.deepEqual(result.vehicles[0].last_sample.target_xy_m,[15,19])
+  assert.equal(result.vehicles[0].last_sample.sequence,23)
+  assert.equal(observationAt(reading,'h2').consecutive_hits,1)
+  assert.equal(live.target_xy_m,null)
+})
+
+test('patrol setup can locate a household by building and floor before choosing the first outdoor point',async()=>{
+  const {populationIssue,defaultPopulationProfile}=await load('../domain/population')
+  const profile={...defaultPopulationProfile(3),placed_members:[{building_id:'home',floor:12,age:78},{building_id:'home',floor:12,age:7}]}
+  assert.equal(populationIssue(profile,3),'')
+  const {surveyMapView}=await load('../domain/patrol')
+  const site={objects:[{id:'home',type:'building',floors:12,name:'A',x:10,y:5}],nodes:[{id:'a',x:12,y:7},{id:'b',x:19,y:19}],
+    edges:[{id:'e',start_node_id:'a',end_node_id:'b',status:'open',width_meters:4}],bounds_m:[100,100]}
+  const base=surveyMapView(site,'19:00',['e'])
+  assert.equal(base.world.objects[0].entry.x,12)
+  assert.equal(base.road_network.edges[0].status,'blocked')
+  assert.equal(base.world.fire_source,undefined)
+  assert.equal(base.patrol,undefined)
+  assert.equal(base.fire.intensity,0)
+  assert.equal(site.edges[0].status,'open')
+})
+
+test('patrol scan uses a tapered sweep with a low-opacity footprint and range graduations',async()=>{
+  const {PatrolCoverage}=await load('patrolCoverage')
+  const layer=new PatrolCoverage()
+  const data={robot_id:'R-01',route:[],sensor_xy_m:[20,20],heading_deg:90,sensor_active:true,
+    radius_m:12,fov_deg:135,coverage:[[1,8]],bounds_m:[100,100],state:'surveying',covered_m2:8}
+  layer.update(data,(x,y)=>new THREE.Vector3(x-50,0,y-50),2)
+  const fan=layer.group.getObjectByName('live-R-01')
+  const visible=fan.getObjectByName('visibility-gradient')
+  assert.ok(visible?.material?.isShaderMaterial)
+  assert.ok(visible.material.uniforms.baseOpacity.value<=.12)
+  assert.ok(fan.getObjectByName('range-graduations').geometry.attributes.position.count>30)
+  layer.step(2,true)
+  const bearing=visible.material.uniforms.sweep.value
+  layer.step(2.5,true)
+  assert.notEqual(visible.material.uniforms.sweep.value,bearing)
+  layer.step(3,false)
+  assert.equal(visible.material.uniforms.running.value,0)
+  layer.dispose()
+})
+
+test('the packaged southern accordion gate folds clear of its right post and both portals fit 7 m lanes',async()=>{
+  const {fitDetailedExit,createExitMarker}=await load('exitMarker')
+  for(const name of ['gatesouth','gatenorth']){
+    const {scene}=await readBlenderGeometry(name)
+    const roads=[{start:{x:50,y:50},end:{x:50,y:70},width_meters:7}]
+    const {group}=createExitMarker(roads[0].start,roads)
+    assert.ok(fitDetailedExit(scene,group,roads,[]),name+' must not be silently discarded for a fallback arch')
+    const frames=[],posts=[]
+    scene.traverse(node=>{
+      if(node.name.startsWith('收拢伸缩门框'))frames.push(new THREE.Box3().setFromObject(node,true))
+      if(node.name.startsWith('门柱主骨'))posts.push(new THREE.Box3().setFromObject(node,true))
+    })
+    assert.equal(posts.length,2)
+    if(name==='gatesouth'){
+      assert.ok(frames.length>=5)
+      assert.ok(frames.every(f=>posts.every(p=>!p.intersectsBox(f))),'stowed gate intersected a structural pier')
+    }
+    assert.ok(scene.getObjectByName('车牌识别镜头'))
+    assert.ok(scene.getObjectByName('岗亭_值班台与灯具')||scene.getObjectByName('岗亭·值班台与灯具')||scene.getObjectByName('岗亭值班台'))
+  }
+})
+
+test('ambulance lightbar feet land on the roof and lighting is driven on the authored lenses',async()=>{
+  const {scene}=await readBlenderGeometry('ambulance')
+  const base=scene.getObjectByName('警灯底座'),roof=scene.getObjectByName('高顶围板')
+  assert.ok(base&&roof)
+  const mount=new THREE.Box3().setFromObject(base,true),cap=new THREE.Box3().setFromObject(roof,true)
+  assert.ok(mount.min.z>cap.min.z&&mount.max.z<cap.max.z&&Math.abs(mount.min.y-cap.max.y)<.008,'lightbar is floating beyond the roof')
+  const {setResponseLighting,collectResponseLenses}=await load('responseLighting')
+  const materials=collectResponseLenses(scene)
+  assert.ok(materials.left.length&&materials.right.length)
+  const fallback={visible:true}, vehicle={state:'moving'}
+  setResponseLighting(fallback,materials,vehicle,true,true,0)
+  assert.equal(fallback.visible,false)
+  const value=materials.left[0].emissiveIntensity
+  setResponseLighting(fallback,materials,vehicle,true,true,.35)
+  assert.notEqual(materials.left[0].emissiveIntensity,value)
+  setResponseLighting(fallback,materials,{state:'arrived'},true,true,1)
+  assert.equal(fallback.visible,false)
+  assert.ok(materials.left[0].emissiveIntensity<1)
+  setResponseLighting(fallback,null,vehicle,true,true,1)
+  assert.equal(fallback.visible,true)
+})
+
+test('exit markings may touch the lane only when low, tagged and clear of building footprints',async()=>{
+  const {fitDetailedExit,createExitMarker}=await load('exitMarker')
+  const roads=[{start:{x:50,y:50},end:{x:50,y:65},width_meters:4}]
+  const {group}=createExitMarker(roads[0].start,roads)
+  const model=new THREE.Group(),bump=new THREE.Mesh(new THREE.BoxGeometry(3,.04,.3))
+  bump.position.set(0,.028,4)
+  model.add(bump)
+  assert.equal(fitDetailedExit(model,group,roads,[]),false)
+  bump.userData.road_surface=true
+  assert.equal(fitDetailedExit(model,group,roads,[]),true)
+  assert.equal(fitDetailedExit(model,group,roads,[{x:50,y:54,width:5,depth:2}]),false)
+  bump.position.y=.07
+  assert.equal(fitDetailedExit(model,group,roads,[]),false)
+})
+
+test('plate readers stand apart from both gate drives and the stone plinths',async()=>{
+  for(const name of ['gatesouth','gatenorth']){
+    const {scene}=await readBlenderGeometry(name)
+    const readers=[],foundations=[]
+    scene.updateMatrixWorld(true)
+    scene.traverse(node=>{
+      if(node.name.startsWith('门禁识别箱'))readers.push(new THREE.Box3().setFromObject(node,true))
+      if(/^(道闸驱动箱|伸缩门机头|机制混凝土台基|岗亭防潮台基)/.test(node.name))foundations.push(new THREE.Box3().setFromObject(node,true))
+    })
+    assert.equal(readers.length,2)
+    assert.equal(foundations.length,4)
+    assert.ok(readers.every(r=>foundations.every(s=>!s.intersectsBox(r))),name+' reader embedded in gate')
+  }
+})
+
+test('response models retain their mechanical assemblies within a real-time draw budget',async()=>{
+  for(const [name,budget] of [['ambulance',95],['gatenorth',130],['gatesouth',160]]){
+    const {scene}=await readBlenderGeometry(name)
+    let calls=0,triangles=0
+    scene.traverse(node=>{
+      if(!node.isMesh)return
+      calls++
+      triangles+=(node.geometry.index?.count??node.geometry.attributes.position.count)/3
+    })
+    assert.ok(calls<=budget,name+' needs '+calls+' separate draws')
+    assert.ok(triangles<=112000,name+' triangle budget exceeded '+triangles)
+    if(name==='ambulance'){
+      for(const part of ['wheel-front-left','wheel-front-right','wheel-back-left','wheel-back-right','door-left','door-right']){
+        const assembly=scene.getObjectByName(part)
+        assert.ok(assembly)
+        const size=new THREE.Box3().setFromObject(assembly,true).getSize(new THREE.Vector3())
+        assert.ok(size.y>(part.startsWith('wheel')?.73:1.8),part+' missing geometry')
+      }
+    }
+  }
+})
+
+test('close-up cameras retain the selected local heading and frame both piers on a narrow canvas',async()=>{
+  const {responseCamera}=await load('responseCamera')
+  const root=new THREE.Group()
+  root.position.set(3,0,2)
+  const front=responseCamera('vehicle',root,1.75)
+  const rear=responseCamera('rear',root,1.75)
+  assert.ok(front.position.z<2 && rear.position.z>2)
+  root.rotation.y=Math.PI/2
+  const rotated=responseCamera('vehicle',root,1.75)
+  assert.ok(rotated.position.x<3)
+  assert.deepEqual(root.position.toArray(),[3,0,2])
+  for(const aspect of [.85,1.7,2.7]){
+    const {fov,position,target}=responseCamera('gate',root,aspect)
+    const cam=new THREE.PerspectiveCamera(fov,aspect,.1,400)
+    cam.position.copy(position);cam.lookAt(target);cam.updateMatrixWorld(true)
+    for(const x of [-7,7.5])for(const y of [0,5.91]){
+      const p=root.localToWorld(new THREE.Vector3(x,y,0)).project(cam)
+      assert.ok(Math.abs(p.x)<1&&Math.abs(p.y)<1)
+    }
+  }
+})
+
+test('simultaneous patrol loads keep both Blender models at their own anchors with independent lamp state',async()=>{
+  const {ActorAssets}=await load('actorAssets')
+  const library=new ActorAssets()
+  const patrol=await readBlenderGeometry('patrol')
+  const [a,b]=[new THREE.Group(),new THREE.Group()]
+  a.position.set(12,0,12);b.position.set(30,0,18)
+  const lamp=patrol.scene.getObjectByProperty('isMesh',true)
+  lamp.material=new THREE.MeshStandardMaterial({name:'警灯 · 发光单元'})
+  library.load=async()=>patrol
+  await Promise.all([library.robot(a),library.robot(b)])
+  const first=new THREE.Box3().setFromObject(a,true),second=new THREE.Box3().setFromObject(b,true)
+  assert.ok(!first.isEmpty()&&!second.isEmpty(),'Loading R-02 detached the active R-01 Blender body')
+  assert.ok(first.getCenter(new THREE.Vector3()).distanceTo(a.position)<1.5)
+  assert.ok(second.getCenter(new THREE.Vector3()).distanceTo(b.position)<1.5)
+  assert.equal(a.userData.assetModelStatus,'ready')
+  assert.equal(b.userData.assetModelStatus,'ready')
+  assert.notEqual(a.children[0].children[0],b.children[0].children[0])
+  assert.equal(patrol.scene.parent,null)
+  library.updateRobot(a,1,'scanning',true,.11)
+  library.updateRobot(b,0,'idle',false,.11)
+  const lens=root=>root.getObjectByProperty('isMesh',true).material
+  assert.notEqual(lens(a),lens(b))
+  assert.ok(lens(a).emissiveIntensity>lens(b).emissiveIntensity)
+  library.dispose()
+  assert.equal(a.children.length+b.children.length,0)
+})
+
+test('inspection lighting keeps day and night distinct and hides signs before they cover nearby models',async()=>{
+  const {detailVisibility,vehicleShadow}=await load('sceneDetail')
+  assert.equal(detailVisibility(12,false).labels,false)
+  assert.equal(detailVisibility(14,false).sky,1)
+  assert.equal(detailVisibility(90,false).sky,0)
+  assert.equal(detailVisibility(8,true).sky,0)
+  assert.equal(detailVisibility(60,false).labels,true)
+  const plane=vehicleShadow(2.05,5.2)
+  assert.equal(plane.material.depthWrite,false)
+  const bounds=new THREE.Box3().setFromObject(plane,true).getSize(new THREE.Vector3())
+  assert.ok(bounds.x<2.301&&bounds.z<=5.21&&bounds.y<.001)
+})

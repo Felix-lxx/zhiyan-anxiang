@@ -21,7 +21,7 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
     obstacles = building_obstacles(world)
     roads["obstacles"] = obstacles
     active_building = home.get("id")
-    kitchen = world['parameters'].get('fire_source_type') == 'kitchen'
+    kitchen = world['parameters'].get('fire_source_type') == 'kitchen' or world['parameters'].get('patrol_indoor_layout')
     dwellings = []
     stairwells = {}
     if kitchen:

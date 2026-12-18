@@ -8,6 +8,7 @@ from hashlib import sha256
 
 from sqlalchemy import select
 
+from app.services.goal_roads import road_options
 from app.models.agent import AgentRun
 
 
@@ -29,7 +30,7 @@ class AgentProjection:
             return self._value
         value = {"id": drill.id, "state_version": "agent:" + sha256(repr(key).encode()).hexdigest(),
                  "source_version": data["state_version"], "drill_status": data["status"],
-                 "buildings": buildings_for(data), "runs": [run_payload(session, run, data) for run in runs],
+                 "buildings": buildings_for(data), "roads":road_options(data), "runs": [run_payload(session, run, data) for run in runs],
                  "responsibilities": responsibility_view(data)}
         self._key, self._value = key, value
         return value

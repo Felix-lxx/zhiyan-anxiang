@@ -42,6 +42,7 @@ class VehicleCommand(BaseModel):
 
 
 class ResidentCommand(BaseModel):
+    forbidden_edge_ids: list[str] = Field(default_factory=list, max_length=64)
     resident_ids: list[str] = Field(min_length=1, max_length=1000)
     exit: str = Field(pattern=r"^(north|south)$")
     action: str = Field(default="evacuate", pattern=r"^(evacuate|priority_assist)$")

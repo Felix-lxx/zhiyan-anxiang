@@ -71,7 +71,7 @@ class ResidentPlacement(BaseModel):
     building_id: str = Field(min_length=1, max_length=64)
     floor: int = Field(ge=1, le=20, strict=True)
     room_key: str | None = Field(default=None, pattern=r'^[a-zA-Z][a-zA-Z0-9_-]{0,31}$')
-    age: int = Field(ge=18, le=120, strict=True)
+    age: int = Field(ge=1, le=120, strict=True)
     lives_alone: bool = False
     mobility: bool = False
     direct_contact: bool = False
@@ -151,7 +151,18 @@ class GroundPoint(BaseModel):
     y: float = Field(ge=0, le=100, allow_inf_nan=False)
 
 
+class ExtraHazard(BaseModel):
+    ground_point: GroundPoint
+    hazard_type: Literal['electrical','battery','debris'] = 'electrical'
+    latent_s: int = Field(default=0, ge=0, le=600)
+    detection_deadline_s: int = Field(ge=1, le=600)
+
+
 class PatrolSettings(BaseModel):
+    vehicle_count: int = Field(default=1, ge=1, le=4)
+    speed_mps: float = Field(default=2., ge=.3, le=5, allow_inf_nan=False)
+    strategy: Literal['coverage','loop','itinerary'] = 'coverage'
+    obstacle_profile: Literal['structures','structures_and_vehicles'] = 'structures'
     radius_m: float = Field(default=12, ge=1, le=35, allow_inf_nan=False)
     fov_deg: float = Field(default=360, ge=15, le=360, allow_inf_nan=False)
     sample_period_s: int = Field(default=2, ge=1, le=30)
@@ -169,7 +180,14 @@ class PatrolSettings(BaseModel):
 
 class CustomPatrolParameters(OutdoorTrainingParameters):
     fire_source_type: Literal['outdoor_point']
-    ground_point: GroundPoint
+    ground_point: GroundPoint | None = None
+    hazard_type: Literal['electrical','battery','debris','charging_shed','kitchen'] = 'electrical'
+    hazard_object_id: str | None = Field(default=None, max_length=64)
+    hazard_floor: int = Field(default=1, ge=1, le=20)
+    hazard_room: str = Field(default='east', min_length=1, max_length=64)
+    latent_s: int = Field(default=0, ge=0, le=600)
+    response_window_s: int = Field(default=60, ge=1, le=600)
+    additional_hazards: list[ExtraHazard] = Field(default_factory=list, max_length=3)
     ignition_mode: Literal['patrol_timeout'] = 'patrol_timeout'
     detection_deadline_s: int = Field(default=120, ge=1, le=600)
     patrol: PatrolSettings = Field(default_factory=PatrolSettings)

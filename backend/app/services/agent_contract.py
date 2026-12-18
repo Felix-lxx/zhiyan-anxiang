@@ -119,6 +119,9 @@ def tool_report(data, scope, candidates):
         failures.extend(error['message'] for error in draft['errors'])
         if candidate['metrics']['unreachable']:
             failures.append(f"{candidate['metrics']['unreachable']} 名居民路线不可达")
+        for item in candidate['metrics'].get('diagnostics',[]):
+            if item['code']!='unreachable' and item['label'] not in failures:
+                failures.append(item['label'])
         support = candidate.get('robot_support')
         if support and not support['can_apply']:
             failures.append(support['notice'])

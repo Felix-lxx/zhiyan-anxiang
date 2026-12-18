@@ -30,7 +30,7 @@ export interface AgentCandidate {
   schedule_assessment?:ReleaseScheduleAssessment|null
   assist_resource?:{capacity:number;busy:number;required:number;waves:number|null}
   geometry_issues?:Array<{edge_id:string;name:string;reason:string}>
-  metrics:{ north:number;south:number;unreachable:number;arrived:number;exposed:number;queue_seconds:number;score:number;score_delta:number;cumulative_exposure?:number;last_arrival_at?:number|null;all_arrived?:boolean }
+  metrics:{ estimated_duration_s?:number|null;estimated_last_meeting_s?:number|null;escort_post_seconds?:number|null;timing_basis?:string;diagnostics?:Array<{id:string;code:string;label:string}>;north:number;south:number;unreachable:number;arrived:number;exposed:number;queue_seconds:number;score:number;score_delta:number;cumulative_exposure?:number;last_arrival_at?:number|null;all_arrived?:boolean }
 }
 export interface ReleaseScheduleAssessment {
   kind:'queue_free_schedule'|'bounded_simulation'
@@ -153,6 +153,7 @@ export interface AgentOutcome {
 }
 
 export interface AgentLiveState {
+  roads?:Array<{id:string;name:string;status:string}>
   responsibilities?:ResponsibilityView
   id:string;state_version:string;source_version:string;drill_status:string
   buildings:Array<{id:string;name:string}>;runs:AgentRun[]
