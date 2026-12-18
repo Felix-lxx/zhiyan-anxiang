@@ -133,9 +133,19 @@ def build_candidates(session, drill, data, scope, run=None):
     alternatives = allocate_exits(routes, population, data["simulation"].get("spatial_network", {}).get("edges", []), ids, preference)
     forbidden = set(scope.get('forbidden_exits', []))
     if forbidden:
-        allowed_exit = next(exit for exit in ('north', 'south') if exit not in forbidden)
+        allowed_exit = next((exit for exit in ('north', 'south') if exit not in forbidden), None)
         alternatives = [({pid: allowed_exit for pid in ids}, {**alternatives[0][1],
             'rule': 'path', 'description': '严格避开禁用出口；仅使用允许出口并重新核对可达性。'})]
+    from app.core.config import get_settings
+    solver_runs = []
+    if get_settings().decision_solver == 'ortools_cp_sat':
+        from app.services.agent_solver import optimize
+        spatial = data['simulation'].get('spatial_network', {}).get('edges', [])
+        parameters = data['simulation'].get('world', {}).get('parameters', {})
+        assisted = {pid for pid in ids if scope['priority_assist'] and population[pid]['vulnerable']}
+        optimized, solver_runs = optimize(routes, population, spatial, ids, forbidden=forbidden,
+            needs_assist=assisted, staff=capacity, at=at, seed=parameters.get('simulation_seed', 2026))
+        alternatives.extend(optimized)
     from app.services.agent_containment import source_door
     door = source_door(data)
     if door and door['state'] != 'closed':
@@ -178,7 +188,8 @@ def build_candidates(session, drill, data, scope, run=None):
                 abs(floor - fire_floor), -floor)
 
     for index, (assignments, allocation) in enumerate(alternatives):
-        groups, unresolved = [], []
+        groups, unresolved = [], [pid for pid in ids if assignments[pid] is None]
+        planned = allocation.get('planned_departures', {})
         for exit in ("north", "south"):
             for assist in ((True, False) if kitchen else (False, True)):
                 members = [pid for pid in ids if assignments[pid] == exit and bool(scope["priority_assist"] and population[pid]["vulnerable"]) == assist]
@@ -186,16 +197,21 @@ def build_candidates(session, drill, data, scope, run=None):
                 floors = sorted({int(population[pid].get("floor") or 1) for pid in members}, key=floor_order) if kitchen else [None]
                 for floor in floors:
                     cohort = [pid for pid in members if floor is None or int(population[pid].get("floor") or 1) == floor]
-                    for start in range(0, len(cohort), max(1, capacity) if assist else 1000):
-                        batch = cohort[start:start + (max(1, capacity) if assist else 1000)]
-                        if not batch:
-                            continue
-                        floor_label = f" · {floor}层" if floor is not None else ""
-                        groups.append({"id": str(uuid4()),
-                            "label": f"{'重点护送' if assist else '居民分流'}{floor_label} · {'北门' if exit == 'north' else '南门'} · {len(batch)} 人",
-                            "resident_ids": batch, "exit": exit, "floor": floor,
-                            "action": "priority_assist" if assist else "evacuate",
-                            "route_edge_ids": sorted({edge for pid in batch for edge in routes[exit][pid].get("route_edge_ids", [])})})
+                    by_delay = {}
+                    for pid in cohort:
+                        delay = planned.get(pid, {}).get('release_delay_s', 0)
+                        by_delay.setdefault(delay, []).append(pid)
+                    for delay, ordered_ids in sorted(by_delay.items()):
+                        size = max(1, capacity) if assist else 1000
+                        for start in range(0, len(ordered_ids), size):
+                            batch = ordered_ids[start:start + size]
+                            floor_label = f" · {floor}层" if floor is not None else ""
+                            groups.append({"id": str(uuid4()),
+                                "label": f"{'重点护送' if assist else '居民分流'}{floor_label} · {'北门' if exit == 'north' else '南门'} · {len(batch)} 人",
+                                "resident_ids": batch, "exit": exit, "floor": floor,
+                                "action": "priority_assist" if assist else "evacuate",
+                                **({'release_delay_s': delay} if delay else {}),
+                                "route_edge_ids": sorted({edge for pid in batch for edge in routes[exit][pid].get("route_edge_ids", [])})})
         if kitchen:
             groups.sort(key=lambda group: (group['action'] != 'priority_assist',
                 floor_order(group['floor']), group['exit']))
@@ -275,15 +291,21 @@ def build_candidates(session, drill, data, scope, run=None):
         forecast = operations.simulation_state(drill, simulated, at + forecast_seconds, session=session)
         predicted = [p for p in forecast["residents"] if p["id"] in id_set]
         score = operations.calculate_score_data(session, drill, simulated, forecast)["total_score"]
-        assignment_list = [{"id": pid, "label": population[pid]["label"], "exit": assignments[pid], "vulnerable": population[pid]["vulnerable"],
-                            "route_points": routes[assignments[pid]][pid].get("route_points", []), "route_edge_ids": routes[assignments[pid]][pid].get("route_edge_ids", []),
-                            "route_reachable": routes[assignments[pid]][pid].get("route_reachable", False)} for pid in ids]
+        assignment_list = []
+        for pid in ids:
+            exit = assignments[pid]
+            route = routes[exit][pid] if exit else {}
+            assignment_list.append({'id':pid, 'label':population[pid]['label'], 'exit':exit,
+                'vulnerable':population[pid]['vulnerable'], 'floor':population[pid].get('floor'),
+                'route_points':route.get('route_points', []), 'route_edge_ids':route.get('route_edge_ids', []),
+                'route_reachable':route.get('route_reachable', False)})
         title = {'path': '当前偏好方案' if preference != 'balanced' else '路径优先分流',
                  'risk_capacity': '风险与容量分流', 'north_priority': '北侧出口优先',
                  'south_priority': '南侧出口优先', 'containment': '安全撤空与房门控烟',
-                 'suppression_staged': '先压制后分批撤离'}[allocation['rule']]
+                 'suppression_staged': '先压制后分批撤离', 'cp_exposure':'约束求解 · 暴露优先',
+                 'cp_congestion':'约束求解 · 通道分流'}[allocation['rule']]
         results.append({"id": "candidate-" + str(index + 1), "title": title,
-                        "allocation": allocation, "baseline_metrics": baseline_metrics,
+                        "allocation": {**allocation, 'solver_runs': solver_runs}, "baseline_metrics": baseline_metrics,
                         'household_schedule': schedule_view(groups, data, scope),
                         'forecast_schedule': forecast_schedule,
                         "groups": notice_steps + staged_steps + groups + containment + [
@@ -336,6 +358,11 @@ def build_candidates(session, drill, data, scope, run=None):
                     item.update(can_apply=False, reason=f'{len(pending)} 户尚未确认收到通知，请先到当前任务核实住户，再重新比较。')
     staged_candidate = next((item for item in candidates if item.get('allocation', {}).get('rule') == 'suppression_staged'), None)
     immediate = next((item for item in candidates if not item.get('vehicle_support')), None)
+    solved = [item for item in candidates if item['allocation'].get('solver') and item['can_apply']]
+    if len(solved) >= 2:
+        return solved[:2]
+    if solved and immediate and immediate is not solved[0] and not staged_candidate:
+        return [solved[0],immediate]
     if staged_candidate and immediate:
         return sorted([immediate, staged_candidate], key=lambda item: rank_candidate(item, scope.get('objective', 'balanced')))
     if len(candidates) <= 2:
@@ -585,6 +612,9 @@ def _advance_run(session, run, identity, controlled):
                 receipt = {"status": record.status, "reason": record.reason, "progress": record.progress}
         if receipt:
             step.update(status=receipt["status"], progress=receipt["progress"], reason=receipt["reason"])
+        if not receipt and at < step.get('not_before_seconds', 0):
+            step.update(status='waiting', reason=f"计划放行时刻为第 {step['not_before_seconds']} 秒。")
+            continue
         if step["status"] in {"superseded", "cancelled", "failed", "unfinished"}:
             outcome = ("taken_over", "步骤已被替代或结束，自动执行已停止。")
             break

@@ -16,12 +16,15 @@ class EnvironmentTimeline:
         self.primary_id = primary_id
         if sources is not None:
             failed = sources.get(primary_id, {}).get('state') == 'failed'
-        resource, power, intensity, smoke, previous = False, False, 18., 7., 0.
+        delayed = world.get('ignition_mode') == 'patrol_timeout'
+        resource, power, intensity, smoke, previous = False, False, 0. if delayed else 18., 0. if delayed else 7., 0.
         electric_off, gas_off = False, False
         active = {}
         changes = []
         for event in events:
             kind, data, at = event["event_type"], event["payload"], event["elapsed_seconds"]
+            if delayed and kind == 'fire.ignited':
+                changes.append((at, event['sequence'], kind, data))
             if kind in {"inject.hydrant_failure", "participant.resource_ready", "task.completed", "task.action_reported", "vehicle.action_stopped", "vehicle.action_started"}:
                 changes.append((at, event["sequence"], kind, data))
             if kind == "vehicle.action_started" and data.get("action") == "spray":
@@ -43,7 +46,9 @@ class EnvironmentTimeline:
             intensity = max(0., min(100., intensity + (at - previous) * rate))
             smoke = max(0., min(48., smoke + (at - previous) * smoke_rate))
             previous = at
-            if kind == "inject.hydrant_failure":
+            if kind == 'fire.ignited':
+                intensity, smoke = 18., 7.
+            elif kind == "inject.hydrant_failure":
                 if sources is None:
                     failed = True
                 else:

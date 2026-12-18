@@ -2,8 +2,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+class GoalInterpretation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    building_id: str | None = Field(max_length=64)
+    exit_preference: Literal["balanced", "north", "south"]
+    priority_assist: bool
+
+
 class GoalCreate(BaseModel):
     goal_review_fingerprint: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    reviewed_interpretation: GoalInterpretation | None = None
     semantic_retrieval: bool = False
     pause_for_review: bool = False
     include_case_tasks: bool = False
@@ -41,6 +49,11 @@ class GoalCreate(BaseModel):
         if not value.strip(): raise ValueError("请输入训练目标")
         return value.strip()
 
+    @model_validator(mode='after')
+    def bind_review(self):
+        if self.reviewed_interpretation and not self.goal_review_fingerprint:
+            raise ValueError('模型解析结果须与目标确认单一起提交。')
+        return self
 
 class PlanAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -59,10 +72,3 @@ class PlanAction(BaseModel):
         if self.forbidden_exits is not None and len(set(self.forbidden_exits)) == 2:
             raise ValueError('两个出口不能同时禁止使用，请先处理通道。')
         return self
-
-
-class GoalInterpretation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    building_id: str | None
-    exit_preference: Literal["balanced", "north", "south"]
-    priority_assist: bool

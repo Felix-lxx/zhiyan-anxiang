@@ -10,6 +10,10 @@
 
 登录页与充电棚案例的场景效果图。生成与处理记录见[对应说明](atlas-community-night.prompt.md)，页面与实际三维预览分别呈现。
 
+## 住宅厨房火灾与使用说明
+
+内置 ImageGen 生成了厨房案例封面和四张步骤配图。文件、用途与完整提示词见[场景配图记录](guide-scenes.prompt.md)。
+
 ## 版式参考（自行实现，不复制受保护的网站素材）
 
 - Linear Projects：https://linear.app/docs/projects — 项目优先的信息结构与侧栏导航。

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import ScoreBasis from './ScoreBasis.vue'
 import type { DrillIndex, DrillEvent, DrillTask, Resident, Simulation, Robot, Drill, BranchComparison, SpatialIntent, SpatialPreview, CommandReceipt } from '../domain/drill'
-import { createApiClient } from '../api/client'
+import { createApiClient, type ReportFormat } from '../api/client'
+import ReportExport from './ReportExport.vue'
+import { playback } from '../audio/playback'
 import { connectLive, isNewerState } from '../api/live'
 import type { TaskActionKind } from '../domain/task'
 import type { AgentLiveState } from '../domain/agent'
@@ -32,6 +34,7 @@ import DirectorTopbar from './DirectorTopbar.vue'
 import DirectorDock from './DirectorDock.vue'
 import DirectorProgress from './DirectorProgress.vue'
 import ReplayWorkspace from './ReplayWorkspace.vue'
+import PatrolEvidence from './PatrolEvidence.vue'
 import UiDrawer from './ui/UiDrawer.vue'
 import UiToast from './ui/UiToast.vue'
 import UiConfirmDialog from './ui/UiConfirmDialog.vue'
@@ -78,7 +81,7 @@ const agentFeed = ref<AgentLiveState|null>(null)
 const loading = ref(true), busy = ref(false), isPreparingDemo = ref(false)
 const autoStartAttempted = ref(false)
 const error = ref(''), form = ref({ name: '', time_scale: 1, training_mode: 'teaching' as 'teaching'|'assessment' })
-type DirectorDrawerName = 'none' | 'training' | 'missions' | 'vehicles' | 'indoor' | 'events' | 'branches' | 'report' | 'more' | 'participant' | 'settings' | 'rollcall'
+type DirectorDrawerName = 'none' | 'training' | 'patrol' | 'missions' | 'vehicles' | 'indoor' | 'events' | 'branches' | 'report' | 'more' | 'participant' | 'settings' | 'rollcall'
 const indoorFocus = ref<{buildingId:string;floor:number}|null>(null)
 const selectedIndoorDoor = ref<string>()
 const selectedIndoorZone = ref<string>()
@@ -242,7 +245,7 @@ const orderedTasks = computed(() => [...(displayed.value?.tasks ?? [])].sort((a,
   return priority(a)-priority(b)||(a.remaining_seconds??Number.POSITIVE_INFINITY)-(b.remaining_seconds??Number.POSITIVE_INFINITY)
 }))
 const visibleTasks=computed(()=>focusedTaskId.value?orderedTasks.value.filter(task=>task.id===focusedTaskId.value):orderedTasks.value)
-const drawerTitle = computed(() => ({ none: '现场工具', training: current.value?.status === 'ready' ? '训练简报' : '当前训练任务', missions: '处置任务', vehicles: '车辆调度', indoor:'楼内人员与烟气', events: '事件证据', branches: '比较另一种决策', report: '本场复盘', more: '更多现场工具', participant: '手机参演', settings: '场次与显示', rollcall: '集合清点' } satisfies Record<DirectorDrawerName, string>)[drawer.value])
+const drawerTitle = computed(() => ({ none: '现场工具', patrol:'全区巡检', training: current.value?.status === 'ready' ? '训练简报' : '当前训练任务', missions: '处置任务', vehicles: '车辆调度', indoor:'楼内人员与烟气', events: '事件证据', branches: '比较另一种决策', report: '本场复盘', more: '更多现场工具', participant: '手机参演', settings: '场次与显示', rollcall: '集合清点' } satisfies Record<DirectorDrawerName, string>)[drawer.value])
 
 const endDescription = computed(() => {
   const drill=current.value
@@ -476,10 +479,21 @@ async function refreshBranchWorlds(): Promise<void> {
   } catch { /* Keep the last valid comparison during transient reconnect. */ }
   finally { branchRefreshPending = false }
 }
-async function downloadReport(): Promise<void> {
-  if (!current.value) return
-  try { const report = await api.request<Record<string, unknown>>(`${props.apiBaseUrl}/drills/${current.value.id}/report`, { headers: headers() }); const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json;charset=utf-8' }); const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = `${current.value.name}-复盘报告.json`; anchor.click(); URL.revokeObjectURL(url) }
+const exportingReport = ref(false)
+async function downloadReport(format: ReportFormat): Promise<void> {
+  if (!current.value?.score || exportingReport.value) return
+  exportingReport.value = true
+  try {
+    const drill = current.value
+    const blob = await api.reportBlob(`/drills/${drill.id}/report.${format}`, format)
+    const url = URL.createObjectURL(blob), anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `${drill.name.replace(/[<>:"/\\|?*]/g, '_')}-复盘报告.${format}`
+    anchor.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
   catch (cause) { error.value = cause instanceof Error ? cause.message : '请先结束演练并生成评分。' }
+  finally { exportingReport.value = false }
 }
 async function submitCommunityNotice(payload:HouseholdNotice){
   if(!current.value||replay.value||busy.value)return
@@ -585,7 +599,7 @@ async function assistantNavigate(action: AssistantAction): Promise<void> {
   if (['command', 'rollcall', 'branch'].includes(action.kind)) { coachOpen.value = true; await nextTick(); trainingLab.value?.openTab(action.kind as 'command' | 'rollcall' | 'branch'); document.querySelector(trainingLab.value ? '.spatial-lab' : '.training-upgrade')?.scrollIntoView({ block: 'nearest', behavior: 'instant' }) }
 }
 function toggleDrawer(value: DirectorDrawerName): void { if(value==='report'){void openReplay();return}; const next = drawer.value === value ? 'none' : value; closeFloatingPanels(); drawer.value = next }
-function openDock(value: 'missions' | 'events' | 'assistant' | 'report' | 'more'): void { if (value === 'assistant') toggleAssistant(); else toggleDrawer(value) }
+function openDock(value: 'missions' | 'events' | 'assistant' | 'report' | 'more' | 'patrol'): void { if (value === 'assistant') toggleAssistant(); else toggleDrawer(value) }
 function toggleInvite(): void { toggleDrawer('participant'); if (drawer.value === 'participant' && !participantInvite.value) void loadParticipantInvite() }
 async function rotateParticipantInvite(revokeOnly = false): Promise<void> {
   if (!current.value || busy.value) return
@@ -603,24 +617,46 @@ function toggleGuide(): void { const next = !guideOpen.value; closeFloatingPanel
 function closeGuide(): void { guideOpen.value = false; localStorage.setItem('zhiyan_director_guide_seen', '1') }
 function toggleCoach(): void { coachOpen.value = !coachVisible.value; localStorage.setItem('zhiyan_coach_collapsed', coachOpen.value ? '0' : '1'); closeFloatingPanels() }
 function closeCoach(): void { coachOpen.value = false; localStorage.setItem('zhiyan_coach_collapsed', '1'); void nextTick(() => document.querySelector<HTMLButtonElement>('.director-actions__coach')?.focus({ preventScroll: true })) }
-function toggleSound(): void { soundEnabled.value = !soundEnabled.value; if (soundEnabled.value) audioContext ??= new AudioContext(); latestCue.value = soundEnabled.value ? '声音与语音提示已启用' : '声音提示已关闭' }
+const cueOwner = Symbol('drill-cue')
+const spokenEvents = new Set<number>()
+function toggleSound(): void {
+  soundEnabled.value = !soundEnabled.value
+  if (soundEnabled.value) {
+    audioContext ??= new AudioContext()
+    playback.enable()
+  } else playback.stop(cueOwner)
+  latestCue.value = soundEnabled.value ? '声音与语音提示已启用' : '声音提示已关闭'
+}
 function playCue(event: DrillEvent): void {
   latestCue.value = event.message; if (!soundEnabled.value || !audioContext) return
   const oscillator = audioContext.createOscillator(), gain = audioContext.createGain(); oscillator.type = event.event_type.startsWith('inject.') ? 'sawtooth' : 'sine'; oscillator.frequency.value = event.event_type.startsWith('inject.') ? 620 : 420; gain.gain.setValueAtTime(.0001, audioContext.currentTime); gain.gain.exponentialRampToValueAtTime(.08, audioContext.currentTime + .03); gain.gain.exponentialRampToValueAtTime(.0001, audioContext.currentTime + .48); oscillator.connect(gain).connect(audioContext.destination); oscillator.start(); oscillator.stop(audioContext.currentTime + .5)
-  if ('speechSynthesis' in window && event.event_type.startsWith('inject.')) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(event.message)) }
+  if (event.event_type.startsWith('inject.') || ['hazard.detected','fire.ignited'].includes(event.event_type)) {
+    playback.enqueue({ owner: cueOwner, text: event.message, api, priority: true })
+  }
 }
 
 watch(selectedSceneId, () => { form.value.name=''; drillGeneration++; drillRequest?.abort(); drillLoading.value=false; desiredDrillId = ''; current.value = null; stopLive?.(); void loadDrills() })
-watch(() => current.value?.id, () => { commandNotice.value = ''; clearTimeout(commandNoticeTimer) })
+watch(() => current.value?.id, () => {
+  commandNotice.value = ''; clearTimeout(commandNoticeTimer)
+  playback.clear()
+  spokenEvents.clear()
+  for (const event of current.value?.events ?? []) spokenEvents.add(event.sequence)
+})
 watch(() => current.value?.status, status => { if (status !== 'running') clearSpatialPreview(); if(status==='ended'){stopLive?.();stopLive=undefined;socketState.value='live'} })
 watch(() => props.accessToken, token => { if (token && current.value && current.value.status!=='ended') connectSocket(current.value.id) })
-watch(() => current.value?.events[0]?.sequence, () => { const event = current.value?.events[0]; if (event) playCue(event) })
+watch(() => current.value?.events[0]?.sequence, () => {
+  const fresh = (current.value?.events ?? []).filter(event => !spokenEvents.has(event.sequence))
+  for (const event of fresh) spokenEvents.add(event.sequence)
+  if (replay.value || !fresh.length) return
+  const alerts = fresh.filter(event => event.event_type.startsWith('inject.') || ['hazard.detected','fire.ignited'].includes(event.event_type))
+  for (const event of alerts.length ? alerts.reverse() : fresh.slice(0, 1)) playCue(event)
+})
 watch(highContrast, value => localStorage.setItem('zhiyan_high_contrast', value ? '1' : '0'))
 watch(replayPlaying, playing => { if (replayTimer) window.clearInterval(replayTimer); replayTimer = playing ? window.setInterval(() => { if (replayLoading.value) return; if (replayAt.value >= (current.value?.elapsed_seconds ?? 0)) { replayPlaying.value = false; return }; void seekReplay(replayAt.value + 1) }, 1000) : null })
 watch(showParallel, (visible) => { if (parallelTimer) window.clearInterval(parallelTimer); parallelTimer = visible ? window.setInterval(() => void refreshBranchWorlds(), 3000) : null })
 onMounted(() => { void loadScenes(); document.addEventListener('keydown', onEscape) })
 onBeforeUnmount(() => { sceneGeneration++; indexGeneration++; drillGeneration++; sceneRequest?.abort(); indexRequest?.abort(); drillRequest?.abort(); document.removeEventListener('keydown', onEscape); if (replayTimer) window.clearInterval(replayTimer); replayRequest++ })
-onBeforeUnmount(() => { desiredDrillId = ''; stopLive?.(); clearSpatialPreview(); clearTimeout(commandNoticeTimer); if (directorTimer) window.clearInterval(directorTimer); if (parallelTimer) window.clearInterval(parallelTimer); void audioContext?.close() })
+onBeforeUnmount(() => { playback.clear(); desiredDrillId = ''; stopLive?.(); clearSpatialPreview(); clearTimeout(commandNoticeTimer); if (directorTimer) window.clearInterval(directorTimer); if (parallelTimer) window.clearInterval(parallelTimer); void audioContext?.close() })
 </script>
 
 <template>
@@ -638,7 +674,7 @@ onBeforeUnmount(() => { desiredDrillId = ''; stopLive?.(); clearSpatialPreview()
     <section v-else-if="publishedScenes.length === 0 && !current" class="operations-empty operations-empty--immersive"><h1>准备三维演练现场</h1><p>先创建已发布场景，或使用充电棚火灾主案例。</p><button class="primary-button" type="button" :disabled="isPreparingDemo" @click="prepareThreeDemo">{{ isPreparingDemo ? '正在构建…' : '准备主案例' }}</button><button type="button" @click="emit('back')">返回项目</button></section>
     <section v-else-if="!current" class="operations-empty operations-empty--immersive"><span>导演台 · 场次准备</span><h1>新建演练场次</h1><p>先选择已发布场景，再冻结一份可运行的社区与人员配置；从项目页进入时会自动准备第一场。</p><div class="immersive-create"><label><span>运行场景</span><select v-model="selectedSceneId"><option v-for="scene in publishedScenes" :key="scene.id" :value="scene.id">{{ scene.name }}</option></select></label><label><span>场次名称</span><input v-model="form.name" maxlength="160" placeholder="例如：夜间充电棚火灾 · 第一轮" /></label><button class="primary-button" type="button" :disabled="busy" @click="createDrill">进入三维导演台</button></div></section>
     <template v-else-if="displayed">
-      <ReplayWorkspace v-if="directorMode==='replay'" ref="replayWorkspace" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill="current" :displayed="displayed" :at="replayAt" :playing="replayPlaying" :loading="replayLoading" :busy="busy" @back="exitReplay" @seek="seekReplay" @play="replayPlaying=!replayPlaying" @fork="forkReplay" @compare="compareBranches" @export="downloadReport" @assistant="openReplayAssistant" @knowledge="id=>assistantNavigate({kind:'knowledge',document_id:id,label:'查看本场经验'})"/>
+      <ReplayWorkspace v-if="directorMode==='replay'" ref="replayWorkspace" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill="current" :displayed="displayed" :at="replayAt" :playing="replayPlaying" :loading="replayLoading" :busy="busy" @back="exitReplay" @seek="seekReplay" @play="replayPlaying=!replayPlaying" @fork="forkReplay" @compare="compareBranches" :exporting="exportingReport" @export="downloadReport" @assistant="openReplayAssistant" @knowledge="id=>assistantNavigate({kind:'knowledge',document_id:id,label:'查看本场经验'})"/>
       <UiToast v-if="directorMode==='replay'&&error" class="atlas-replay-error" :message="error" tone="danger" @dismiss="error=''"/>
       <SceneAssistant @building-focus="focusReleasedBuilding" ref="assistant" :key="current.id" :open="assistantOpen" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill-id="current.id" :drill-name="current.name" :drill-status="current.status" :busy="busy" @state-action="act" :live-seconds="current.elapsed_seconds" :at-seconds="directorMode === 'replay' ? replayAt : replay?.at_seconds ?? null" :focus-context="assistantFocus" :agent-feed="agentFeed" :connection="socketState" @plan-preview="people=>routePreview=people" @close="closeAssistant" @navigate="assistantNavigate" />
       <DirectorTopbar v-show="directorMode!=='replay'" :name="current.name" :subtitle="(current.engine_version ?? 1) >= 2 ? '场景配置已冻结 · 三维现场实时运行' : '历史场次 · 固定主案例模型'" :socket-state="socketState" :status-label="statusLabel" :display-clock="displayClock" :drill-status="current.status" :busy="busy" :coach-open="drawer==='training'||coachVisible" :replay="Boolean(replay)" @back="emit('back')" @toggle-coach="drawer==='training'?closeFloatingPanels():openTraining()" @action="act" @create="createDrill" />
@@ -652,7 +688,7 @@ onBeforeUnmount(() => { desiredDrillId = ''; stopLive?.(); clearSpatialPreview()
           <div><span>已疏散</span><strong>{{ displayed.simulation.summary.evacuated }}<small>/{{ displayed.simulation.summary.total }}</small></strong></div>
           <button class="locate-unresolved" type="button" :disabled="!unresolved.length&&!uncountedArrivals.length" @click="uncountedArrivals.length?openRollcall():arena?.focusResident(unresolved.find(p => p.status === 'missing')?.id ?? unresolved[0]!.id)"><AppIcon name="target" /><span>{{uncountedArrivals.length?`${uncountedArrivals.length} 人待清点 · 立即核验`:unresolved.length?'定位未撤离 '+unresolved.length+' 人':'全部完成清点'}}</span></button>
         </aside>
-        <DirectorDock :active="assistantOpen ? 'assistant' : drawer" :task-count="activeTaskCount" :verification-count="verificationTasks.length" :urgent-count="urgentTaskCount" :event-count="displayed.events.length" :score="(current.score ?? current.score_preview).total_score" :score-final="Boolean(current.score)" @open="openDock" />
+        <DirectorDock :patrol="Boolean(displayed.simulation.patrol)" :active="assistantOpen ? 'assistant' : drawer" :task-count="activeTaskCount" :verification-count="verificationTasks.length" :urgent-count="urgentTaskCount" :event-count="displayed.events.length" :score="(current.score ?? current.score_preview).total_score" :score-final="Boolean(current.score)" @open="openDock" />
         <div class="director-intelligence" role="status"><strong>{{ replay ? '历史过程只读；拖动底部时间轴查看当时的道路、人员和任务' : current.status === 'ended' ? '本场已结束。查看评分证据，或从底部回放关键过程。' : latestCue }}</strong></div>
         <KeepAlive :key="current.id" :max="7">
         <UiDrawer v-if="drawer !== 'none'" :key="drawer" :section="drawer" v-slot="{ section: drawer }" class="director-drawer" :initial-focus="drawer==='vehicles'?'#vehicle-dispatch-heading':undefined" :title="drawerTitle" :subtitle="replay ? '历史时刻 ' + displayClock : '与当前场次实时联动'" @close="closeFloatingPanels">
@@ -664,6 +700,7 @@ onBeforeUnmount(() => { desiredDrillId = ''; stopLive?.(); clearSpatialPreview()
             <CommunityOperations :focus-household-id="focusedHouseholdId" v-if="displayed.simulation.community" :key="current.id" :community="displayed.simulation.community" :staff="displayed.simulation.environment.response_staff" :running="!replay && current.status==='running'" :busy="busy" :can-report="!replay" can-locate can-visit @notice="submitCommunityNotice" @locate="locateCommunityResident" @task="inspectTask"/>
             <TrainingJourneyPanel v-if="current.journey && !replay" :journey="current.journey" :status="current.status" :busy="busy" @action="trainingAction" @ask="askTraining" />
           </div>
+          <PatrolEvidence v-else-if="drawer==='patrol' && displayed.simulation.patrol" :simulation="displayed.simulation" :drill-id="current.id" :at="displayed.elapsed_seconds" :api-base-url="apiBaseUrl" :access-token="accessToken" :historical="Boolean(replay)" @seek="seekReplay" @focus="(x,y)=>{closeFloatingPanels();arena?.focusPoint(x,y)}"/>
           <AssemblyRollcall v-else-if="drawer==='rollcall'" :people="displayed.simulation.residents" :busy="busy" :running="!replay&&current.status==='running'" @confirm="confirmRollcall" @focus="id=>{closeFloatingPanels();arena?.focusResident(id)}"/>
           <div v-else-if="drawer==='indoor' && displayed.simulation?.environment.indoor" class="drawer-list">
             <IndoorFirePanel :historical="Boolean(replay)" @household="id=>openHousehold(id,'indoor')" :selected-zone-id="selectedIndoorZone" @zone="inspectIndoorZone" @door-focus="inspectIndoor" @passage="id=>{closeFloatingPanels();arena?.focusPassage(id)}" :tasks="displayed.tasks" @task="inspectTask" :selected-door-id="selectedIndoorDoor" :state="displayed.simulation.environment.indoor" :residents="displayed.simulation.residents" :active-floor="indoorFocus?.buildingId===displayed.simulation.environment.indoor.building_id?indoorFocus.floor:undefined" :readonly="Boolean(replay)||current.status!=='running'" :busy="busy" @door="value=>requestDrill('/indoor/doors','POST',value,'房门状态已更新，烟气与通行同步改变')" @focus="floor=>{selectedIndoorDoor=undefined;selectedIndoorZone=undefined;arena?.focusIndoorFloor(floor)}" @resident="id=>{closeFloatingPanels();arena?.focusResident(id)}" @select="ids=>{closeFloatingPanels();arena?.selectResidents(ids)}"/>
@@ -689,7 +726,7 @@ onBeforeUnmount(() => { desiredDrillId = ''; stopLive?.(); clearSpatialPreview()
           </div>
           <ol v-else-if="drawer === 'events'" class="director-event-list"><li v-for="event in displayed.events" :key="event.id"><button type="button" :aria-label="'回放 ' + formatClock(event.elapsed_seconds) + event.message" @click="seekReplay(event.elapsed_seconds)"><time :datetime="`PT${event.elapsed_seconds}S`">{{ formatClock(event.elapsed_seconds) }}</time></button><div><strong>{{ event.message }}</strong><span>{{ event.actor }}</span><small v-if="event.payload?.blocked_edge_id">道路：{{ event.payload.blocked_edge_name }}</small><small v-if="event.payload?.impact">预计 30 秒后：拥堵 {{ event.payload.impact.congested_before }}→{{ event.payload.impact.congested_after }}，暴露 {{ event.payload.impact.smoke_exposed_before }}→{{ event.payload.impact.smoke_exposed_after }}</small></div></li></ol>
           <div v-else-if="drawer === 'branches'" class="branch-launcher"><button v-if="current.branch" @click="compareEditable">查看本分支与原训练的实际差异</button><p>从同一历史时刻比较三种既定疏散策略。此功能是规则预测，不是独立可编辑世界。</p><label>方案 A<select v-model="branchForm.baseline_strategy"><option value="south_standard">南门常规疏散</option><option value="north_priority">北门重点优先</option><option value="dual_exit">双出口分流</option></select></label><label>方案 B<select v-model="branchForm.alternative_strategy"><option value="north_priority">北门重点优先</option><option value="dual_exit">双出口分流</option><option value="south_standard">南门常规疏散</option></select></label><button type="button" :disabled="busy || branchForm.baseline_strategy === branchForm.alternative_strategy" @click="compareBranches">查看两种结果</button></div>
-          <div v-else-if="drawer === 'report'" class="score-drawer"><strong>{{ (current.score ?? current.score_preview).total_score }}</strong><span>/ 100 · {{ current.score ? '最终得分' : '当前过程评分' }}</span><p>{{ (current.engine_version ?? 1) >= 2 ? '按疏散结果、人员风险、核验任务与响应时效计分；不按点击次数加分。' : '历史版本评分，保留当时的统计口径。新开一轮使用场景驱动模型。' }}</p><ScoreBasis :score="current.score ?? current.score_preview"/><ol><li v-for="item in (current.score ?? current.score_preview).details" :key="item.name"><div><span>{{ item.name }}</span><b>{{item.max_score===0?'不适用':item.score+'/'+(item.max_score??'—')}}</b></div><progress v-if="item.max_score" :value="item.score" :max="item.max_score" :aria-label="item.name + '得分'"></progress><small>{{ item.evidence }}</small><button v-if="item.at_seconds !== undefined" type="button" @click="seekReplay(item.at_seconds)">回到相关事件</button></li></ol><button type="button" @click="seekReplay(0)">从头回放本场</button><button type="button" :disabled="!current.score" @click="downloadReport">导出证据报告</button></div>
+          <div v-else-if="drawer === 'report'" class="score-drawer"><strong>{{ (current.score ?? current.score_preview).total_score }}</strong><span>/ 100 · {{ current.score ? '最终得分' : '当前过程评分' }}</span><p>{{ (current.engine_version ?? 1) >= 2 ? '按疏散结果、人员风险、核验任务与响应时效计分；不按点击次数加分。' : '历史版本评分，保留当时的统计口径。新开一轮使用场景驱动模型。' }}</p><ScoreBasis :score="current.score ?? current.score_preview"/><ol><li v-for="item in (current.score ?? current.score_preview).details" :key="item.name"><div><span>{{ item.name }}</span><b>{{item.max_score===0?'不适用':item.score+'/'+(item.max_score??'—')}}</b></div><progress v-if="item.max_score" :value="item.score" :max="item.max_score" :aria-label="item.name + '得分'"></progress><small>{{ item.evidence }}</small><button v-if="item.at_seconds !== undefined" type="button" @click="seekReplay(item.at_seconds)">回到相关事件</button></li></ol><button type="button" @click="seekReplay(0)">从头回放本场</button><ReportExport label="导出证据报告" :disabled="!current.score" :exporting="exportingReport" @export="downloadReport"/></div>
           <nav v-else-if="drawer === 'more'" class="director-more-menu" aria-label="更多现场工具">
             <button type="button" @click="openTraining"><AppIcon name="tasks" /><span><strong>当前训练任务</strong><small>简报、待办与结束条件</small></span><AppIcon name="arrowRight" /></button>
             <button type="button" @click="toggleCoach"><AppIcon name="route" /><span><strong>空间训练工具</strong><small>选择人员、预览路线与历史重做</small></span><AppIcon name="arrowRight" /></button>

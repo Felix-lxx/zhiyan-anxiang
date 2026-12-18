@@ -23,8 +23,10 @@ def conversation(session, drill_id, owner, *, create=False):
 
 
 def request_digest(payload):
-    return digest(json.dumps(payload.model_dump(exclude={'request_id', 'conversation_generation'}),
-                             sort_keys=True, ensure_ascii=False))
+    values = payload.model_dump(exclude={'request_id', 'conversation_generation'})
+    if values.get('answer_mode') == 'standard':
+        values.pop('answer_mode')  # Original clients can retry historical standard requests.
+    return digest(json.dumps(values, sort_keys=True, ensure_ascii=False))
 
 
 def prepare_request(session, drill_id, owner, payload):

@@ -21,7 +21,7 @@ def plan_route(network: dict, start: tuple[float, float], target: tuple[float, f
     last = min(ends, key=lambda node: math.dist(target, (node["x"], node["y"])))
     adjacency: dict[str, list[tuple[str, float, str]]] = {key: [] for key in nodes}
     diagnostics = {}
-    smoke_radius = min(48, 7 + elapsed * .34)
+    smoke_radius = network.get('fire_radius_m', min(48, 7 + elapsed * .34))
     origin = network.get("fire_origin", {"x": 66, "y": 43})
     for edge in network["edges"]:
         a, b = nodes.get(edge["start_node_id"]), nodes.get(edge["end_node_id"])

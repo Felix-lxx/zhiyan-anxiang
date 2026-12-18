@@ -8,6 +8,7 @@ from app.services.agent_contract import tool_report
 from app.services.agent_impact import impact_view, revision_difference
 from app.services.knowledge import retrieve
 from app.services.knowledge_applicability import situation
+from app.services.evacuation_evidence import candidate_evidence
 
 
 def replan(session, drill, run, data, request, identity):
@@ -69,7 +70,7 @@ def replan(session, drill, run, data, request, identity):
         'remaining': len(remaining), 'active_escorts': sum(h['state'] != 'completed' and h['resident_id'] in remaining
             for h in data['simulation'].get('helpers', []))}
     run.evidence = [*run.evidence, {'revision': run.revision, 'steps': deepcopy(run.steps),
-        'scope': original_scope, 'recovery': recovery}]
+        'scope': original_scope, 'recovery': recovery, 'comparison': [candidate_evidence(c) for c in run.candidates]}]
     # The monitor still owns the full original population; only future candidate
     # assignments exclude already-arrived residents.
     run.scope = {**scope, 'resident_ids': original_scope['resident_ids'], 'knowledge': knowledge,

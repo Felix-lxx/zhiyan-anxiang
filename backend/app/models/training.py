@@ -2,10 +2,10 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.database import Base
+from app.core.database import Base, UTCDateTime
 
 
 class DrillArchive(Base):
@@ -17,7 +17,7 @@ class DrillArchive(Base):
     content_hash: Mapped[str] = mapped_column(String(64))
     experience_document_id: Mapped[str | None] = mapped_column(
         ForeignKey('knowledge_documents.id', ondelete='SET NULL'), nullable=True, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(UTC))
 
 
 class AssistantConversation(Base):
@@ -45,4 +45,4 @@ class AssistantExchange(Base):
     request_hash: Mapped[str] = mapped_column(String(64))
     question: Mapped[str] = mapped_column(Text)
     reply: Mapped[dict] = mapped_column(JSON)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(UTC))

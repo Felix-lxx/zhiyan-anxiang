@@ -43,6 +43,12 @@ CONTRACTS = {
         notice="选择住宅楼、楼层与厨房，观察房间—走廊—楼梯烟气并组织疏散。",
         source_types=("kitchen",), location_kinds=("room",),
         features=('房间起火选点', '分区烟气与门控', '连续室内疏散', '燃气切断与清点复盘'), parameter_schema='kitchen.v1', environment_model='indoor_zones.v1'),
+    'outdoor_patrol': ScenarioContract(
+        code='outdoor_patrol', contract_version=1, title='自定义巡检', status='available',
+        notice='选择室外隐患，配置巡检车的探测范围和确认条件，按演练时钟核对发现或超时起火。',
+        source_types=('outdoor_point',), location_kinds=('ground',),
+        features=('室外选点', '自主巡线', '遮挡与覆盖回放'), parameter_schema='outdoor_patrol.v1',
+        environment_model='outdoor_patrol.v1'),
 }
 
 

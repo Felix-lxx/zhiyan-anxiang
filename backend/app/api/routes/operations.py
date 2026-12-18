@@ -8,8 +8,9 @@ import secrets
 from copy import deepcopy
 from types import SimpleNamespace
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, HTTPException, Response, WebSocket, WebSocketDisconnect, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -35,6 +36,8 @@ from app.services.command_feedback import commit_changes, command_feedback
 from app.services.command_ledger import ledger_feedback, synchronize_records
 from app.services.command_lock import serialized_command
 from app.services.realtime import live_snapshots, snapshot_patch, state_version
+from app.services.patrol_runtime import event_payload, patrol_records, project_patrol
+from app.services.history_export import ReportFormat, report_response
 from app.services.state_store import load_snapshot, persist_snapshot
 from app.services.response_staff import capacity as staff_capacity, roster as staff_roster
 
@@ -101,7 +104,7 @@ def validate_feedback(session: Session, drill: DrillSession, payload: Participan
 @serialized_command
 def advance_engine(session: Session, drill: DrillSession) -> None:
     """Reconcile monotonic milestones. Replay reads only recorded events, never ticks."""
-    session.refresh(drill)
+    session.refresh(drill, with_for_update=True)
     if drill.status != "running" or not (world := frozen_world(session, drill)):
         return
     session.execute(select(DrillSession.id).where(DrillSession.id == drill.id).with_for_update())
@@ -119,7 +122,9 @@ def advance_engine(session: Session, drill: DrillSession) -> None:
             # provenance. No claim that the outdoor robot entered the kitchen.
             append_event(session, drill, 'robot.alarm_confirmed', '楼内烟感', '室内烟感已确认厨房火情，触发燃气、房门和疏散任务。', {'source': 'indoor_detector', 'zone_id': source_zone['id']})
             types.add('robot.alarm_confirmed')
-    if agent and "robot.inspection_started" not in types:
+    if world.get('patrol'):
+        events.extend(settle_patrol(session, drill, world, events, elapsed))
+    elif agent and "robot.inspection_started" not in types:
         target = world["inspection_target"]
         source_name = world.get("fire_source", {}).get("name", "起火点")
         route, points, edges, distance, risks = plan_robot_route(session, drill, (agent.x, agent.y), (target["x"], target["y"]))
@@ -227,7 +232,7 @@ def perform_task(session: Session, drill: DrillSession, task_id: str, payload: T
     if task.get("assignee_id") and task["assignee_id"] != member["participant_id"]:
         raise HTTPException(409, "该任务已由其他参演人员接收，请协作沟通，不可覆盖。")
     if task["status"] == "waiting":
-        raise HTTPException(409, "等待机器人确认火情后触发任务。")
+        raise HTTPException(409, "等待本场巡检结果后触发核查任务。" if task.get('trigger')=='hazard_check' else "等待机器人确认火情后触发任务。")
     if task["status"] == "completed":
         return data
     if payload.action == "accept" and task["status"] != "pending":
@@ -260,6 +265,9 @@ def perform_task(session: Session, drill: DrillSession, task_id: str, payload: T
     label = {"accept": "已接收", "arrive": "已回执到位", "submit": "核验完成", 'release':'已撤回接收并释放岗位', 'report':'已报告动作完成，等待核验'}[payload.action]
     append_event(session, drill, f"task.{kind}", member["name"], f"{task['title']}：{label}", {"task_id": task_id, "kind": task["kind"], "staff_id":staff_id, "participant_id": member["participant_id"], "role": member["role"], "evidence": payload.evidence.strip(), "target_object_id": task["target_object_id"],
                  **receipt_fields(payload, member, task_id)})
+    if kind == 'completed' and task.get('trigger') == 'hazard_check' and (data['simulation'].get('patrol') or {}).get('state') == 'detected':
+        append_event(session, drill, 'hazard.resolved', member['role'], '已核验巡检发现的室外隐患。',
+                     {'task_id': task_id, 'evidence': payload.evidence.strip()})
     commit_changes(session)
     return snapshot(session, drill)
 
@@ -370,14 +378,49 @@ def effective_elapsed(drill: DrillSession) -> int:
     return max(0, elapsed)
 
 
-def append_event(session: Session, drill: DrillSession, event_type: str, actor: str, message: str, payload: dict | None = None) -> DrillEvent:
+def append_event(session: Session, drill: DrillSession, event_type: str, actor: str, message: str,
+                 payload: dict | None = None, *, logical_seconds: int | None = None) -> DrillEvent:
     session.execute(select(DrillSession.id).where(DrillSession.id == drill.id).with_for_update())
     sequence = (session.scalar(select(func.max(DrillEvent.sequence)).where(DrillEvent.drill_session_id == drill.id)) or 0) + 1
-    event = DrillEvent(drill_session_id=drill.id, sequence=sequence, event_type=event_type, actor=actor, message=message, payload=payload or {}, elapsed_seconds=effective_elapsed(drill))
+    event = DrillEvent(drill_session_id=drill.id, sequence=sequence, event_type=event_type, actor=actor, message=message, payload=payload or {},
+                       elapsed_seconds=effective_elapsed(drill) if logical_seconds is None else logical_seconds)
     session.add(event)
     # Subsequent events and route planners in this transaction must see this evidence.
     session.flush()
     return event
+
+
+def settle_patrol(session, drill, world, events, elapsed):
+    if not world or not world.get('patrol'):
+        return []
+    survey = world['patrol']
+    recorded = []
+    if not any(event.event_type == 'patrol.started' for event in events):
+        recorded.append(append_event(session, drill, 'patrol.started', '演练引擎', '巡检车开始按冻结路网巡查。',
+            {'deadline_s': survey['detector']['deadline_s'], 'robot_id': 'R-01'}, logical_seconds=0))
+    messages = {'patrol.sampled':'巡检车完成一轮采样。', 'hazard.detected':'巡检车确认隐患，等待人工核验。',
+                'fire.ignited':'超过发现时限，演练系统触发起火。'}
+    for kind, at, evidence in patrol_records(survey, events, elapsed):
+        recorded.append(append_event(session, drill, kind, '巡检车 R-01' if kind != 'fire.ignited' else '演练引擎',
+            messages[kind], {**evidence, 'map_version_id': world['community_version_id']}, logical_seconds=at))
+        if kind == 'fire.ignited':
+            recorded.append(append_event(session, drill, 'robot.alarm_confirmed', '演练引擎', '演练起火事件触发系统告警。',
+                {'source': 'simulated_ignition', 'ignition_sequence': recorded[-1].sequence}, logical_seconds=at))
+    return recorded
+
+
+def settle_clock(session, drill):
+    """Cut the running interval under the drill row lock, including paused recovery."""
+    session.refresh(drill, with_for_update=True)
+    cut = effective_elapsed(drill)
+    world = frozen_world(session, drill)
+    if world and world.get('patrol'):
+        history = list(session.scalars(select(DrillEvent).where(
+            DrillEvent.drill_session_id == drill.id).order_by(DrillEvent.sequence)))
+        settle_patrol(session, drill, world, history, cut)
+    drill.elapsed_seconds = cut
+    drill.started_at = None
+    return cut
 
 
 def plan_robot_route(
@@ -394,6 +437,10 @@ def plan_robot_route(
         evidence = [{"sequence": event.sequence, "elapsed_seconds": event.elapsed_seconds, "event_type": event.event_type, "payload": event.payload} for event in events]
         live_network = simulate_residents(network, evidence, elapsed, world=world)["road_network"]
         live_network["fire_origin"] = network.get("fire_origin", world["fire_origin"])
+        if world.get('patrol'):
+            fire = simulation_state(drill, events, elapsed, session=session)
+            live_network['fire_origin'] = fire['world']['fire_origin']
+            live_network['fire_radius_m'] = fire['fire']['smoke_radius']
         live_network["obstacles"] = network.get("obstacles", [])
         network = live_network
     # Covers the fallback robot's diagonal footprint while it turns in place.
@@ -540,6 +587,9 @@ def calculate_score_data(session: Session, drill: DrillSession, events: list[Dri
     if world:
         history = events if events is not None else list(session.scalars(select(DrillEvent).where(DrillEvent.drill_session_id == drill.id).order_by(DrillEvent.sequence)))
         sim = simulation or simulation_state(drill, history, session=session)
+        if world.get('ignition_mode') == 'patrol_timeout' and sim['fire']['intensity'] == 0 and not any(e.event_type=='fire.ignited' for e in history):
+            from app.services.scoring import score_patrol
+            return score_patrol(history, sim['patrol'])
         from app.services.scoring import score_frozen_world
         return score_frozen_world(world, history, sim)
     events = events if events is not None else list(session.scalars(select(DrillEvent).where(DrillEvent.drill_session_id == drill.id)))
@@ -592,6 +642,8 @@ def score_drill(session: Session, drill: DrillSession) -> DrillScore:
     data = calculate_score_data(session, drill, events, simulation)
     ended_event = next((event for event in reversed(events) if event.event_type == "drill.ended"), None)
     if ended_event:
+        from app.services.evacuation_evidence import freeze_evacuation
+
         completed_task_ids = {event.payload.get("task_id") for event in events if event.event_type == "task.completed"}
         total_tasks = session.scalar(select(func.count(DecisionTask.id)).where(DecisionTask.scene_version_id == drill.scene_version_id)) or 0
         ended_event.payload = {
@@ -599,6 +651,8 @@ def score_drill(session: Session, drill: DrillSession) -> DrillScore:
             "final_summary": simulation["summary"],
             "task_summary": {"completed": len(completed_task_ids), "total": total_tasks},
         }
+        if evidence := freeze_evacuation(session, drill, simulation, events):
+            ended_event.payload = {**ended_event.payload, 'evacuation_evidence': evidence}
     score = DrillScore(drill_session_id=drill.id, total_score=data["total_score"], details=data["details"], recommendations=data["recommendations"])
     session.add(score)
     return score
@@ -615,6 +669,9 @@ def simulation_state(
     elapsed = effective_elapsed(drill) if elapsed_override is None else elapsed_override
     evidence = [{"sequence": event.sequence, "elapsed_seconds": event.elapsed_seconds, "event_type": event.event_type, "payload": event.payload} for event in events]
     world = frozen_world(session, drill) if session else None
+    patrol = world.pop('patrol', None) if world else None
+    if patrol:
+        world = observed_patrol_world(world, patrol, events, elapsed)
     # Continuous worlds reconstruct their own roads from frozen inputs. Do not
     # load and deep-copy the same world again to build an unused legacy graph.
     if world and world.get('schema_version', 0) >= 3:
@@ -627,7 +684,20 @@ def simulation_state(
         from app.services.state_store import restore_engine_checkpoint
         restore_engine_checkpoint(session, drill.id, world, elapsed)
     simulation = simulate_residents(network, evidence, elapsed, strategy, branch_at if branch_at is not None else effective_elapsed(drill) if strategy else None, world)
-    return project_rescue_state(world, events, elapsed, simulation)
+    simulation = project_rescue_state(world, events, elapsed, simulation)
+    if patrol:
+        simulation['patrol'] = {**project_patrol(patrol, events, elapsed, drill.status), 'objects': world['objects']}
+    return simulation
+
+
+def observed_patrol_world(world, patrol, events, elapsed):
+    if any(event.event_type == 'fire.ignited' and event.elapsed_seconds <= elapsed for event in events):
+        x, y, _ = patrol['hazard']['target']
+        world['fire_origin'] = {'x': x, 'y': y}
+        world['fire_source']['position'] = dict(world['fire_origin'])
+        world['fire_source']['ignition_position'] = dict(world['fire_origin'])
+        world['training_briefing']['fire_location'] = f'室外地面 ({x:.2f}, {y:.2f})'
+    return world
 
 
 def vehicle_state(session: Session, drill: DrillSession):
@@ -776,6 +846,9 @@ def robot_runtime(robot: RobotAgent | None, events: list[DrillEvent], elapsed: i
     cancelled = {event.payload.get("target_event_id"): event for event in events if event.event_type == "robot.task_cancelled"}
     x, y, cursor, queue = (18, 53, 0, []) if replay else (robot.x, robot.y, 0, [])
     world = next((e.payload.get("world") for e in events if e.event_type == "drill.created"), None)
+    if world and world.get('patrol'):
+        from app.services.patrol_runtime import patrol_robot
+        return patrol_robot(robot, world['patrol'], events, elapsed)
     if replay and world:
         x, y = world["robot_origin"]["x"], world["robot_origin"]["y"]
     position_at = -1
@@ -897,7 +970,7 @@ def snapshot(session: Session, drill: DrillSession) -> dict:
     return {
         "id": drill.id, "scene_id": drill.scene_id, "name": drill_label(drill.name, world), "status": drill.status, "time_scale": drill.time_scale,
         "elapsed_seconds": elapsed, "participants": participant_state,
-        "events": [{"id": e.id, "sequence": e.sequence, "event_type": e.event_type, "actor": e.actor, "message": e.message, "elapsed_seconds": e.elapsed_seconds, "payload": {k: v for k, v in e.payload.items() if k not in {"world", "token_hash", "participant_token"}}} for e in events],
+        "events": [{"id": e.id, "sequence": e.sequence, "event_type": e.event_type, "actor": e.actor, "message": e.message, "elapsed_seconds": e.elapsed_seconds, "payload": event_payload(e)} for e in events],
         "robot": live_robot,
         "tasks": visible_tasks,
         "journey": journey,
@@ -977,13 +1050,28 @@ def get_drill(drill_id: str, identity: AuthenticatedIdentity = Depends(get_curre
 @serialized_command
 def change_state(drill_id: str, payload: DrillAction, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     drill = require_drill(session, drill_id, identity.username)
-    if payload.action == 'start' and (world := frozen_world(session, drill)) and not world.get('tasks'):
+    session.refresh(drill, with_for_update=True)
+    world = frozen_world(session, drill)
+    if payload.action == 'start' and world and not world.get('tasks'):
         raise HTTPException(409, '本场没有冻结处置任务。请在场景准备补齐案例标准任务、重新发布并新建场次；原记录保持不变。')
+    if payload.action == 'scale':
+        if drill.status not in {'running', 'paused'} or payload.time_scale is None:
+            raise HTTPException(422, '请在演练运行或暂停时选择 0.5–4 倍时钟。')
+        old = drill.time_scale
+        at = settle_clock(session, drill)
+        drill.time_scale = payload.time_scale
+        if drill.status == 'running':
+            drill.started_at = datetime.now(UTC)
+        append_event(session, drill, 'drill.time_scale_changed', identity.username,
+                     f'演练时钟从 {old:g}× 调整到 {drill.time_scale:g}×。',
+                     {'previous_scale': old, 'time_scale': drill.time_scale}, logical_seconds=at)
+        commit_changes(session)
+        return snapshot(session, drill)
     allowed = {"start": {"ready"}, "pause": {"running"}, "resume": {"paused"}, "end": {"running", "paused"}}
     if drill.status not in allowed[payload.action]:
         raise HTTPException(status_code=409, detail=f"当前状态不能执行 {payload.action}。")
     if payload.action in {"pause", "end"}:
-        drill.elapsed_seconds = effective_elapsed(drill); drill.started_at = None
+        settle_clock(session, drill)
     if payload.action in {"start", "resume"}:
         drill.started_at = datetime.now(UTC)
     drill.status = {"start": "running", "pause": "paused", "resume": "running", "end": "ended"}[payload.action]
@@ -991,6 +1079,8 @@ def change_state(drill_id: str, payload: DrillAction, identity: AuthenticatedIde
         drill.ended_at = datetime.now(UTC)
     event_names = {"start": "drill.started", "pause": "drill.paused", "resume": "drill.resumed", "end": "drill.ended"}
     append_event(session, drill, event_names[payload.action], "演练总控/导演", {"start": "演练统一时钟已启动。", "pause": "演练已暂停。", "resume": "演练已继续。", "end": "演练已结束并冻结事件。"}[payload.action])
+    if payload.action == 'start' and world and world.get('patrol'):
+        settle_patrol(session, drill, world, [], 0)
     if payload.action == "end":
         session.flush()
         # Freeze the agent result from the same authoritative world and command
@@ -1541,23 +1631,70 @@ def replay_drill(drill_id: str, at_seconds: int = 0, identity: AuthenticatedIden
         "robot": replay_robot,
         "completed_task_ids": completed_task_ids,
         "simulation": simulation,
-        "events": [{"id": e.id, "sequence": e.sequence, "event_type": e.event_type, "actor": e.actor, "message": e.message, "elapsed_seconds": e.elapsed_seconds, "payload": {k: v for k, v in e.payload.items() if k not in {"world", "token_hash", "participant_token"}}} for e in reversed(events)],
+        "events": [{"id": e.id, "sequence": e.sequence, "event_type": e.event_type, "actor": e.actor, "message": e.message, "elapsed_seconds": e.elapsed_seconds, "payload": event_payload(e)} for e in reversed(events)],
         "tasks": projected_tasks(simulation["world"], events, at_seconds, simulation, replay_robot) if simulation.get("world") else [],
     }
 
 
-@router.get("/drills/{drill_id}/report")
-def drill_report(drill_id: str, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+@router.get('/drills/{drill_id}/patrol/evidence')
+def read_patrol_evidence(drill_id: str, response: Response, at_seconds: int | None = None,
+                         identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     drill = require_drill(session, drill_id, identity.username)
+    world = frozen_world(session, drill)
+    if not world or not world.get('patrol'):
+        raise HTTPException(404, '该场次没有巡检证据。')
+    current = effective_elapsed(drill)
+    when = current if at_seconds is None else at_seconds
+    if not 0 <= when <= current:
+        raise HTTPException(422, '采样回看时刻超出本场已发生范围。')
+    events = list(session.scalars(select(DrillEvent).where(DrillEvent.drill_session_id == drill.id,
+        DrillEvent.elapsed_seconds <= when).order_by(DrillEvent.sequence)))
+    response.headers['Cache-Control'] = 'private, no-store'
+    projection = project_patrol(world['patrol'], events, when, drill.status, instructor=True)
+    return {**projection, 'map_version_id': world['community_version_id'], 'drill_id': drill.id, 'at_seconds': when}
+
+
+@router.get("/drills/{drill_id}/report")
+def drill_report(drill_id: str, response: Response, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    drill = require_drill(session, drill_id, identity.username)
+    report = single_report_basis(session, drill, identity.username)
     data = snapshot(session, drill)
     if data["score"] is None:
         raise HTTPException(status_code=409, detail="演练结束后才能生成复盘报告。")
     all_events = list(session.scalars(select(DrillEvent).where(DrillEvent.drill_session_id == drill.id).order_by(DrillEvent.sequence)))
+    response.headers['Cache-Control'] = 'private, no-store'
     return {
+        'report_id': report.reference, 'evidence_sha256': report.fingerprint(), 'drill_id': drill.id,
+        'patrol_evidence': report.runs[0].patrol,
+        'evacuation_evidence': report.runs[0].evacuation,
         "title": f"{drill.name}复盘报告", "status": drill.status, "duration_seconds": drill.elapsed_seconds,
-        "participants": data["participants"], "score": data["score"], "score_preview": data["score_preview"], "simulation_summary": data["simulation"]["summary"], "evidence": [{"id": event.id, "sequence": event.sequence, "event_type": event.event_type, "actor": event.actor, "message": event.message, "elapsed_seconds": event.elapsed_seconds, "payload": {k: v for k, v in event.payload.items() if k not in {"token_hash", "participant_token"}}} for event in all_events],
+        "participants": data["participants"], "score": data["score"], "score_preview": data["score_preview"], "simulation_summary": data["simulation"]["summary"],
+        'evidence': [{'id': event.id, 'sequence': event.sequence, 'event_type': event.event_type, 'actor': event.actor,
+                      'message': event.message, 'elapsed_seconds': event.elapsed_seconds,
+                      'payload': {k: v for k, v in event.payload.items() if k not in {'world', 'token_hash', 'participant_token'}}}
+                     for event in all_events if event.sequence <= report.runs[0].event_sequence],
         "robot": data["robot"], "tasks": data["tasks"], "training": data["journey"],
     }
+
+
+def single_report_basis(session, drill, username):
+    if drill.status != 'ended':
+        raise HTTPException(409, '演练结束后才能生成复盘报告。')
+    from app.services.history_report import read_history_report
+    scene = session.get(Scene, drill.scene_id)
+    report = read_history_report(session, scene.community_id, username, [drill.id])
+    if report is None:
+        raise HTTPException(404, '场次已不可用。')
+    if report.runs[0].score is None:
+        raise HTTPException(409, '本场尚无已冻结的评分。')
+    return report
+
+
+@router.get('/drills/{drill_id}/report.{filetype}', response_class=Response)
+def download_drill_report(drill_id: str, filetype: ReportFormat,
+                          identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    drill = require_drill(session, drill_id, identity.username)
+    return report_response(single_report_basis(session, drill, identity.username), filetype)
 
 
 @router.post("/drills/{drill_id}/branches/compare")
@@ -1903,7 +2040,7 @@ async def drill_socket(websocket: WebSocket, drill_id: str, ticket: str | None =
                     "actor": event.actor,
                     "message": event.message,
                     "elapsed_seconds": event.elapsed_seconds,
-                    "payload": {key: value for key, value in event.payload.items() if key not in {"world", "token_hash", "participant_token"}},
+                    "payload": event_payload(event),
                 } for event in events],
             }
 

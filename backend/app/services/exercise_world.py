@@ -24,8 +24,18 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
     # Preview and an assessment run must freeze the same default contract.
     parameters.setdefault('training_mode', 'assessment')
     parameters['initial_time_scale'] = float(parameters.get('initial_time_scale') if parameters.get('initial_time_scale') is not None else 1)
-    source_object = resolve_fire_source(session, version.community_version_id, parameters)
-    parameters["fire_source"] = fire_source_address(source_object, parameters)
+    patrol = None
+    if contract.code == 'outdoor_patrol':
+        from app.services.patrol_world import freeze_patrol, validate_patrol_location
+        config, site = validate_patrol_location(session, version.community_version_id, parameters)
+        patrol = freeze_patrol(config, site)
+        parameters.pop('ground_point', None)
+        parameters['fire_source'] = {'schema_version': 1, 'source_type': 'outdoor_point',
+                                     'location': {'kind': 'ground', 'community_version_id': version.community_version_id}}
+        source_object = None
+    else:
+        source_object = resolve_fire_source(session, version.community_version_id, parameters)
+        parameters["fire_source"] = fire_source_address(source_object, parameters)
     kitchen = parameters.get('fire_source_type') == 'kitchen'
     nodes = [{"id": n.id, "name": n.name, "x": n.x, "y": n.y, "is_exit": n.is_exit} for n in session.scalars(select(RoadNode).where(RoadNode.community_version_id == version.community_version_id))]
     by_id = {n["id"]: n for n in nodes}
@@ -38,7 +48,12 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
         x, y = float(obj.geometry.get("x", 50)), float(obj.geometry.get("y", 50))
         entry = min(nodes, key=lambda n: math.dist((x, y), (n["x"], n["y"]))) if nodes else {"x": x, "y": y}
         objects.append({"id": obj.id, "name": obj.name, "type": obj.object_type.value, "x": x, "y": y, "entry": {"x": entry["x"], "y": entry["y"]}, "width": max(2, min(20, float(obj.properties.get("width", 5)))), "depth": max(2, min(20, float(obj.properties.get("depth", 3)))), "floors": max(1, min(20, int(obj.properties.get("floors", 6)))), "properties": deepcopy(obj.properties)})
-    source = next(o for o in objects if o["id"] == source_object.id)
+    if patrol:
+        origin = by_id[patrol['origin_node_id']]
+        px, py = origin['x'], origin['y']
+        source = {'name': '室外巡检隐患', 'x': px, 'y': py, 'entry': {'x': px, 'y': py}}
+    else:
+        source = next(o for o in objects if o["id"] == source_object.id)
     fire_source = {**parameters["fire_source"], "name": source["name"],
                    "position": {"x": source["x"], "y": source["y"]},
                    "access_position": deepcopy(source["entry"])}
@@ -50,8 +65,9 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
         fire_source.update(name=f"{source['name']} · {floor}层{room['label']}",
                            position={'x': room['x'], 'y': room['y'], 'height': round((floor-1)*3.2+kitchen_ground_height(source, width),4)})
     buildings = [o for o in objects if o["type"] == "building"]
-    home = source if kitchen else min(buildings, key=lambda o: math.dist((source["x"], source["y"]), (o["x"], o["y"]))) if buildings else source
-    station = next((o for o in objects if o["type"] == "micro_fire_station"), home)
+    home = min(buildings, key=lambda obj: (obj['name'], obj['id'])) if patrol else (
+        source if kitchen else min(buildings, key=lambda o: math.dist((source["x"], source["y"]), (o["x"], o["y"]))) if buildings else source)
+    station = source if patrol else next((o for o in objects if o["type"] == "micro_fire_station"), home)
     count = max(1, min(1000, int(parameters.get("resident_count", 18))))
     residents = [{"id": f"resident-{i + 1}", "label": f"居民 {i + 1:02d}", "vulnerable": i in {2, 7, 14}, "building_id": home.get("id"), "x": home["entry"]["x"] + (i % 5 - 2) * .28, "y": home["entry"]["y"] + ((i // 5) % 12 - 5.5) * .25} for i in range(count)]
     tasks = []
@@ -62,11 +78,22 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
         floor = (parameters['fire_floor'] - 1 + i) % building['floors'] + 1 if kitchen else (i // max(1, len(buildings))) % building.get("floors", 1) + 1
         resident.update(building_id=building.get("id"), floor=floor, indoor_stage="room", current_floor=float(floor),
                         indoor_remaining=float(floor * 6), preparation_seconds=3 + i % 7)
+    placements = (parameters.get('population_profile') or {}).get('placed_members', [])
+    if placements:
+        from app.services.population_profiles import validate_placements
+        validate_placements(session, version.community_version_id, parameters)
+        for resident, placement in zip(residents, placements):
+            floor = placement['floor']
+            resident.update(building_id=placement['building_id'], floor=floor, current_floor=float(floor),
+                            indoor_remaining=float(floor * 6), requested_room=placement.get('room_key'),
+                            age=placement['age'], lives_alone=placement.get('lives_alone', False))
+            if placement['age'] >= 60:
+                resident['label'] = resident['label'].replace('居民', '老人')
     for task in session.scalars(select(DecisionTask).where(DecisionTask.scene_version_id == version.id).order_by(DecisionTask.created_at)):
         point = session.get(DecisionPoint, task.decision_point_id)
         from app.services.scenario_tasks import resolved_kind
         kind = resolved_kind(task, kitchen)
-        target = source if kind in {'power_off', 'gas_off', 'containment'} else home
+        target = source if patrol or kind in {'power_off', 'gas_off', 'containment'} else home
         tasks.append({"id": task.id, "title": task.title, "target": source["name"] if kind == "power_off" else task.target, "kind": kind, "responsible_role": "应急指挥人员" if kind == "broadcast" else "物业/网格员" if kind in {"power_off", "escort"} else point.responsible_role if point else "物业/网格员", "deadline_seconds": task.deadline_seconds, "duration_seconds": 8 if kind == "power_off" else 3, "target_object_id": target.get("id"), "target_position": target["entry"], "trigger": "alarm_confirmed", "steps": ["接收任务并核对目标", "到达目标位置（演练回执）", "完成处置并提交文字证据"]})
     # Teaching budgets are frozen only for new runs. Published deadlines and
     # assessment/history keep their original values.
@@ -80,6 +107,11 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
     # Freeze identifiable resource slots along with the world, not on each command.
     response_staff = roster({"robot_origin": station["entry"]})
     world = add_spatial_layout({"scenario_contract": contract.payload(), "response_staff": response_staff, "scene_version_id": version.id, "community_version_id": version.community_version_id, "parameters": parameters, "objects": objects, "residents": residents, "fire_source": fire_source, "fire_origin": deepcopy(fire_source["position"]), "robot_origin": station["entry"], "inspection_target": deepcopy(fire_source["access_position"]), "broadcast_target": home["entry"], "tasks": tasks, "road_network": {"nodes": nodes, "edges": edges}}, home)
+    if patrol:
+        world.update(patrol=patrol, ignition_mode='patrol_timeout')
+        patrol['edges'] = deepcopy(world['road_network']['edges'])
+        for task in tasks:
+            task['trigger'] = 'hazard_check'
     from app.services.community_training import freeze_community
     freeze_community(world)
     from app.services.task_workflow import freeze_workflow
@@ -112,9 +144,15 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
 def projected_tasks(world: dict, events: list, elapsed: int, simulation: dict, robot: dict | None) -> list[dict]:
     from app.services.task_staff import acceptance_blockers
     from app.services.task_workflow import requires_action_report
-    confirmed = next((e.elapsed_seconds for e in events if e.event_type == "robot.alarm_confirmed"), None)
+    alarm_at = next((e.elapsed_seconds for e in events if e.event_type == "robot.alarm_confirmed"), None)
+    hazard_at = next((e.elapsed_seconds for e in events if e.event_type in {'hazard.detected', 'fire.ignited'}), None)
     result = []
     for source in world["tasks"]:
+        confirmed = hazard_at if source.get('trigger') == 'hazard_check' else alarm_at
+        if source.get('trigger') == 'hazard_check' and confirmed is not None:
+            location = (simulation.get('patrol') or {}).get('target_xy_m')
+            if location:
+                source = {**source, 'target_position': {'x': location[0], 'y': location[1]}}
         history = [e for e in events if e.payload.get("task_id") == source["id"]]
         released = max((e.sequence for e in history if e.event_type=='task.released'), default=0)
         history = [e for e in history if e.sequence > released]

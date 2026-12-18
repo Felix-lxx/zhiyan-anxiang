@@ -10,7 +10,8 @@ class DrillCreate(BaseModel):
 
 
 class DrillAction(BaseModel):
-    action: str = Field(pattern=r"^(start|pause|resume|end)$")
+    action: str = Field(pattern=r"^(start|pause|resume|end|scale)$")
+    time_scale: float | None = Field(default=None, ge=.5, le=4, allow_inf_nan=False)
 
 
 class EventInject(BaseModel):
@@ -25,7 +26,7 @@ class EventInject(BaseModel):
 
 
 class RobotCommand(BaseModel):
-    command: str = Field(pattern=r"^(step|broadcast|replan|move|cancel)$")
+    command: str = Field(pattern=r"^(step|broadcast|replan|move|cancel|resume_patrol)$")
     x: float | None = Field(default=None, ge=0, le=100)
     y: float | None = Field(default=None, ge=0, le=100)
     target: str | None = Field(default=None, max_length=120)

@@ -12,9 +12,8 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
     world["schema_version"] = 3
     world["model_notice"] = "示例户型与规则仿真，坐标为训练单位；非实测建筑、非消防安全认证。"
     roads = world["road_network"]
-    for edge in roads["edges"]:
-        if "南" in edge["name"]:
-            edge["status"] = world["parameters"].get("south_lane_status", edge["status"])
+    from app.services.patrol_world import effective_edges
+    roads['edges'] = effective_edges(roads['edges'], world['parameters'])
     nodes = [{**n, "height": 0, "kind": "outdoor", "floor": 0} for n in roads["nodes"]]
     edges = deepcopy(roads["edges"])
     width = float(world["parameters"].get("stair_width", 1.2))
@@ -147,8 +146,11 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
                 first_side = world['parameters'].get('fire_room', 'east')
                 preferred = first_side if building.get('properties', {}).get('room_layout') or (index//floors)%2 == 0 else ('west' if first_side == 'east' else 'east')
                 order = sorted(room_geometry, key=lambda key: key != preferred)
-                available = [(level, key) for level in [floor, *[f for f in range(1, floors+1) if f != floor]]
-                             for key in order if room_occupants.get(f'indoor:{active_building}:{level}:{key}', 0) < room_geometry[key]['capacity']]
+                room = person.get('requested_room')
+                levels = [floor] if room else [floor, *[f for f in range(1, floors+1) if f != floor]]
+                available = [(level, key) for level in levels
+                             for key in ([room] if room else order)
+                             if room_occupants.get(f'indoor:{active_building}:{level}:{key}', 0) < room_geometry[key]['capacity']]
                 if not available:
                     raise ValueError('居民超过底图房间容量，请调整配置。')
                 floor, side = available[0]

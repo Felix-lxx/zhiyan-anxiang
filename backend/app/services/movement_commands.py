@@ -93,11 +93,21 @@ def command_robot(runtime, session, drill, payload, identity):
     if not origin or origin.kind != 'agent':
         from app.services.agent_claims import manual_takeover
         manual_takeover(session, drill.id, 'robot.command', payload.model_dump(), runtime.elapsed(drill))
-    if payload.command == 'move':
+    if payload.command == 'resume_patrol':
+        live = runtime.snapshot(session, drill)
+        survey = live['simulation'].get('patrol')
+        if not survey or survey['deadline_s'] <= live['elapsed_seconds']:
+            raise CommandRejected(409, '当前不在自主巡检时段。')
+        if any(t['status'] in {'queued', 'blocked', 'executing'} for t in live['robot']['task_queue']):
+            raise CommandRejected(409, '请先取消或完成当前指派。')
+        kind, message, data = 'robot.patrol_resumed', '从当前位置恢复公开路网巡检。', {}
+    elif payload.command == 'move':
         if payload.x is None or payload.y is None:
             raise CommandRejected(422, '空间目标必须包含坐标。')
         live = runtime.snapshot(session, drill)['robot']
         pending = [item for item in live.get('task_queue', []) if item['status'] in {'executing', 'queued'}]
+        if any(t['status'] == 'blocked' for t in live.get('task_queue', [])):
+            raise CommandRejected(409, '请先取消受阻任务或恢复道路。')
         if pending:
             robot.x, robot.y = runtime.robot_target(session.get(DrillEvent, pending[-1]['id']))
         else:

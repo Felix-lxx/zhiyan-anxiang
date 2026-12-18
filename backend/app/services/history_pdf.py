@@ -12,7 +12,8 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from app.core.config import get_settings
-from app.services.history_report import Report, Run, clock, progression
+from app.services.history_charts import patrol_charts
+from app.services.history_report import Report, Run, clock, evacuation_overview, patrol_overview, progression, sample_row
 
 
 W, H = A4
@@ -61,6 +62,7 @@ class HistoryPDF:
     def __init__(self, canvas: Canvas, report: Report):
         self.c = canvas
         self.report = report
+        self.reference = report.reference
         self.section = ''
         self.y = 0
 
@@ -82,7 +84,7 @@ class HistoryPDF:
         self.text(RIGHT, 29, short('项目    ' + self.report.community, 330, 9), 9, MUTED, True)
         self.rect(LEFT, 53, WIDTH, .7, LINE)
         self.rect(LEFT, H - 43, WIDTH, .7, LINE)
-        self.text(LEFT, H - 34, f'生成于 {stamp(self.report.generated)}  北京时间     /     时间轴采用演练时钟', 8.5, MUTED)
+        self.text(LEFT, H - 34, f'{self.reference}   /   {stamp(self.report.generated)}  北京时间', 8.5, MUTED)
         self.text(RIGHT, H - 35, f'第 {self.c.getPageNumber():02} 页', 9, TEAL, True)
         self.y = 68
         if continued:
@@ -208,10 +210,113 @@ class HistoryPDF:
                     label = '不适用'
                 self.text(RIGHT, self.y, label, 10, TEAL, True)
                 self.y += 24
+                if item.get('late_tasks'):
+                    self.paragraph(item['evidence'], size=9, color=MUTED)
         if run.recommendations:
             self.heading('复盘要点')
             for i, note in enumerate(run.recommendations, 1):
                 self.paragraph(f'{i:02}    {note}')
+
+    def patrol_plot(self, data, key, panel_x, panel_width):
+        distance = key == 'distance'
+        maximum = data['distanceLimit' if distance else 'coverageLimit']
+        top = self.y
+        self.rect(panel_x, top, panel_width, 148, '#f5faf7', 5)
+        self.text(panel_x + 11, top + 7, '探测距离（米）' if distance else '累计覆盖率（%）', 10, TEAL)
+        if distance:
+            note = '绿点命中 · 橙点未命中'
+            if data['radius'] is not None:
+                note += f" · 横虚线量程 {data['radius']:g} 米"
+        else:
+            last = next(point for point in reversed(data['points']) if point['coverage'] is not None)
+            note = f"末次有效覆盖 {last['covered']} / {last['eligible']} 平方米"
+        self.text(panel_x + 11, top + 22, note, 8, MUTED)
+        x0, x1 = panel_x + 35, panel_x + panel_width - 18
+        y0, y1 = H - top - 111, H - top - 45
+        seconds_limit = data['timeLimit']
+        c = self.c
+        c.saveState()
+        c.setLineWidth(.55)
+        c.setStrokeColor(HexColor(LINE))
+        for step in range(5):
+            ratio = step / 4
+            y = y0 + ratio * (y1 - y0)
+            c.line(x0, y, x1, y)
+            self.text(x0 - 5, H - y - 4, f'{maximum * ratio:g}', 7, MUTED, True)
+        for step in range(5):
+            seconds = round(seconds_limit * step / 4, 6)
+            if not seconds.is_integer():
+                continue
+            x = x0 + seconds / seconds_limit * (x1 - x0)
+            c.line(x, y0 - 3, x, y0)
+            self.text(x + 2, H - y0 + 4, f'{seconds:g}', 7, MUTED, True)
+        self.text(x1, H - y0 + 15, '演练秒', 7, MUTED, True)
+        c.setDash(2, 2)
+        if distance and data['radius'] is not None:
+            y = y0 + data['radius'] / maximum * (y1 - y0)
+            c.setStrokeColor(HexColor(MUTED))
+            c.line(x0, y, x1, y)
+        c.setStrokeColor(HexColor(AMBER))
+        for outcome in data['outcomes']:
+            x = x0 + outcome['seconds'] / seconds_limit * (x1 - x0)
+            c.line(x, y0, x, y1)
+        c.setDash()
+        c.setStrokeColor(HexColor(GREEN))
+        c.setLineWidth(1.45)
+        previous = None
+        last_label_x = x0 - 14
+        for point in data['points']:
+            value = point[key]
+            if value is None:
+                previous = None
+                continue
+            x = x0 + point['seconds'] / seconds_limit * (x1 - x0)
+            y = y0 + value / maximum * (y1 - y0)
+            if previous:
+                c.line(*previous, x, y)
+            c.setFillColor(HexColor(AMBER if distance and not point['hit'] else GREEN))
+            c.circle(x, y, 2.5, stroke=0, fill=1)
+            if distance and point['hit'] and point['streak'] is not None and x - last_label_x >= 14:
+                self.text(x + 4, H - y - 12, point['streak'], 7, TEAL)
+                last_label_x = x
+            previous = x, y
+        c.restoreState()
+        notes = [f"纵虚线 第 {item['seconds']} 秒{item['label']}" for item in data['outcomes']]
+        if distance and data['requiredHits'] is not None:
+            notes.append(f"绿点标注连续次数（需 {data['requiredHits']} 次）")
+        if notes:
+            self.text(panel_x + 11, top + 128, ' · '.join(notes), 7.5, MUTED)
+
+    def patrol(self, survey):
+        self.heading('巡检取证')
+        for line in patrol_overview(survey):
+            self.paragraph(line)
+        data = patrol_charts(survey)
+        plots = [key for key in ('distance', 'coverage') if data and data[f'{key}Limit'] is not None]
+        if plots:
+            self.space(155)
+            plot_width = (WIDTH - 10 * (len(plots) - 1)) / len(plots)
+            for index, key in enumerate(plots):
+                self.patrol_plot(data, key, LEFT + index * (plot_width + 10), plot_width)
+            self.y += 158
+        steps = (0,90,185,287,401)
+        def table_header():
+            self.space(42)
+            self.rect(LEFT,self.y,WIDTH,22,PALE,3)
+            for x,value in zip(steps,('事件','演练时刻','距离（米）','观测结果','连续有效次数')):
+                self.text(LEFT+8+x,self.y+6,value,9,TEAL)
+            self.y+=26
+        if survey['samples']:
+            table_header()
+        for sample in survey['samples']:
+            if self.y+22 > BOTTOM:
+                self.page(continued=True)
+                self.heading('巡检采样（续）')
+                table_header()
+            for x,value in zip(steps,sample_row(sample)):
+                self.text(LEFT+8+x,self.y+3,value,9)
+            self.rect(LEFT,self.y+20,WIDTH,.4,LINE)
+            self.y+=22
 
     def run(self, i: int, run: Run):
         self.page()
@@ -234,6 +339,12 @@ class HistoryPDF:
         for line in progression(run):
             self.paragraph(line, color=TEAL)
         self.y += 7
+        if run.patrol:
+            self.patrol(run.patrol)
+        if run.evacuation:
+            self.heading('封路重算与接应取证')
+            for line in evacuation_overview(run.evacuation):
+                self.paragraph(line)
         self.timeline(run)
         self.analysis(run)
 

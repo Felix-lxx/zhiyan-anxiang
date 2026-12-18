@@ -15,7 +15,7 @@ def initial_parameters(session, community_version_id, template_defaults):
         **({'fire_floor': 1, 'fire_room': 'east', 'room_door_state': 'open'} if kitchen else {}),
         **values,
     }
-    if values.get('fire_source_object_id'):
+    if values.get('fire_source_object_id') or values.get('fire_source_type') == 'outdoor_point':
         return values
     kind = MapObjectType.BUILDING if kitchen else MapObjectType.CHARGING_SHED
     candidates = []

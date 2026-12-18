@@ -119,7 +119,12 @@ class DrillCommandApplication:
         self._authorize_agent(session, drill_id, payload, identity, origin)
         before = runtime.snapshot(session, drill)
         if payload.expected_sequence is not None and payload.expected_sequence != before['latest_event_sequence']:
-            raise CommandRejected(409, '现场已发生新变化，请重新预览后确认。')
+            intervening = [event for event in before['events'] if event['sequence'] > payload.expected_sequence]
+            only_samples = (payload.kind in {'event.inject', 'road.reopen'} and len(intervening) > 0
+                and len(intervening) == before['latest_event_sequence'] - payload.expected_sequence
+                and all(event['event_type'] == 'patrol.sampled' for event in intervening))
+            if not only_samples:
+                raise CommandRejected(409, '现场已发生新变化，请重新预览后确认。')
         if payload.kind in {'road.reopen', 'task.assign', 'task.action'} and not payload.target_id:
             raise CommandRejected(422, '请选择本场道路或处置任务。')
         record = DrillCommand(

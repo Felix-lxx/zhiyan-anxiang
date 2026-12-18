@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.routes.auth import AuthenticatedIdentity, get_current_identity
 from app.core.database import get_db
 from app.models.domain import Scene, MapObject, MapObjectType
-from app.schemas.scene import ChargingShedParametersUpdate, KitchenParametersUpdate, SceneCreate, SceneRead, SceneTemplateRead, SimulationPreviewRead, ScenarioCapabilitiesRead, FireSourceCandidateRead
+from app.schemas.scene import ChargingShedParametersUpdate, CustomPatrolParameters, KitchenParametersUpdate, SceneCreate, SceneRead, SceneTemplateRead, SimulationPreviewRead, ScenarioCapabilitiesRead, FireSourceCandidateRead
 from app.services.communities import get_community_or_none
 from app.services.scenes import create_scene, list_scenes, list_templates, update_scene_parameters
 from app.services.scenario_contracts import scene_contract, ScenarioUnavailable
@@ -14,6 +14,7 @@ from app.services.fire_sources import InvalidFireSource
 from app.services.command_lock import serialized_command
 
 router = APIRouter(tags=["scenes"])
+SceneParameters = CustomPatrolParameters | ChargingShedParametersUpdate | KitchenParametersUpdate
 
 def owned_community(session: Session, community_id: str, username: str):
     community = get_community_or_none(session, community_id)
@@ -52,7 +53,7 @@ def post_scene(community_id: str, payload: SceneCreate, identity: AuthenticatedI
 
 @router.patch("/scenes/{scene_id}/charging-shed-parameters", response_model=SceneRead)
 @router.patch("/scenes/{scene_id}/parameters", response_model=SceneRead)
-def patch_charging_shed_parameters(scene_id: str, payload: ChargingShedParametersUpdate | KitchenParametersUpdate, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+def patch_charging_shed_parameters(scene_id: str, payload: SceneParameters, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     try:
         scene = session.get(Scene, scene_id)
         if scene is None:
@@ -79,7 +80,7 @@ def get_fire_sources(scene_id: str, identity: AuthenticatedIdentity = Depends(ge
         raise HTTPException(status_code=404, detail="未找到该场景。")
     owned_community(session, scene.community_id, identity.username)
     version = max(scene.versions, key=lambda item: item.version_number, default=None)
-    if version is None or not scene_contract(scene).available:
+    if version is None or not scene_contract(scene).available or scene_contract(scene).code == 'outdoor_patrol':
         return []
     from app.services.fire_sources import resolve_fire_source
     result = []
@@ -98,6 +99,16 @@ def get_fire_sources(scene_id: str, identity: AuthenticatedIdentity = Depends(ge
                        'floors': int(obj.properties.get('floors', 6)) if kitchen else 1,
                        'rooms': [{'id': key, 'label': room['label'], 'capacity': room['capacity']} for key, room in rooms.items()]})
     return result
+
+
+@router.get('/scenes/{scene_id}/patrol-map')
+def get_patrol_map(scene_id: str, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    scene = session.get(Scene, scene_id)
+    if not scene or scene_contract(scene).code != 'outdoor_patrol' or not scene.versions:
+        raise HTTPException(404, '该场景没有可用巡检底图。')
+    owned_community(session, scene.community_id, identity.username)
+    from app.services.patrol_world import read_patrol_map
+    return read_patrol_map(session, scene.versions[-1].community_version_id)
 
 
 @router.post('/scenes/{scene_id}/repair-tasks', response_model=SceneRead)
@@ -120,7 +131,8 @@ def repair_scene_tasks(scene_id: str, identity: AuthenticatedIdentity = Depends(
     session.commit()
     return serialize(scene)
 
-def build_preview(session: Session, scene: Scene, minute: int, parameter_override: dict | None = None) -> SimulationPreviewRead:
+def build_preview(session: Session, scene: Scene, minute: int, parameter_override: dict | None = None,
+                  at_seconds: int | None = None) -> SimulationPreviewRead:
     if minute < 0 or minute > 10:
         raise HTTPException(status_code=422, detail="预览时间必须在 0 至 10 分钟内。")
     if not scene.versions:
@@ -135,34 +147,51 @@ def build_preview(session: Session, scene: Scene, minute: int, parameter_overrid
     from app.services.drill_simulation import simulate_residents
     import math
     world = capture_world(session, version, parameters)
-    simulation = simulate_residents(world["road_network"], [], minute * 60, world=world)
+    elapsed = minute * 60 if at_seconds is None else at_seconds
+    if not 0 <= elapsed <= 600:
+        raise HTTPException(422, '预览时间必须在 0 至 600 演练秒内。')
+    patrol = world.pop('patrol', None)
+    events = []
+    if patrol:
+        from types import SimpleNamespace
+        from app.api.routes.operations import observed_patrol_world
+        from app.services.patrol_runtime import patrol_records, project_patrol
+        records = [{'event_type': kind, 'elapsed_seconds': at, 'payload': info, 'sequence': index}
+            for index, (kind, at, info) in enumerate(patrol_records(patrol, [], elapsed), start=1)]
+        events = [SimpleNamespace(**event) for event in records]
+        world = observed_patrol_world(world, patrol, events, elapsed)
+    else:
+        records = []
+    simulation = simulate_residents(world["road_network"], records, elapsed, world=world)
     from app.services.vehicle_rescue import project_rescue_state
-    simulation = project_rescue_state(world, [], minute * 60, simulation)
+    simulation = project_rescue_state(world, events, elapsed, simulation)
+    if patrol:
+        simulation['patrol'] = project_patrol(patrol, events, elapsed, 'running', instructor=True)
     intensity, radius = simulation["fire"]["intensity"], simulation["fire"]["smoke_radius"]
-    fire = "初起" if intensity < 35 else "发展" if intensity < 70 else "猛烈"
-    smoke = "轻微" if radius < 15 else "中等" if radius < 30 else "浓厚"
+    fire = '未起火' if patrol and intensity == 0 else '初起' if intensity < 35 else '发展' if intensity < 70 else '猛烈'
+    smoke = '无火灾烟气' if patrol and radius == 0 else '轻微' if radius < 15 else '中等' if radius < 30 else '浓厚'
     risk = "关注" if intensity < 35 else "警戒" if intensity < 70 else "高风险"
-    affected = [obj["name"] for obj in world["objects"] if math.dist((obj["x"], obj["y"]), (world["fire_origin"]["x"], world["fire_origin"]["y"])) <= radius]
+    affected = [obj["name"] for obj in world["objects"] if radius > 0 and math.dist((obj["x"], obj["y"]), (world["fire_origin"]["x"], world["fire_origin"]["y"])) <= radius]
     lane = parameters.get("south_lane_status", "restricted")
     route = "优先北侧出口，南门通道需现场复核。" if lane != "open" else "北、南两个出口均可作为候选撤离方向。"
-    return SimulationPreviewRead(configuration_validation=validation, simulation=simulation, minute=minute, fire_level=fire, smoke_level=smoke, risk_level=risk, affected_targets=affected, route_advice=route, explanation="预览与正式演练共用同一社区版本、连续空间和规则仿真；当前操作只试算，不写入场景，也不下达撤离指令。")
+    return SimulationPreviewRead(configuration_validation=validation, simulation=simulation, minute=minute, at_seconds=elapsed, fire_level=fire, smoke_level=smoke, risk_level=risk, affected_targets=affected, route_advice=route, explanation="预览与正式演练共用同一社区版本、连续空间和规则仿真；当前操作只试算，不写入场景，也不下达撤离指令。")
 
 
 @router.get("/scenes/{scene_id}/preview", response_model=SimulationPreviewRead)
-def get_preview(scene_id: str, minute: int = 0, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+def get_preview(scene_id: str, minute: int = 0, at_seconds: int | None = None, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     scene = session.get(Scene, scene_id)
     if scene is None: raise HTTPException(status_code=404, detail="未找到该场景草稿。")
     owned_community(session, scene.community_id, identity.username)
-    return build_preview(session, scene, minute)
+    return build_preview(session, scene, minute, at_seconds=at_seconds)
 
 
 @router.post("/scenes/{scene_id}/preview", response_model=SimulationPreviewRead)
-def post_preview(scene_id: str, payload: ChargingShedParametersUpdate | KitchenParametersUpdate, minute: int = 0, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+def post_preview(scene_id: str, payload: SceneParameters, minute: int = 0, at_seconds: int | None = None, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     scene = session.get(Scene, scene_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="未找到该场景草稿。")
     owned_community(session, scene.community_id, identity.username)
-    return build_preview(session, scene, minute, payload.model_dump(exclude_unset=True))
+    return build_preview(session, scene, minute, payload.model_dump(exclude_unset=True), at_seconds)
 
 @router.post('/scenes/{scene_id}/validate')
 def validate_scene(scene_id:str,identity:AuthenticatedIdentity=Depends(get_current_identity),session:Session=Depends(get_db)):

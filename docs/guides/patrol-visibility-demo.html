@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>巡检车如何发现隐患 · 智演安巷</title>
+<style>
+:root{--ink:#153d38;--text:#49665e;--light:#dce5db;--jade:#087467;--paper:#fffef9;--red:#c83b28;--amber:#b25310;--tone:var(--jade)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f4f3ea;font:14px/1.55 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{margin:0 auto;max-width:1350px;padding:24px 3.4%}
+header,.brand,.line,nav,.views,.keys,.legend,.controls,.time{display:flex;align-items:center;gap:10px}
+header,.line,.controls{justify-content:space-between}
+.brand{font-weight:700;letter-spacing:.06em}
+.brand svg{width:28px;height:28px}
+small,.note,footer{font-size:12px;color:var(--text)}
+.brand small{font-weight:500;border-left:1px solid #b5c7ba;padding-left:12px}
+button,input,label{font:inherit;cursor:pointer}
+button{color:var(--ink);background:transparent;border:1px solid #cedbd2;border-radius:8px;padding:8px 14px;font-weight:600;white-space:nowrap}
+button:hover{background:#e6f0e7}
+button[aria-pressed=true],button.primary{background:var(--ink);border-color:var(--ink);color:#fff}
+button.primary:hover{background:#245e54}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #dc8127;outline-offset:3px}
+input{accent-color:var(--jade)}
+label{display:flex;align-items:center;gap:6px;font-size:13px}
+label input{width:17px;height:17px}
+h1{font-size:clamp(25px,2.5vw,35px);line-height:1.25;letter-spacing:-.02em;margin:20px 0 6px}
+p{margin:0;color:var(--text)}
+nav{margin:18px 0 14px;gap:6px;flex-wrap:wrap}
+nav button{font-size:13px;background:#fcfbf6}
+nav b{font-size:11px;margin-right:8px;opacity:.76}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 327px;gap:15px}
+article,aside{border:1px solid #d3dcd1;border-radius:16px;background:var(--paper);overflow:hidden;box-shadow:0 5px 16px #1f453808}
+article{align-self:start}
+article>.line{padding:10px 16px}
+.views{gap:2px;background:#edf0e9;border-radius:8px;padding:3px}
+.views button{border:0;font-size:12px;padding:5px 13px;border-radius:6px}
+#all{display:flex;align-items:center;gap:7px}
+#mini{width:59px;height:36px;margin:-4px 0;border-radius:4px;box-shadow:0 0 0 1px #afc6b6}
+#mini[hidden]{display:none}
+.coverage{display:flex;align-items:center;gap:7px;font-size:12px;white-space:nowrap;color:var(--text)}
+.coverage b{color:var(--jade)}
+.coverage span{font-variant-numeric:tabular-nums}
+.coverage em{font-style:normal}
+@media(max-width:1100px){.coverage em{display:none}}
+@media(max-width:950px) and (min-width:821px),(max-width:605px){
+ article>.line{flex-wrap:wrap;gap:5px}
+ .coverage{width:100%;order:3;justify-content:space-between;font-size:11px}
+ .coverage em{display:inline}
+}
+#map{display:block;width:100%;aspect-ratio:88/54;background:#efeee2}
+.legend{gap:9px 18px;padding:10px 16px;flex-wrap:wrap;font-size:12px;color:var(--text);border-bottom:1px solid var(--light)}
+.legend span{display:flex;align-items:center;gap:5px}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px}
+.legend .dashed{border:1.5px dashed var(--jade);border-radius:100%;height:14px}
+.legend .dot{background:#e5791e;width:10px;border-radius:100%}
+.legend .prev,.legend .next{height:0;width:17px;border-top:3px solid var(--ink)}
+.legend .next{border-top:2px dashed #747e7d}
+.controls{padding:12px 16px;flex-wrap:wrap}
+.keys{gap:6px}
+.keys button{font-size:13px;padding:7px 12px}
+.time{flex:1;min-width:195px}
+input[type=range]{min-width:50px;width:100%;margin:0;height:20px}
+output{font-size:15px;font-weight:700;font-family:Consolas,monospace}
+.time small{white-space:nowrap}
+aside{display:flex;flex-direction:column}
+.status{padding:18px 19px;border-top:4px solid var(--tone)}
+.badge{font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--tone)}
+h2{font-size:25px;line-height:1.35;color:var(--tone);margin:7px 0 4px}
+#reason{font-size:13px;min-height:43px}
+.progress{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:9px 0 15px}
+.progress i{height:6px;background:#e4e9e3;border-radius:8px}
+.progress i.hit{background:var(--jade)}
+#streak{font-size:19px;color:var(--tone)}
+dl{margin:0;display:grid;grid-template-columns:1fr auto;gap:8px;font-size:13px}
+dt{color:var(--text)}
+dd{margin:0;font-weight:600;text-align:right}
+#evidence{padding:14px 18px 9px;border-top:1px solid var(--light);display:flex;flex-direction:column;flex:1}
+#rows{position:relative;overflow-y:auto;min-height:130px;flex:1;max-height:250px;scrollbar-width:thin}
+#rows>div{position:absolute;inset:0}
+#rows button,.labels{display:grid;grid-template-columns:16% 24% 48% 12%;width:100%;text-align:left;font-size:12px}
+#rows button{padding:8px 4px;border:none;border-top:1px solid #e9ede6;border-radius:0;font-weight:500}
+#rows button span:last-child,.labels span:last-child{text-align:center}
+#rows button:first-child{background:#edf5ef}
+#rows .yes{color:#036f5c;font-weight:700}
+#rows .no{color:#924617}
+.labels{color:#687e75;padding:10px 4px 5px}
+footer{padding:15px 0 4px}
+details{margin-top:10px;padding:10px 13px;background:#e8ece2;border-radius:8px}
+summary{font-weight:600;cursor:pointer}
+details p{margin:6px 0 0}
+[hidden]{display:none!important}
+@media(max-width:1010px){main{padding:18px 2.4%}.grid{grid-template-columns:minmax(0,1fr) 290px;gap:10px}.status{padding:12px 14px}.keys button{padding:6px 8px}.controls{gap:8px}.legend{gap:5px 11px}.brand{font-size:13px}}
+@media(max-width:820px){.grid{display:block}aside{margin-top:12px;display:grid;grid-template-columns:1fr 1fr}#evidence{border-left:1px solid var(--light);border-top:none}.status{padding:15px}nav button{padding:7px 10px}}
+@media(max-width:600px){main{padding:13px 10px}.brand{gap:6px}.brand small{padding-left:6px;letter-spacing:0}.brand svg{width:22px}.brand small,label,small,.note{font-size:11px}header{gap:3px}label{gap:2px}h1{margin:15px 0 5px}p{font-size:13px}nav{margin:11px 0;gap:4px}nav button{font-size:12px;padding:6px 9px}nav b{margin-right:5px}.views button{padding:5px 9px}article>.line{padding:6px 10px;font-size:12px}.legend{font-size:11px;padding:8px 10px;gap:5px 11px}.controls{padding:9px 11px}.time{flex-basis:100%;order:-1}.keys{width:100%}.keys button{flex:1}.status{padding:10px 14px}#reason{min-height:0;margin-bottom:6px}h2{font-size:22px;margin:3px 0}aside{display:block}#evidence{border-left:none;border-top:1px solid var(--light)}#rows{min-height:168px}dl{gap:4px}footer{line-height:1.8}}
+@media(min-width:1020px) and (max-height:850px){
+ main{padding-top:12px;max-width:1175px}
+ h1{margin-top:7px;font-size:26px}
+ nav{margin:10px 0}
+ article>.line{padding:6px 14px}
+ .legend{padding:7px 13px;gap:7px 12px}
+ .controls{padding:9px 13px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#174e43" rx="9"/><g fill="none" stroke="#dafff0" stroke-width="1.5"><circle cx="16" cy="16" r="10"/><circle cx="16" cy="16" r="5"/><path d="M16 16L25 9"/></g><circle cx="16" cy="16" r="2.5" fill="#ffac4c"/></svg>智演安巷 <small>独立模拟演示</small></div>
+<label><input type="checkbox" id="truth" checked>显示预设隐患</label>
+</header>
+<h1>巡检车如何发现隐患</h1>
+<p>每 2 秒采样一次。隐患在 12 米内且视线无遮挡，连续命中 3 次才确认。第 56 秒先采样，再判断是否起火。</p>
+<nav id="cases" aria-label="切换隐患案例"></nav>
+<div class="grid">
+<article>
+<div class="line">
+<strong id="mapCaption">小区总览</strong>
+<div class="coverage" title="按 1 米格中心统计，已覆盖的可见格去重计数">
+<span>累计覆盖<em> · 1 米格</em></span><span id="coverageArea"></span><b id="coverageRate"></b>
+</div>
+<div class="views">
+<button id="all" aria-pressed="true" title="返回全区视角">
+<svg id="mini" hidden viewBox="0 0 880 540" aria-hidden="true">
+<rect width="880" height="540" fill="#e1eade"/>
+<g id="miniBlocks" fill="#afc1b7"></g><g id="miniRoute"></g>
+<rect id="miniView" fill="#087467" fill-opacity=".14" stroke="#0a7163" stroke-width="12"/>
+<circle id="miniCar" r="45" fill="#103d36" stroke="white" stroke-width="15"/>
+</svg>全区</button><button id="follow" aria-pressed="false">跟车</button>
+</div>
+</div>
+<svg id="map" viewBox="0 0 880 540" role="img" aria-label="小区巡检路线、传感器范围与楼栋遮挡">
+<defs>
+<clipPath id="siteMask"><path id="siteShape" clip-rule="evenodd"/></clipPath>
+<pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M0 50V0H50" fill="none" stroke="#b6c0ae" opacity=".28"/></pattern>
+<pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path d="M0 0V8" stroke="#334540" opacity=".44" stroke-width="3"/></pattern>
+<g id="tree"><circle cx="2" cy="3" r="9" fill="#aec1a3"/><circle r="9" fill="#90ad89" stroke="#789878"/><circle cx="-2" cy="-2" r="6" fill="#adc49a"/></g>
+<g id="gate"><path d="M-34 0H34" stroke="#59736c" stroke-width="4" stroke-dasharray="3 5"/><path d="M-33 -6V6M33 -6V6" stroke="#254f49" stroke-width="8"/></g>
+<g id="car"><rect x="-19" y="-12" width="38" height="24" rx="7" fill="#143f39" stroke="#fff" stroke-width="2"/><rect x="-14" y="-8" width="24" height="16" rx="4" fill="#fcfcf8"/><path d="M11 -7H14V7H11" stroke="#93e7dc" stroke-width="2"/><path d="M-11 -13h6m9 0h6m-21 26h6m9 0h6" stroke="#254340" stroke-width="4"/><path d="M24 -6L31 0L24 6Z" fill="#104d41"/><circle r="6" fill="#087568" stroke="white" stroke-width="1.4"/><circle r="2.5" fill="#b0fff0"/></g>
+<g id="hazard"><circle r="17" fill="#e47218" opacity=".2"/><circle r="10.5" fill="#e47218" stroke="white" stroke-width="2.5"/><path d="M0 -5V1M0 4V5" stroke="white" stroke-linecap="round" stroke-width="3"/></g>
+<g id="fire"><circle r="19" fill="#c83221" opacity=".2"/><path d="M0 13C-14 13 -16 0 -9 -7Q-8 -2 -6 -2Q0 -10 -1 -18C13 -9 19 12 0 13Z" fill="#d7351e" stroke="white" stroke-width="2"/><path d="M0 10Q-9 10 1 -3Q11 9 0 10" fill="#ffa62d"/></g>
+</defs>
+<rect width="880" height="540" fill="#efeee2"/>
+<rect x="16" y="15" width="848" height="510" rx="18" fill="#e4e9d7" stroke="#b1bca6" stroke-width="4"/>
+<rect width="880" height="540" fill="url(#grid)"/>
+<g id="landscape"></g>
+<path id="union" fill="#27a891" opacity=".17" clip-path="url(#siteMask)"/>
+<g id="solidLayer"></g>
+<g id="sensor"></g>
+<g id="track"></g>
+<g id="sight"></g>
+<g id="vehicle"></g>
+<g id="point"></g>
+<g id="scale"></g>
+</svg>
+<div class="legend">
+<span><i class="dashed"></i>12 m 理论范围</span><span><i style="background:#67d4bf"></i>当前可见</span><span><i style="background:#c1ded0"></i>已采样覆盖</span><span><i style="background:repeating-linear-gradient(125deg,#63716c 0 2px,#aeb6ae 2px 5px)"></i>遮挡</span><span><i class="prev"></i>已巡</span><span><i class="next"></i>待巡</span><span id="targetLegend"><i class="dot"></i>隐患点</span></div>
+<div class="controls">
+<div class="keys"><button class="primary" id="play">播放</button><button id="restart">从头回看</button><button id="prev">上次采样</button><button id="next">下次采样</button></div>
+<div class="time"><output id="clock">24.0</output><input type="range" id="slider" min="0" max="56" step="0.1" value="24" aria-label="演练秒数"><small>56 秒</small></div></div>
+</article>
+<aside>
+<div class="status">
+<div class="line"><span class="badge" id="role"></span><small id="remaining"></small></div>
+<h2 id="verdict" aria-live="polite"></h2>
+<p id="reason"></p>
+<div class="line"><strong>连续有效采样</strong><strong id="streak"></strong></div>
+<div class="progress" aria-hidden="true"><i></i><i></i><i></i></div>
+<dl>
+<dt>最近采样</dt><dd id="sampleAt"></dd>
+<dt>采样时车位</dt><dd id="pos"></dd>
+<dt>隐患位置</dt><dd id="target"></dd>
+<dt>采样时距离</dt><dd id="distance"></dd>
+<dt>视线</dt><dd id="los"></dd>
+</dl>
+</div>
+<div id="evidence">
+<div class="line"><strong>采样记录</strong><small>点击回看</small></div>
+<div class="labels"><span>秒</span><span>米</span><span>本次判定</span><span>连续</span></div>
+<div id="rows"><div id="records"></div></div>
+</div>
+</aside>
+</div>
+<footer>虚构小区示意图，左上为原点，向右为 X 正向，向下为 Y 正向，坐标单位为米。仅用于演练交互验证，未接入实际设备。
+<details><summary>查看几何规则与演示边界</summary>
+<p>巡检车沿同一条路线以 2 米/秒行驶。传感器位于车辆中心，360° 探测。楼体、充电棚和实体墙按平面矩形遮挡，擦边也算被挡。道路、树木和门牌是示意元素，不参与遮挡。</p>
+<p>虚线圈内的青色区域由射线裁切，浅色为历次采样可见区域的并集。采样判定直接检测车心至隐患点的线段。连续命中一旦中断即清零。确认后停止计数，车辆继续巡逻，隐患不会起火。未确认则在截止时起火。</p>
+<p>累计覆盖按 88 × 54 米场地内的 1 米方格估算。扣除中心落在楼体、充电棚或实体墙内的格子，剩余 <span id="eligibleCount"></span> 格作为分母。每次采样计入距离不超过 12 米且无遮挡的格心，重复经过只算一次，回看时仅统计所选时刻及以前的采样。地图按连续视野轮廓绘制，边界与格心估算略有差异。</p>
+<p>地图随车实时刷新，采样记录显示最近一次读数。“显示预设隐患”仅供教员对照，橙色标记在确认前就可见。关闭后，参演者仅在确认或起火后看到隐患位置与判定证据。此处仅模拟界面显隐，正式系统应由服务端控制数据权限。</p></details>
+</footer>
+</main>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const route=[[10,9],[10,27],[76,27],[76,45],[66,45]];
+const radius=12,interval=2,deadline=56,speed=2;
+const cases=[
+ {name:'连续命中',point:[45,21],start:24},
+ {name:'隔墙遮挡',point:[45,35],start:26},
+ {name:'命中不足',point:[62,50],start:54},
+ {name:'截止确认',point:[65,50],start:54},
+ {name:'中断清零',point:[50,17],start:28}
+];
+const blocks=[
+ [17,11,34,22,'1 号楼'],[53,11,69,22,'2 号楼'],
+ [17,33,31,42,'3 号楼'],[55,34,68,40,'4 号楼'],
+ [35,31,53,34,'充电棚'],[48.7,21,49.3,22.3,'短墙']
+];
+const text=(id,t)=>$(id).textContent=t;
+const html=(id,t)=>$(id).innerHTML=t;
+const coord=([x,y])=>`(${+x.toFixed(1)}, ${+y.toFixed(1)})`;
+const xy=([x,y])=>`${+(x*10).toFixed(2)},${+(y*10).toFixed(2)}`;
+const distance=(a,b)=>Math.hypot(b[0]-a[0],b[1]-a[1]);
+const line=(vertices,options)=>`<polyline points="${vertices.map(xy).join(' ')}" fill="none" stroke-linejoin="round" ${options}/>`;
+const use=(id,p,rot=0,scale=1)=>`<use href="#${id}" transform="translate(${xy(p)}) rotate(${rot}) scale(${scale})"/>`;
+const label=(p,s,size=15,color='#4a6059')=>`<text x="${p[0]*10}" y="${p[1]*10}" font-size="${size}" font-weight="600" fill="${color}" text-anchor="middle" dominant-baseline="central">${s}</text>`;
+function drawScene(){
+  const outlines=blocks.map(([l,t,r,b])=>'M'+xy([l,t])+'H'+r*10+'V'+b*10+'H'+l*10+'Z').join('');
+  $('siteShape').setAttribute('d','M0 0H880V540H0Z'+outlines);
+  html('miniBlocks','<path d="'+outlines+'"/>');
+  html('miniRoute',line(route,'stroke="#6a847b" stroke-width="24"'));
+  text('eligibleCount',eligible.length);
+  const roads='M100 0V450H760V80H100M100 270H760M760 450V540M380 450V365';
+  let land=['<path d="M155 365H378V420H155Z" fill="#dae0cc"/>',
+    ...[['#bdbfb2',59],['#e6e1d5',55],['#d0cec4',45],['#fcfaef',1.8]].map(([stroke,w])=>`<path d="${roads}" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linejoin="round" ${w<3?'stroke-dasharray="9 10"':''}/>`),
+    use('gate',[10,1.6]),use('gate',[76,52.4]),label([16.5,3.6],'北门',16),label([82,50.7],'南门',16),
+    '<path d="M394 359H510V405H394Z" fill="#d1dabc" rx="5"/>',
+    '<path d="M408 378H498M411 394H470" stroke="#f1ebd8" stroke-width="6" stroke-linecap="round"/>',
+    '<path d="M179 481H390M178 492H390M180 481V492M211 481V492M242 481V492M273 481V492M304 481V492M335 481V492M366 481V492" stroke="#b4bba8" fill="none" stroke-width="2"/>'];
+  for(let x=22;x<76;x+=3.4)land.push(use('tree',[x,4.2+(x%2)*.4]));
+  for(let y=8;y<50;y+=3.3)for(const x of [4.5,82.6])land.push(use('tree',[x+(y%2)*.5,y]));
+  for(const p of [[14.8,13],[14.8,16],[14.8,20],[37,14],[39,14],[42,12.8],[51,13.4],[71.4,17],[71.4,20],[15.1,34],[15.1,38],[33,36],[33,39],[33,41],[45,50],[47,50],[49,50],[51,50],[54,50],[71,35],[71,38]])land.push(use('tree',p));
+  land.push('<path d="M149 70l16 10-16 10M700 440l-16 10 16 10" fill="none" stroke="#f9f6ec" stroke-width="3"/>');
+  html('landscape',land.join(''));
+  html('solidLayer',blocks.map(([x1,y1,x2,y2,name],i)=>{
+    const x=x1*10,y=y1*10,w=(x2-x1)*10,h=(y2-y1)*10;
+    if(i===5)return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#3c504a"/>`;
+    let parts=`<rect x="3" y="5" width="${w}" height="${h}" rx="3" fill="#788478" opacity=".27"/>
+      <rect width="${w}" height="${h}" rx="2" fill="${i===4?'#697975':'#8f9b93'}" stroke="#64766e" stroke-width="1.5"/>`;
+    if(i<4){
+      parts+=`<rect x="4" y="4" width="${w-8}" height="${h-12}" fill="#d3d6c9" stroke="#a8b3ab" stroke-width="2"/>
+        <rect x="10" y="10" width="${w-20}" height="${h-24}" fill="#c0c9be" stroke="#e6e8dc"/>
+        <path d="M8 ${h-7}H${w-8}" stroke="#5e7069" stroke-width="4" stroke-dasharray="10 8"/>
+        <path d="M10 10l15 13M${w-10} 10l-15 13M10 ${h-14}l15 -13M${w-10} ${h-14}l-15 -13" fill="none" stroke="#a7b3ab" stroke-width="2"/>
+        <rect x="${w-38}" y="9" width="18" height="10" fill="#e4e4d5" stroke="#a1ada3"/>`;
+    }else parts+=`<path d="M6 ${h/2}H${w-6}" stroke="#a6b2ac" stroke-width="${h-6}" stroke-dasharray="2 5"/>`;
+    return `<g transform="translate(${x},${y})">${parts}${label([w/20,h/20-(i===4?0:.25)],name,i===4?15:18,i===4?'#fff':'#384b46')}</g>`;
+  }).join(''));
+}
+// A single segment/rectangle intersection drives both sampled decisions and the sightline.
+function obstacle(a,b){
+  let closest=null;
+  for(const box of blocks){
+    let enter=0,leave=1;
+    for(let k=0;k<2;k++){
+      const d=b[k]-a[k];
+      if(Math.abs(d)<1e-10){
+        if(a[k]<box[k]||a[k]>box[k+2]){leave=-1;break;}
+      }else{
+        const t1=(box[k]-a[k])/d,t2=(box[k+2]-a[k])/d;
+        enter=Math.max(enter,Math.min(t1,t2));
+        leave=Math.min(leave,Math.max(t1,t2));
+      }
+    }
+    if(enter<=leave+1e-10&&(!closest||enter<closest.t))
+      closest={t:enter,name:box[4],at:a.map((v,k)=>v+(b[k]-v)*enter)};
+  }
+  return closest;
+}
+// Include both sides of each occluder corner to preserve narrow shadows.
+function footprint(p){
+  const angles=Array.from({length:240},(_,i)=>i*Math.PI/120);
+  for(const box of blocks)for(const x of [box[0],box[2]])for(const y of [box[1],box[3]]){
+    const rad=Math.atan2(y-p[1],x-p[0]);
+    for(const eps of [-.00001,0,.00001])angles.push((rad+eps+Math.PI*2)%(Math.PI*2));
+  }
+  const vertices=angles.sort((a,b)=>a-b).map(angle=>{
+    const end=[p[0]+radius*Math.cos(angle),p[1]+radius*Math.sin(angle)];
+    return xy(obstacle(p,end)?.at??end);
+  });
+  return 'M'+vertices.join('L')+'Z';
+}
+function pose(t){
+  let left=t*speed;
+  for(let i=1;i<route.length;i++){
+    const a=route[i-1],b=route[i],length=distance(a,b);
+    if(left<length||i===route.length-1){
+      const p=a.map((v,k)=>v+(b[k]-v)*left/length);
+      const rot=Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI;
+      return {p,rot,passed:[...route.slice(0,i),p],coming:[p,...route.slice(i)]};
+    }
+    left-=length;
+  }
+}
+// Each eligible one-metre cell has one representative centre, irrespective of map zoom.
+const eligible=[];
+for(let y=.5;y<54;y++)for(let x=.5;x<88;x++){
+  if(!blocks.some(([l,t,r,b])=>x>=l&&x<=r&&y>=t&&y<=b))eligible.push([x,y]);
+}
+const covered=new Set();
+const samples=Array.from({length:deadline/interval+1},(_,i)=>{
+  const t=i*interval,p=pose(t).p;
+  for(const cell of eligible){
+    if(!covered.has(cell)&&distance(p,cell)<=radius+1e-9&&!obstacle(p,cell))covered.add(cell);
+  }
+  return {t,p,area:footprint(p),coverage:covered.size};
+});
+function compute(point){
+  let consecutive=0,found=null,ignited=false;
+  return samples.map(s=>{
+    const d=distance(s.p,point),hit=obstacle(s.p,point);
+    const ok=d<=radius+1e-9&&!hit;
+    const settled=found!==null;
+    const reset=!settled&&consecutive>0&&!ok;
+    if(!settled){
+      consecutive=ok?consecutive+1:0;
+      if(consecutive>=3)found=s.t;
+      else if(s.t>=deadline)ignited=true;
+    }
+    const cause=settled?'已确认，停计':ok?(found===s.t?'命中并确认':'命中'):d>radius?'超出范围':hit.name+'遮挡';
+    return {...s,d,hit,ok,found,ignited,consecutive,cause,settled,reset};
+  });
+}
+let scenario=0,seconds=0,follow=false,running=false,frame=0,records=[],prevKey='',last=0;
+function buttons(){
+  html('cases',cases.map((c,i)=>`<button aria-pressed="${scenario===i}" data-id="${i}"><b>0${i+1}</b>${$('truth').checked?c.name:'演练 '+String.fromCharCode(65+i)}</button>`).join(''));
+}
+function showMap(t,s,reveal,redraw){
+  const {p,passed,coming,rot}=pose(t),point=cases[scenario].point;
+  const [cx,cy]=p.map(x=>x*10);
+  const scale=follow ? .52 : 1;
+  const width=1010*scale,height=width*54/88;
+  const ox=follow?Math.max(-40,Math.min(cx-width/2,920-width)):(880-width)/2;
+  const oy=follow?Math.max(-40,Math.min(cy-height/2,580-height)):(540-height)/2;
+  $('map').setAttribute('viewBox',`${ox} ${oy} ${width} ${height}`);
+  if(follow){
+    for(const [key,value] of Object.entries({x:ox,y:oy,width,height}))$('miniView').setAttribute(key,value);
+    $('miniCar').setAttribute('cx',cx);$('miniCar').setAttribute('cy',cy);
+  }
+  if(redraw){
+    $('union').setAttribute('d',records.slice(0,s.t/interval+1).map(r=>r.area).join(''));
+    text('coverageArea',s.coverage+' / '+eligible.length+' m²');
+    text('coverageRate',(s.coverage/eligible.length*100).toFixed(1)+'%');
+  }
+  const area=t===s.t?s.area:footprint(p);
+  const circle=`M${cx-120},${cy}a120,120 0 1 0 240,0a120,120 0 1 0 -240,0Z`;
+  html('sensor',`<path d="${circle}${area}" fill-rule="evenodd" fill="#293f3b" opacity=".31"/>
+    <path d="${circle}${area}" fill-rule="evenodd" fill="url(#hatch)"/>
+    <path d="${area}" fill="#36cab1" fill-opacity=".4" stroke="#0a8a7b" stroke-width="1.6"/>
+    <circle cx="${cx}" cy="${cy}" r="120" fill="none" stroke="#085d55" stroke-dasharray="7 5" stroke-width="2.5"/>`);
+  html('track',line(coming,'stroke="#66736f" stroke-dasharray="8 7" stroke-width="3"')+
+    line(passed,'stroke="#164d48" stroke-width="4"')+
+    records.filter(r=>r.t<=s.t).map(r=>`<circle cx="${r.p[0]*10}" cy="${r.p[1]*10}" r="3.6" fill="white" stroke="#164d48" stroke-width="2"/>`).join(''));
+  html('vehicle',use('car',p,rot));
+  const cut=obstacle(p,point);
+  let ray='';
+  if(reveal&&distance(p,point)<=radius+1e-9){
+    ray=line([p,cut?.at??point],`stroke="${cut?'#2b4241':'#b4540b'}" stroke-width="3"`);
+    if(cut)ray+=line([cut.at,point],'stroke="#394443" stroke-width="3" stroke-dasharray="5 4"')+`<g transform="translate(${xy(cut.at)})"><circle r="8" fill="#374741" stroke="#fff" stroke-width="2"/><path d="M-3 -3L3 3M-3 3L3 -3" stroke="#fff" stroke-width="2"/></g>`;
+  }
+  html('sight',ray);
+  html('point',reveal?use(s.ignited?'fire':'hazard',point):'');
+  const meters=follow?5:10,bar=meters*10;
+  html('scale',`<g transform="translate(${ox+width-147*scale},${oy+19*scale}) scale(${scale})">
+    <rect width="130" height="36" rx="7" fill="#fffef9" opacity=".9"/>
+    <path d="M15 23V28H${15+bar/scale}V23" fill="none" stroke="#315049" stroke-width="2.5"/>
+    ${label([6.5,1.4],meters+' m',16)}</g>`);
+}
+function showRecord(s,reveal){
+  const done=s.found!==null;
+  let status='巡检中',reason='巡检车沿路线自动行驶，等待传感器确认隐患。',tone='var(--jade)';
+  if(done){
+    status='已确认隐患';
+    reason=`${s.found-4}、${s.found-2}、${s.found} 秒均有效。第 ${s.found} 秒确认并通知，取消本次起火。`;
+  }else if(s.ignited){
+    status='超时起火';tone='var(--red)';
+    reason=`第 ${deadline} 秒采样后，连续有效次数为 ${s.consecutive}。未达到 3 次，记录起火，巡检结束。`;
+  }else if(reveal){
+    if(s.ok){
+      status='发现可疑信号';tone='var(--amber)';
+      reason=`距离和视线都符合条件。还需 ${3-s.consecutive} 次连续命中才能确认。`;
+    }else if(s.d>radius){
+      status='超出探测范围';
+      reason=`采样时距离超过 12 米。${s.reset?'这次中断使连续次数清零。':'继续沿路线巡检。'}`;
+    }else{
+      status='视线被挡';tone='#465953';
+      reason=`虽在 12 米内，视线先碰到${s.hit.name} ${coord(s.hit.at)}。${s.reset?'连续计数已清零。':'本次无效。'}`;
+    }
+  }
+  document.documentElement.style.setProperty('--tone',tone);
+  text('role',$('truth').checked?(!done&&!s.ignited?'教员对照 · 尚未确认':'教员视角'):'参演视角');
+  text('verdict',status);text('reason',reason);
+  text('streak',reveal?`${s.consecutive} / 3`:'— / 3');
+  document.querySelectorAll('.progress i').forEach((el,i)=>el.classList.toggle('hit',reveal&&s.consecutive>i));
+  text('sampleAt',s.t+' 秒');
+  text('pos',coord(s.p));
+  text('target',reveal?coord(cases[scenario].point):'未公布');
+  text('distance',reveal?s.d.toFixed(2)+' m':'—');
+  text('los',!reveal?'—':s.hit?s.hit.name+'遮挡':'无遮挡');
+  $('targetLegend').hidden=!reveal;
+  html('targetLegend',s.ignited?'<i class="dot" style="background:var(--red)"></i>已起火':'<i class="dot"></i>'+(done?'已确认隐患':'预设隐患 · 教员对照'));
+  html('records',records.slice(0,s.t/interval+1).reverse().map(r=>`<button data-at="${r.t}"><span>${r.t}</span><span>${reveal?r.d.toFixed(2):'—'}</span><span class="${reveal&&!r.settled?r.ok?'yes':r.reset?'no':'':''}">${reveal?r.cause+(r.reset?' · 清零':''):'已采样'}</span><span>${reveal?r.consecutive:'—'}</span></button>`).join(''));
+  $('rows').scrollTop=0;
+}
+function render(t){
+  seconds=Math.round(Math.max(0,Math.min(deadline,t))*10)/10;
+  const s=records[Math.floor(seconds/interval)];
+  const reveal=$('truth').checked||s.ignited||s.found!==null;
+  const key=`${scenario}-${s.t}-${$('truth').checked}`;
+  showMap(seconds,s,reveal,key!==prevKey);
+  if(key!==prevKey){showRecord(s,reveal);prevKey=key;}
+  $('slider').value=seconds;
+  text('clock',seconds.toFixed(1));
+  text('remaining',seconds===deadline?'演练结束':s.found!==null?'起火计时已取消':`距截止 ${(deadline-seconds).toFixed(1)} 秒`);
+  text('mapCaption',(follow?'跟车视角':'小区总览')+' · '+($('truth').checked?'教员':'参演'));
+  $('prev').disabled=seconds<=0;
+  $('next').disabled=seconds>=deadline;
+  if(seconds>=deadline)pause();
+  text('play',running?'暂停':seconds===deadline?'重播':'播放');
+}
+function pause(){
+  running=false;cancelAnimationFrame(frame);
+  text('play',seconds>=deadline?'重播':'播放');
+}
+function play(){
+  if(seconds>=deadline)render(0);
+  running=true;
+  last=performance.now()-seconds*1000;
+  text('play','暂停');
+  function tick(now){
+    if(!running)return;
+    const t=Math.max(0,(now-last)/1000);
+    if(Math.floor(t*10)/10!==seconds)render(Math.floor(t*10)/10);
+    if(running)frame=requestAnimationFrame(tick);
+  }
+  frame=requestAnimationFrame(tick);
+}
+function seek(t){pause();render(t);}
+function choose(i){
+  scenario=i;
+  records=compute(cases[i].point);
+  buttons();seek($('truth').checked?cases[i].start:0);
+}
+function setView(value){
+  follow=value;
+  $('mini').toggleAttribute('hidden',!follow);
+  $('all').setAttribute('aria-pressed',String(!follow));
+  $('follow').setAttribute('aria-pressed',String(follow));
+  render(seconds);
+}
+$('cases').onclick=e=>{const b=e.target.closest('button');if(b)choose(+b.dataset.id);};
+$('records').onclick=e=>{const b=e.target.closest('button');if(b)seek(+b.dataset.at);};
+$('truth').onchange=()=>{buttons();render(seconds);};
+$('slider').oninput=e=>seek(+e.target.value);
+$('play').onclick=()=>running?pause():play();
+$('restart').onclick=()=>{seek(0);play();};
+$('prev').onclick=()=>seek((Math.ceil(seconds/interval)-1)*interval);
+$('next').onclick=()=>seek((Math.floor(seconds/interval)+1)*interval);
+$('all').onclick=()=>setView(false);
+$('follow').onclick=()=>setView(true);
+drawScene();choose(0);
+</script>
+</body>
+</html>

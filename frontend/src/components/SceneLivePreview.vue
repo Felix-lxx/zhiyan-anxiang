@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import DigitalTwinArena from './DigitalTwinArena.vue'
+import type {PointM} from '../domain/patrol'
 
 const props = withDefaults(defineProps<{
   simulation: Record<string, unknown> | null
@@ -16,8 +17,10 @@ const props = withDefaults(defineProps<{
   fireSourceSelection?: { enabled: boolean; selectedId: string; eligibleIds: string[] }
   selectedSourceName?: string
   roomSelection?:boolean
+  groundSelection?:boolean
+  atSeconds?:number
 }>(), { loading: false, error: '', minute: 0, draft: false, fireLevel: '—', smokeLevel: '—', riskLevel: '—', compact: false })
-const emit = defineEmits<{ fireSourcePick: [objectId: string]; fireRoomPick:[value:{floor:number;room:string}] }>()
+const emit = defineEmits<{ fireSourcePick: [objectId: string]; fireRoomPick:[value:{floor:number;room:string}];groundPick:[point:PointM] }>()
 
 type ArenaSimulation = NonNullable<InstanceType<typeof DigitalTwinArena>['$props']['simulation']>
 const arena = ref<InstanceType<typeof DigitalTwinArena>>()
@@ -49,14 +52,14 @@ watch(structuralKey,()=>{roomDetail.value=false})
     <div v-if="roomSelection" class="scene-live-preview__source-guide"><AppIcon name="building" :size="20"/><p><strong>厨房起火 · 楼内分区预览</strong><span>点击厨房台面或地面标记选房间；配置区切换楼栋、楼层和房门。烟气颜色随推演时刻更新。</span></p></div>
     <div v-if="fireSourceSelection" class="scene-live-preview__source-guide" role="status"><AppIcon name="fire" :size="20"/><p><strong>点选高亮充电棚设置火点</strong><span>当前选择：{{ selectedSourceName || '尚未选择' }}。金色为已选，浅绿为候选；保存后用于新场次。</span></p></div>
     <div class="scene-live-preview__viewport">
-      <DigitalTwinArena v-if="arenaSimulation" ref="arena" :key="structuralKey" :simulation="arenaSimulation" :robot="null" status="running" :elapsed-seconds="minute * 60" compact :interactive="false" :effects-enabled="true" :camera-enabled="false" :fire-source-selection="fireSourceSelection" :room-selection="roomSelection" @fire-source-pick="id => emit('fireSourcePick', id)" @fire-room-pick="value=>emit('fireRoomPick',value)" />
+      <DigitalTwinArena v-if="arenaSimulation" ref="arena" :key="structuralKey" :simulation="arenaSimulation" :robot="null" status="running" :elapsed-seconds="atSeconds??minute * 60" compact :interactive="false" :effects-enabled="true" :camera-enabled="false" :fire-source-selection="fireSourceSelection" :room-selection="roomSelection" :ground-selection="groundSelection" @ground-pick="point=>emit('groundPick',point)" @fire-source-pick="id => emit('fireSourcePick', id)" @fire-room-pick="value=>emit('fireRoomPick',value)" />
       <div v-else-if="loading" class="scene-live-preview__state"><AppIcon name="refresh" /><strong>正在计算三维现场</strong><span>读取社区版本、路网与人员配置…</span></div>
       <div v-else class="scene-live-preview__state" :data-error="Boolean(error)"><AppIcon :name="error ? 'pulse' : 'building'" /><strong>{{ error ? '暂时无法生成预览' : '等待场景参数' }}</strong><span>{{ error || '选择起火点后即可生成与正式演练一致的现场。' }}</span></div>
       <div v-if="loading && arenaSimulation" class="scene-live-preview__updating"><AppIcon name="refresh" />正在更新</div>
       <div v-if="error && arenaSimulation" class="scene-live-preview__error" role="alert"><strong>当前显示上一次成功预览</strong><span>{{ error }} 修改参数后将重新计算。</span></div>
     </div>
     <footer>
-      <span><small>时刻</small><strong>{{ minute }} 分钟</strong></span>
+      <span><small>时刻</small><strong>{{ atSeconds===undefined?`${minute} 分钟`:`${atSeconds} 秒` }}</strong></span>
       <span><small>火势</small><strong>{{ fireLevel }}</strong></span>
       <span><small>烟气</small><strong>{{ smokeLevel }}</strong></span>
       <span><small>风险</small><strong>{{ riskLevel }}</strong></span>

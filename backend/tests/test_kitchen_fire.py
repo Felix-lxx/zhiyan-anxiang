@@ -7,7 +7,7 @@ from app.services.spatial_simulation import simulate
 
 
 @pytest.fixture
-def kitchen(client, monkeypatch):
+def kitchen(client, monkeypatch, request):
     token=client.post('/api/v1/auth/login',json={'username':'admin','password':'Zhiyan@2026'}).json()['access_token']
     headers={'Authorization':'Bearer '+token}
     community=client.post('/api/v1/communities/demo',headers=headers).json()
@@ -22,7 +22,8 @@ def kitchen(client, monkeypatch):
     assert saved.status_code==200,saved.text
     clock={'t':0};monkeypatch.setattr(operations,'effective_elapsed',lambda drill:clock['t'] if drill.status!='ready' else 0)
     assert client.post(root+'/publish',headers=headers).status_code==200
-    response=client.post(root+'/drills',headers=headers,json={'name':'厨房运行'})
+    response=client.post(root+'/drills',headers=headers,json={
+        'name':'厨房运行', 'training_mode': getattr(request, 'param', 'assessment')})
     assert response.status_code==201,response.text
     drill=response.json();base='/api/v1/drills/'+drill['id']
     def tick(at):

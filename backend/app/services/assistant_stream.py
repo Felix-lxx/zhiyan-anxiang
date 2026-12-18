@@ -9,21 +9,25 @@ import time
 import httpx
 from fastapi import HTTPException
 
-from app.services.scene_assistant import model_request
+from app.services.scene_assistant import ModelAnswer, model_request
 
 
 class StreamCancelled(Exception):
     pass
 
 
-def stream_model(settings, question, history, context, emit, cancelled):
-    path, headers, body = model_request(settings, question, history, context, stream=True)
+def stream_model(settings, question, history, context, emit, cancelled, *, answer_mode='standard'):
+    path, headers, body = model_request(settings, question, history, context, stream=True, answer_mode=answer_mode)
+    headers['Accept-Encoding'] = 'identity'
+    if settings.assistant_provider != 'ollama':
+        headers['Accept'] = 'text/event-stream'
     text, buffer, received, complete = '', '', 0, False
+    upstream_model = None
     decoder = codecs.getincrementaldecoder('utf-8')()
     deadline = time.monotonic() + settings.assistant_timeout_seconds
 
     def line(value):
-        nonlocal text, complete
+        nonlocal text, complete, upstream_model
         if cancelled.is_set():
             raise StreamCancelled()
         value = value.strip()
@@ -39,6 +43,7 @@ def stream_model(settings, question, history, context, emit, cancelled):
         packet = json.loads(value)
         if packet.get('error'):
             raise ValueError('供应商流式响应失败')
+        upstream_model = packet.get('model') or upstream_model
         if settings.assistant_provider == 'ollama':
             content = (packet.get('message') or {}).get('content') or ''
             complete = bool(packet.get('done')) or complete
@@ -57,7 +62,8 @@ def stream_model(settings, question, history, context, emit, cancelled):
                 raise ValueError('模型文本过长')
             emit('delta', {'text': content})
 
-    timeout = httpx.Timeout(connect=5, read=min(15, settings.assistant_timeout_seconds), write=10, pool=5)
+    read_timeout = settings.assistant_timeout_seconds if answer_mode == 'deep' else min(15, settings.assistant_timeout_seconds)
+    timeout = httpx.Timeout(connect=5, read=read_timeout, write=10, pool=5)
     with httpx.Client(timeout=timeout, follow_redirects=False) as client:
         with client.stream('POST', settings.assistant_base_url.rstrip('/') + path, headers=headers, json=body) as response:
             response.raise_for_status()
@@ -85,7 +91,7 @@ def stream_model(settings, question, history, context, emit, cancelled):
         raise StreamCancelled()
     if not complete or not text.strip():
         raise ValueError('模型流未完整结束')
-    return text.strip()
+    return ModelAnswer(text.strip(), upstream_model)
 
 
 _slots = BoundedSemaphore(4)

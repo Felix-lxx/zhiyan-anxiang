@@ -6,4 +6,6 @@ export interface GoalReview {
   contract:{household_ids?:string[];priority_household_ids?:string[];include_case_tasks:boolean;task_ids:string[];vehicle_suppression:boolean}
   summary:{total:number;priority:number;building_name:string;objective_label:string}
   warnings:string[];notice:string;responsibilities:ResponsibilityView
+  model_notice?:string
+  interpretation?:{building_id:string|null;exit_preference:'north'|'south'|'balanced';priority_assist:boolean}
 }

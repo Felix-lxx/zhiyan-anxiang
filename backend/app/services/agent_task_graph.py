@@ -41,6 +41,8 @@ def compile_graph(groups, at, escort_capacity=1):
     for step in steps:
         step.setdefault('kind', 'residents.assign')
         step.setdefault('depends_on', [])
+        if step.get('release_delay_s'):
+            step['not_before_seconds'] = at + step['release_delay_s']
         if step.get('action') == 'priority_assist':
             # Split-floor groups may each need only one staff member. Reserve
             # lanes by actual group size instead of serializing every escort.
@@ -160,7 +162,7 @@ def candidate_signature(candidate):
         return 'invalid:' + str(candidate['id'])
     by_id, signatures = {s['id']: s for s in groups}, {}
     fields = ('action', 'exit', 'household_id', 'notification_household_id', 'target_position',
-              'release_condition', 'release_water_source_id', 'release_gate', 'building_id', 'release_wave')
+              'release_condition', 'release_water_source_id', 'release_gate', 'building_id', 'release_wave', 'release_delay_s')
     for key in order:
         step = by_id[key]
         action = {field: step[field] for field in fields if field in step}

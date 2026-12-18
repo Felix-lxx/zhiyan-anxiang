@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 export type Asset = 'canopy' | 'court' | 'kitchen' | 'truck' | 'patrol' | 'block1' | 'block2' | 'block4' | 'block5'
-  | 'stove' | 'shed' | 'hydrant' | 'lamp' | 'tree' | 'bench' | 'car' | 'shrub'
+  | 'stove' | 'shed' | 'hydrant' | 'lamp' | 'tree' | 'bench' | 'car' | 'shrub' | 'ambulance' | 'gatenorth' | 'gatesouth'
 
 export function releaseAsset(root: THREE.Object3D) {
   const used = new Set<THREE.BufferGeometry | THREE.Material | THREE.Texture>()
@@ -142,7 +142,7 @@ export class BlenderLibrary {
   private sources = new Map<Asset, Promise<GLTF>>()
   constructor(private changed: () => void, private failed: (name: Asset) => void) {}
 
-  attach(name: Asset, parent: THREE.Group, place: (model: THREE.Group) => void) {
+  attach(name: Asset, parent: THREE.Group, place: (model: THREE.Group) => void | false) {
     if (this.abort.signal.aborted) return
     let request = this.sources.get(name)
     if (!request) {
@@ -152,7 +152,7 @@ export class BlenderLibrary {
     void request.then(asset => {
       if (this.abort.signal.aborted) return
       const model = asset.scene.clone(true)
-      place(model)
+      if (place(model) === false) return
       parent.add(model)
       model.traverse(part => { part.userData.selection = parent.userData.selection })
       this.changed()

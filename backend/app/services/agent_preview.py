@@ -35,6 +35,8 @@ def resident_batches(operations, session, drill, data, events, groups, notices, 
         for step in steps:
             if step['kind'] != 'residents.assign' or step['id'] in sent or step['id'] in complete:
                 continue
+            if elapsed < step.get('not_before_seconds', 0):
+                continue
             if not set(step.get('depends_on', [])).issubset(complete):
                 continue
             needed = {pid for pid in step['resident_ids'] if people[pid]['status'] != 'evacuated' and pid not in active}
@@ -53,7 +55,7 @@ def resident_batches(operations, session, drill, data, events, groups, notices, 
             break
         future = operations.simulation_state(drill, forecast_events, at + horizon, session=session)
         future_people = {p['id']: p for p in future['residents']}
-        due = []
+        due = [step['not_before_seconds'] for step in pending if step.get('not_before_seconds',0)>elapsed]
         for step in steps:
             if step['kind'] != 'residents.assign' or step['id'] not in sent or step['id'] in complete:
                 continue

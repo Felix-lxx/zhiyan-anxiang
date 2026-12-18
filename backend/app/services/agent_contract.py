@@ -88,9 +88,8 @@ def goal_constraints(request):
         elif any(word in request.goal for word in ('最快', '尽快到达', '最短时间')):
             objective = 'fast_arrival'
     forbidden = set(getattr(request, 'forbidden_exits', []) or [])
-    for name, key in [('北', 'north'), ('南', 'south')]:
-        if re.search(r'(?:禁止|禁用|不要使用|不要走|不使用|不走|避开)\s*' + name + r'(?:门|侧出口)', request.goal):
-            forbidden.add(key)
+    from app.services.goal_roads import parse_roads
+    forbidden.update(parse_roads(request.goal)['forbidden'])
     if len(forbidden) == 2:
         raise HTTPException(422, '两个出口均被禁止，无法形成疏散计划。请调整约束或先处理通道。')
     suppression, suppression_forbidden = suppression_intent(request.goal)

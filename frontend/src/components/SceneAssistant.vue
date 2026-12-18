@@ -7,6 +7,7 @@ import SpeechPlayback from './SpeechPlayback.vue'
 import KnowledgeApplicability from './KnowledgeApplicability.vue'
 import KnowledgeMatch from './KnowledgeMatch.vue'
 import type { AgentAssignment, AgentLiveState } from '../domain/agent'
+import { questionCompletion } from '../domain/question-completion'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
@@ -16,6 +17,7 @@ export interface AssistantFocusContext { kind: 'resident' | 'road' | 'robot' | '
 interface Reply {
   knowledge?: import('../domain/knowledge').KnowledgeResult
   mode: 'offline' | 'model'; model: string | null; answer: string; notice: string
+  answer_mode?: 'standard' | 'deep'; requested_model?: string | null; upstream_model?: string | null
   context: { at_seconds: number; historical: boolean; selection: AssistantFocusContext | null }
   sources: Array<{ id: string; title: string; detail: string; source_url?:string; publisher?:string; version?:number; anchor?:string; category?:string;document_id?:string;version_id?:string;chunk_id?:string;match?:import('../domain/knowledge').KnowledgeMatch;applicability?:import('../domain/knowledge').KnowledgeApplicability }>; actions: AssistantAction[]
 }
@@ -83,8 +85,18 @@ function appendTranscript(text: string) {
   if (question.value.length > 2000) error.value = '提问超过 2000 字，请编辑缩短后再发送。'
   void nextTick(() => input.value?.focus({ preventScroll: true }))
 }
-const provider = ref<{ configured: boolean; model: string | null; streaming?:boolean } | null>(null)
+type AnswerMode = 'standard' | 'deep'
+const provider = ref<{ configured: boolean; model: string | null; models?: Partial<Record<AnswerMode, string>>; streaming?:boolean } | null>(null)
 const statusError = ref(''), useModel = ref(false), log = ref<HTMLElement | null>(null), input = ref<HTMLTextAreaElement | null>(null)
+const modePreference = ref<AnswerMode | ''>('')
+const availableModels = computed(() => provider.value?.models ?? { standard: provider.value?.model ?? undefined })
+const answerModeFor = (content: string): AnswerMode => {
+  if (modePreference.value && availableModels.value[modePreference.value]) return modePreference.value
+  const professional = props.atSeconds !== null || ['road','score','replay'].includes(props.focusContext?.kind ?? '')
+    || /方案|推演|封路|拥堵|高层|老人|护送|复盘|整改|疏散策略|对比|评分/.test(content)
+  return availableModels.value.deep && (professional || !availableModels.value.standard) ? 'deep' : 'standard'
+}
+const currentAnswerMode = computed(() => answerModeFor(question.value))
 const embeddingAvailable=ref(false),embeddingLocal=ref(false),useSemantic=ref(false),knowledgeStatusError=ref('')
 const panel = ref<HTMLElement | null>(null), confirmClear = ref(false), questionsOpen = ref(false)
 const settingsOpen = ref(false)
@@ -129,6 +141,29 @@ const suggestions = computed(() => {
     : focus?.kind === 'replay' ? ['这个历史时刻发生了什么？', '从这里换一种决策会有什么区别？'] : []
   return [...contextual, '现在下一步应该做什么？', '谁还没有到集合点？', '机器人为什么没动？', '道路拥堵应该怎么处理？', '如何从关键决定前重做？'].slice(0, 5)
 })
+const dismissedCompletion = ref('')
+const composing = ref(false)
+const completionKey = computed(() => JSON.stringify([props.drillId, props.atSeconds, focusKey(props.focusContext), messages.value.length, lastQuestion.value, question.value]))
+const completion = computed(() => {
+  if (!props.open || activeView.value !== 'chat' || pending.value || voiceBusy.value || composing.value || historyLoading.value || !historyReady.value || error.value || dismissedCompletion.value === completionKey.value) return null
+  return questionCompletion({
+    draft: question.value,
+    previousQuestions: messages.value.filter(message => message.role === 'user').map(message => message.content),
+    focusQuestions: props.focusContext ? suggestions.value.slice(0, 2) : [],
+    actionKinds: focusChanged.value || contextChanged.value ? [] : lastReply.value?.actions.map(action => action.kind) ?? [],
+    defaults: suggestions.value,
+  })
+})
+function acceptCompletion() {
+  const proposed = completion.value
+  if (!proposed) return
+  question.value = proposed.question
+  dismissedCompletion.value = completionKey.value
+  void nextTick(() => {
+    input.value?.focus({ preventScroll: true })
+    input.value?.setSelectionRange(question.value.length, question.value.length)
+  })
+}
 function refreshContext(): void { void send(focusChanged.value ? suggestions.value[0] : lastQuestion.value) }
 let controller: AbortController | null = null, statusController: AbortController | null = null, generation = 0
 function clock(value: number) { return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}` }
@@ -172,7 +207,7 @@ async function revealSource(event: MouseEvent, id: string) {
   source.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   source.focus({ preventScroll: true })
 }
-function trapFocus(event: KeyboardEvent) { if (!mobile.value || event.key !== 'Tab') return; const targets = [...(panel.value?.querySelectorAll<HTMLElement>('button:not(:disabled), textarea, input, summary, [tabindex="0"]') ?? [])].filter(e => e.getClientRects().length > 0); const first = targets[0], last = targets[targets.length - 1]; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() } }
+function trapFocus(event: KeyboardEvent) { if (event.defaultPrevented || !mobile.value || event.key !== 'Tab') return; const targets = [...(panel.value?.querySelectorAll<HTMLElement>('button:not(:disabled), textarea, input, select, summary, [tabindex="0"]') ?? [])].filter(e => e.getClientRects().length > 0); const first = targets[0], last = targets[targets.length - 1]; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() } }
 function cancel() { generation++; controller?.abort(); controller = null; pending.value = false;pendingText.value='';cancelAnimationFrame(streamScrollFrame);streamScrollFrame=0 }
 async function clear() {
   if(historyLoading.value||!historyReady.value)return
@@ -189,11 +224,12 @@ async function clear() {
 async function send(text = question.value) {
   const content = text.trim(); if (!content || pending.value || voiceBusy.value || configurationLoading.value || historyLoading.value || !historyReady.value || content.length > 2000) return
   const requestUsesModel = useModel.value && !!provider.value?.configured
+  const answerMode = answerModeFor(content)
   error.value = ''; pending.value = true; question.value = ''; lastQuestion.value = content; questionsOpen.value = false; settingsOpen.value = false; confirmClear.value = false; if (mobile.value) input.value?.blur()
   if (messages.value[messages.value.length - 1]?.role === 'user') messages.value.pop()
   const history = messages.value.slice(-12).map(m => ({ role: m.role, content: m.content.slice(0, 2000) }))
-  const requestKey=JSON.stringify([content,props.atSeconds,requestUsesModel,useSemantic.value,props.focusContext,conversationGeneration.value])
-  if(retryRequest?.key!==requestKey)retryRequest={key:requestKey,body:{message:content,history,at_seconds:props.atSeconds,use_model:requestUsesModel,semantic_retrieval:useSemantic.value&&embeddingAvailable.value,selection_context:props.focusContext??null,request_id:crypto.randomUUID(),conversation_generation:conversationGeneration.value}}
+  const requestKey=JSON.stringify([content,props.atSeconds,requestUsesModel,answerMode,useSemantic.value,props.focusContext,conversationGeneration.value])
+  if(retryRequest?.key!==requestKey)retryRequest={key:requestKey,body:{message:content,history,at_seconds:props.atSeconds,use_model:requestUsesModel,answer_mode:answerMode,semantic_retrieval:useSemantic.value&&embeddingAvailable.value,selection_context:props.focusContext??null,request_id:crypto.randomUUID(),conversation_generation:conversationGeneration.value}}
   const requestBody=retryRequest.body
   messages.value.push({ role: 'user', content }); await scrollLog()
   const request = ++generation; const requestController = new AbortController(); controller = requestController
@@ -227,7 +263,30 @@ async function send(text = question.value) {
   } finally { window.clearTimeout(timeout); if (request === generation) { pending.value = false;pendingText.value='';controller = null; if (!mobile.value && props.open) void nextTick(() => input.value?.focus({ preventScroll: true })) } }
 }
 function stop() { const last = messages.value[messages.value.length - 1]; cancel(); if (last?.role === 'user') question.value = last.content; error.value = '已停止接收，未完成文字不作为回答保存。若最终回答已经提交，可重新读取对话确认。' }
-function onKey(event: KeyboardEvent) { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void send() } }
+function onKey(event: KeyboardEvent) {
+  if (event.isComposing || composing.value || event.keyCode === 229) {
+    if (event.key === 'Escape') event.stopPropagation()
+    return
+  }
+  const field = input.value
+  if (completion.value && event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    dismissedCompletion.value = completionKey.value
+    return
+  }
+  if (completion.value && event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+    && field?.selectionStart === question.value.length && field.selectionEnd === question.value.length) {
+    event.preventDefault()
+    acceptCompletion()
+    return
+  }
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    void send()
+  }
+}
+watch(question, () => { dismissedCompletion.value = '' }, { flush: 'sync' })
 function actionLabel(action: AssistantAction) {
   if (props.atSeconds === null) return action.label
   if (action.kind === 'branch') return '定位历史分支入口（需确认）'
@@ -244,7 +303,7 @@ function navigate(action: AssistantAction, goalText?:string) {
   previousFocus = null
   emit('navigate', action)
 }
-watch(() => props.drillId, () => { useSemantic.value=false;cancel();historyController?.abort();historyController=null;historyLoading.value=false;historyReady.value=false;messages.value=[];retryRequest=null;question.value='';void loadConversation() })
+watch(() => props.drillId, () => { useModel.value=false;modePreference.value='';useSemantic.value=false;cancel();historyController?.abort();historyController=null;historyLoading.value=false;historyReady.value=false;messages.value=[];retryRequest=null;question.value='';void loadConversation() })
 watch(() => props.open, open => {
   confirmClear.value = false
   if (open) { if(!messages.value.length && !props.focusContext && props.atSeconds===null)activeView.value='plan'; previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null; updateViewport(); void nextTick(() => { if(activeView.value==='chat')input.value?.focus({ preventScroll: true }) }); if (!pending.value) void loadStatus() }
@@ -276,6 +335,14 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
         <span v-else>{{ configurationLoading ? '正在检查模型配置…' : statusError ? '模型配置读取失败' : '当前使用离线解读' }}</span>
         <button type="button" :aria-expanded="settingsOpen" aria-controls="scene-assistant-settings" @click="toggleHelp('settings')">模型设置<AppIcon name="chevron" :size="14" /></button>
       </div>
+      <label v-if="provider?.configured" class="ui-field">
+        <span class="ui-field__label">回答模式</span>
+        <select v-model="modePreference" :disabled="pending || configurationLoading">
+          <option value="">自动 · {{ currentAnswerMode === 'deep' ? '深度' : '普通' }}</option>
+          <option value="standard" :disabled="!availableModels.standard">普通</option>
+          <option value="deep" :disabled="!availableModels.deep">深度</option>
+        </select>
+      </label>
       <p v-if="provider?.configured" id="scene-assistant-consent-note">{{ useModel ? '已授权向模型发送本场摘要、当前对象、问题、最近对话及本次检索的资料片段。' : '勾选后将本场摘要、当前对象、问题、最近对话及本次检索的资料片段发送给模型。' }}</p>
       <p v-if="statusError && !settingsOpen" class="scene-assistant__connection-hint">{{ statusError }}</p>
       <label v-if="embeddingAvailable" class="scene-assistant__consent"><input v-model="useSemantic" type="checkbox" :disabled="pending||configurationLoading"/>{{embeddingLocal?'启用本地中文语义检索，问题不发送到外部向量服务':'授权语义检索，将本次问题发送至已配置的 Embedding 服务'}}</label>
@@ -286,7 +353,8 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
     <div v-if="contextChanged" class="scene-assistant__stale"><span>{{ focusChanged ? '当前关注对象已切换，旧回答仍保留供对照。' : '现场或回放时刻已变化，旧回答不会自动更新。' }}</span><button type="button" :disabled="pending" @click="refreshContext">{{ focusChanged ? '解读当前对象' : '按新快照重答' }}</button></div>
       <section v-if="settingsOpen" id="scene-assistant-settings" class="scene-assistant__settings" aria-label="模型设置详情">
         <h3>模型设置</h3>
-        <p>{{ provider?.configured ? '当前模型：' + provider.model : '管理员需在根目录 .env 配置模型地址、模型名称与密钥，然后重启后端。' }}</p>
+        <template v-if="provider?.configured"><p>普通模型 {{ availableModels.standard || '未配置' }}</p><p>深度模型 {{ availableModels.deep || '未配置' }}</p></template>
+        <p v-else>管理员需在根目录 .env 配置模型地址、模型名称与密钥，然后重启后端。</p>
         <p>授权仅在本场页面内有效，刷新或切换场次需重新勾选。未授权时使用离线规则解读；已配置不代表本次调用一定成功，请以回答标注的模式为准。</p>
         <p v-if="statusError" role="alert">{{ statusError }}</p>
         <p>{{embeddingAvailable?'语义检索已配置，需在对话区单独授权；未授权时使用关键词。':knowledgeStatusError||'语义检索未配置，可继续使用关键词检索。'}}</p>
@@ -300,11 +368,11 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
       <div role="log" aria-label="场景对话记录" aria-live="polite" :aria-busy="pending">
       <button v-if="nextHistoryPage!==null" type="button" :disabled="pending||historyLoading" @click="loadConversation(true)">加载更早对话</button>
       <article v-for="(message, index) in messages" :key="index" class="scene-assistant__message" :data-role="message.role">
-        <div class="scene-assistant__speaker"><strong>{{ message.role === 'user' ? '你' : '安巷教练' }}</strong><span v-if="message.reply">{{ message.reply.mode === 'model' ? message.reply.model : '离线规则' }} · {{ clock(message.reply.context.at_seconds) }}{{ message.reply.context.historical ? ' 回放' : ' 快照' }}</span></div>
+        <div class="scene-assistant__speaker"><strong>{{ message.role === 'user' ? '你' : '安巷教练' }}</strong><span v-if="message.reply">{{ message.reply.mode === 'model' ? `${message.reply.answer_mode === 'deep' ? '深度' : '普通'} · ${message.reply.model}` : '离线规则' }} · {{ clock(message.reply.context.at_seconds) }}{{ message.reply.context.historical ? ' 回放' : ' 快照' }}</span></div>
         <p class="scene-assistant__text"><template v-for="(fragment, part) in fragments(message)" :key="part"><button v-if="fragment.source" type="button" class="scene-assistant__citation" :aria-label="'查看依据 ' + fragment.source" @click="revealSource($event, fragment.source)">{{ fragment.text }}</button><template v-else>{{ fragment.text }}</template></template></p>
         <template v-if="message.reply">
           <p class="scene-assistant__notice">{{ message.reply.notice }}</p>
-          <SpeechPlayback v-if="message.reply===lastReply" :text="message.content" :active="open&&activeView==='chat'&&!pending&&!voiceBusy" />
+          <SpeechPlayback v-if="message.reply===lastReply" :text="message.content" :active="open&&activeView==='chat'&&!pending" :api-base-url="apiBaseUrl" :access-token="accessToken" />
           <p v-if="message.reply.knowledge" class="scene-assistant__notice">{{message.reply.knowledge.notice}}</p>
           <details class="scene-assistant__sources"><summary>查看现场与知识依据 · {{ message.reply.sources.length }} 项</summary>
             <dl><div v-for="source in message.reply.sources" :key="source.id" :data-source="source.id" tabindex="-1">
@@ -336,7 +404,17 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
       <div class="scene-assistant__question-heading"><button type="button" :aria-expanded="questionsOpen || !messages.length" aria-controls="scene-assistant-questions" @click="toggleHelp('questions')">常见问题<AppIcon name="chevron" :size="14" /></button><button v-if="canDraftGoal&&atSeconds===null" type="button" class="scene-assistant__goal-handoff" :disabled="voiceBusy||pending" @click="draftGoal()">转为疏散目标<AppIcon name="arrowRight" :size="16"/></button><span v-else>{{ useModel && provider?.configured ? '本次发送给模型' : '本次为离线解读' }}</span></div>
       <form @submit.prevent="send()">
         <label class="sr-only" for="scene-assistant-question">向场景助手提问</label>
-        <textarea id="scene-assistant-question" ref="input" v-model="question" rows="2" maxlength="2000" placeholder="问问当前现场，例如：谁还没有到集合点？" :disabled="pending" aria-describedby="scene-assistant-input-hint" @keydown="onKey"></textarea>
+        <div class="scene-assistant__draft">
+          <div v-if="completion" class="scene-assistant__ghost" aria-hidden="true"><span>{{question}}</span>{{completion.suffix}}</div>
+          <textarea id="scene-assistant-question" ref="input" v-model="question" rows="2" maxlength="2000"
+            :placeholder="completion?'':'问问当前现场，例如：谁还没有到集合点？'" :disabled="pending"
+            :aria-describedby="completion?'scene-assistant-input-hint scene-assistant-completion-help':'scene-assistant-input-hint'"
+            @keydown="onKey" @compositionstart="composing=true" @compositionend="composing=false"></textarea>
+        </div>
+        <button v-if="completion" id="scene-assistant-completion-help" type="button" class="scene-assistant__complete"
+          :aria-label="'填入建议：'+completion.question" @click="acceptCompletion" @keydown.esc.stop.prevent="dismissedCompletion=completionKey;input?.focus()">
+          <span v-if="mobile">填入建议</span><template v-else><kbd>Tab</kbd><span>填入建议</span><kbd>Esc</kbd><span>取消</span></template>
+        </button>
         <div class="scene-assistant__send">
           <span id="scene-assistant-input-hint">{{ question.length }}/2000 · Shift+Enter 换行</span>
           <button v-if="pending" type="button" @click="stop">停止等待</button>

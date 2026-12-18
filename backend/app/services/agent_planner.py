@@ -21,7 +21,7 @@ def call_tools(messages, tools, *, timeout=12, forced=None):
         raise ValueError('模型地址无效')
     if not url.hostname or url.username or url.password or url.query or url.fragment:
         raise ValueError('模型地址无效')
-    body = {'model': settings.assistant_model, 'messages': messages, 'tools': tools, 'stream': False}
+    body = {'model': settings.assistant_deep_model or settings.assistant_model, 'messages': messages, 'tools': tools, 'stream': False}
     headers = {'Content-Type': 'application/json'}
     if local:
         path = '/api/chat'
@@ -56,6 +56,27 @@ def interpret_goal(goal, buildings, use_model):
     if len(found) == 1: local["building_id"] = found[0]["id"]
     if not use_model: return local, "local", "本地目标解析与约束规划，未调用大模型。"
     settings = get_settings()
+    if settings.decision_intent_url:
+        from app.services.decision_intent import local_completion
+        try:
+            # Use short per-request indices so the model cannot invent IDs and
+            # does not receive frozen world payloads or resident details.
+            aliases = {str(index): building for index, building in enumerate(buildings, start=1)}
+            result, receipt = local_completion(settings, [
+                {'role': 'system', 'content': '提取疏散目标。building_id 只能是给定建筑编号。所有建筑、未点名或无法确定时用 null。'
+                 '避开某出口不等于优先走该出口。未明确不要护送时，priority_assist 为 true。只解析文字，不执行。'},
+                {'role': 'user', 'content': json.dumps({'buildings': {k: v['name'] for k, v in aliases.items()},
+                                                       'goal': goal}, ensure_ascii=False)},
+            ], GoalInterpretation, 128)
+            if result.building_id is not None and result.building_id not in aliases:
+                raise ValueError('建筑不在本场次')
+            building = aliases[result.building_id]['id'] if result.building_id is not None else None
+            if local['building_id'] and building and building != local['building_id']:
+                raise ValueError('楼栋不符合已明确的目标')
+            return {**result.model_dump(), 'building_id': local['building_id'] or building,
+                    'model_receipt': receipt}, 'local_model', '本地千问已解析目标，范围与方案仍需核对。'
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
+            return local, 'local', '本地千问暂不可用，已使用规则解析，请核对目标范围。'
     if not provider_status(settings)["configured"]:
         return local, "local", "模型未配置，已使用本地目标解析；请核对目标范围。"
     if not _slots.acquire(blocking=False):

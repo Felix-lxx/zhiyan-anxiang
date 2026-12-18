@@ -1,7 +1,13 @@
+export interface ResidentPlacement {
+  building_id:string; floor:number; room_key:string; age:number
+  lives_alone:boolean; mobility:boolean; direct_contact:boolean; sleeping:boolean
+}
+
 export interface PopulationProfile {
   mobility_count:number;direct_contact_count:number;sleeping_count:number
   awake_preparation_seconds:number;sleeping_preparation_seconds:number
   walking_speed:number;mobility_walking_speed:number
+  placed_members?: ResidentPlacement[]
 }
 
 export function defaultPopulationProfile(total:number):PopulationProfile {
@@ -12,6 +18,14 @@ export function defaultPopulationProfile(total:number):PopulationProfile {
 
 export function populationIssue(value:PopulationProfile|null,total:number):string {
   if(!value)return ''
+  const placed=value.placed_members??[]
+  if(placed.length>total||placed.length>100)return '指定成员不能超过居民总数或 100 人。'
+  if(placed.some(member=>!member.building_id||!member.room_key||!Number.isInteger(member.floor)||member.floor<1||member.floor>20
+    ||!Number.isInteger(member.age)||member.age<18||member.age>120))return '请核对指定成员的楼栋、楼层、房间和年龄。'
+  for (const [count, flag] of [['mobility_count','mobility'],['direct_contact_count','direct_contact'],['sleeping_count','sleeping']] as const) {
+    const fixed=placed.filter(member=>member[flag]).length
+    if(value[count]<fixed||value[count]>fixed+total-placed.length)return '指定成员与需求总数不一致，请核对总数。'
+  }
   for(const key of ['mobility_count','direct_contact_count','sleeping_count'] as const){
     if(!Number.isInteger(value[key])||value[key]<0||value[key]>total)return '每项需求人数须为0至参演总人数之间的整数，三项允许重叠。'
   }

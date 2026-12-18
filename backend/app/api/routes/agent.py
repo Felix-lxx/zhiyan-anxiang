@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.routes import operations
 from app.api.routes.auth import AuthenticatedIdentity, get_current_identity
 from app.core.database import get_db
+from app.core.config import get_settings
 from app.models.agent import AgentRun
 from app.schemas.agent import GoalCreate, PlanAction
 from app.services.agent_planner import interpret_goal
@@ -22,8 +23,10 @@ router = APIRouter(tags=["goal workflows"])
 
 def pause_review(session, drill, enabled):
     if enabled and drill.status == 'running':
-        drill.elapsed_seconds = operations.effective_elapsed(drill)
-        drill.started_at = None
+        session.refresh(drill, with_for_update=True)
+        if drill.status != 'running':
+            return
+        operations.settle_clock(session, drill)
         drill.status = 'paused'
         operations.append_event(session, drill, 'drill.paused', '方案审阅',
             '已暂停现场供方案审阅；确认执行后自动继续。', {'reason': 'agent_review'})
@@ -53,6 +56,8 @@ def request_fingerprint(payload):
     # original idempotency digest when neither capability was requested.
     if values.get('goal_review_fingerprint') is None:
         values.pop('goal_review_fingerprint', None)
+    if values.get('reviewed_interpretation') is None:
+        values.pop('reviewed_interpretation', None)
     if not values.get('semantic_retrieval'):
         values.pop('semantic_retrieval', None)
     for field in ('household_ids', 'priority_household_ids'):
@@ -80,7 +85,8 @@ def list_runs(drill_id: str, identity: AuthenticatedIdentity = Depends(get_curre
     data = operations.snapshot(session, drill)
     runs = session.scalars(select(AgentRun).where(AgentRun.drill_session_id == drill_id, AgentRun.actor == identity.username).order_by(AgentRun.status.in_([*ACTIVE, 'awaiting_rollcall']).desc(), AgentRun.created_at.desc()).limit(8)).all()
     return {"buildings": buildings_for(data), "runs": [run_payload(session, r, data) for r in runs],
-            "drill_status": drill.status, "responsibilities": responsibility_view(data)}
+            "drill_status": drill.status, "responsibilities": responsibility_view(data),
+            "local_model_configured": bool(get_settings().decision_intent_url)}
 
 
 @router.post('/drills/{drill_id}/agent/goal-review')
@@ -90,8 +96,19 @@ def goal_review(drill_id: str, payload: GoalCreate, identity: AuthenticatedIdent
     if drill.status not in {'running', 'paused', 'ready'}:
         raise HTTPException(409, '本场已结束，请新开训练后核对目标。')
     data = operations.snapshot(session, drill)
-    interpretation, _, _ = interpret_goal(payload.goal, buildings_for(data), False)
-    return review_goal(data, payload, interpretation)
+    use_local = payload.use_model and bool(get_settings().decision_intent_url)
+    if use_local:
+        from app.services.agent_contract import validate_goal_capabilities
+        validate_goal_capabilities(payload.goal)
+        session.rollback()
+    interpretation, _, notice = interpret_goal(payload.goal, buildings_for(data), use_local)
+    review = review_goal(data, payload, interpretation)
+    if use_local:
+        review['model_notice'] = notice
+        if receipt := interpretation.get('model_receipt'):
+            review['model_receipt'] = receipt
+            review['interpretation'] = {key: interpretation[key] for key in ('building_id', 'exit_preference', 'priority_assist')}
+    return review
 
 
 @router.post("/drills/{drill_id}/agent/runs", status_code=201)
@@ -142,6 +159,9 @@ def _create_local(session, drill_id, payload, identity):
         pause_review(session, drill, payload.pause_for_review)
         data = operations.snapshot(session, drill)
         interpretation, planner, notice = interpret_goal(payload.goal, buildings_for(data), False)
+        if payload.reviewed_interpretation:
+            interpretation = payload.reviewed_interpretation.model_dump()
+            notice = '沿用已确认的目标解释，路线和资源按当前现场核对。'
         return _create_after_interpretation(session, drill_id, payload, interpretation, planner, notice, identity)
     except Exception:
         session.rollback()
@@ -171,8 +191,8 @@ def _save_recommendation(session, drill_id, run_id, revision, report, identity):
         run.scope = {**run.scope, 'planning': report}
         if knowledge is not None:
             run.scope = {**run.scope, 'knowledge': knowledge}
-        if report['mode'] == 'model_tools':
-            run.planner = 'model_tools'
+        if report['mode'] in {'model_tools', 'local_model'}:
+            run.planner = report['mode']
         if run.scope.get('goal_contract'):
             run.planner_notice = '目标沿用已核对范围；' + report['notice']
         note(session, run, 'planning_checked', report['notice'], operations.effective_elapsed(drill))

@@ -4,6 +4,10 @@ from typing import Literal
 from pydantic import Field, SecretStr, model_validator
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
+
+
+AnswerMode = Literal['standard', 'deep']
 
 
 class Settings(BaseSettings):
@@ -19,7 +23,12 @@ class Settings(BaseSettings):
     report_font_path: str = ""
     app_env: str = "development"
     api_prefix: str = "/api/v1"
-    database_url: str = "postgresql+psycopg://zhiyan:zhiyan_local_only@localhost:5432/zhiyan_anxiang"
+    database_url: str = ""
+    mysql_host: str = ""
+    mysql_port: int = Field(default=3306, ge=1, le=65535)
+    mysql_database: str = ""
+    mysql_user: str = ""
+    mysql_password: SecretStr = SecretStr("")
     jwt_secret: str = "replace-this-before-any-non-development-run"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
@@ -31,9 +40,22 @@ class Settings(BaseSettings):
     assistant_provider: Literal["offline", "compatible", "ollama"] = "offline"
     assistant_base_url: str = ""
     assistant_model: str = ""
+    assistant_deep_model: str = ""
     assistant_api_key: SecretStr = SecretStr("")
     assistant_timeout_seconds: int = Field(default=40, ge=5, le=90)
-    speech_provider: Literal['disabled', 'xfyun_iat_v1'] = 'disabled'
+    decision_solver: Literal['heuristic', 'ortools_cp_sat'] = 'heuristic'
+    decision_intent_url: str = ''
+    decision_intent_model: str = 'Qwen/Qwen3-4B-Instruct-2507'
+    decision_intent_revision: str = ''
+    decision_intent_timeout_seconds: int = Field(default=25, ge=2, le=60)
+    speech_provider: Literal['disabled', 'xfyun_iat_v1', 'qwen_local'] = 'disabled'
+    speech_asr_url: str = ''
+    speech_asr_model: str = 'Qwen/Qwen3-ASR-0.6B'
+    tts_provider: Literal['disabled', 'qwen_local'] = 'disabled'
+    speech_tts_url: str = ''
+    speech_tts_model: str = 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice'
+    speech_tts_speaker: str = 'Vivian'
+    speech_local_timeout_seconds: int = Field(default=90, ge=5, le=180)
     speech_app_id: str = ''
     speech_api_key: SecretStr = SecretStr('')
     speech_api_secret: SecretStr = SecretStr('')
@@ -49,6 +71,13 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_deployment(self):
         self.app_env = self.app_env.strip().lower()
+        from app.core.loopback import loopback_url
+        for url in (self.decision_intent_url, self.speech_asr_url, self.speech_tts_url):
+            if url:
+                loopback_url(url)
+        mysql_fields = [self.mysql_host, self.mysql_database, self.mysql_user, self.mysql_password.get_secret_value()]
+        if not self.database_url and any(mysql_fields) and not all(mysql_fields):
+            raise ValueError("请完整配置 MYSQL_HOST、MYSQL_DATABASE、MYSQL_USER 和 MYSQL_PASSWORD。")
         if self.app_env != "development":
             if len(self.jwt_secret.encode()) < 32 or len(set(self.jwt_secret)) < 12 or self.jwt_secret == "replace-this-before-any-non-development-run":
                 raise ValueError("非开发环境必须配置至少 32 字节的独立 JWT_SECRET。")
@@ -61,6 +90,19 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def database_connection(self) -> str | URL:
+        if self.database_url:
+            return self.database_url
+        if self.mysql_host:
+            return URL.create('mysql+pymysql', username=self.mysql_user,
+                password=self.mysql_password.get_secret_value(), host=self.mysql_host,
+                port=self.mysql_port, database=self.mysql_database, query={'charset': 'utf8mb4'})
+        return 'postgresql+psycopg://zhiyan@localhost:5432/zhiyan_anxiang'
+
+    def assistant_model_for(self, mode: AnswerMode) -> str:
+        return self.assistant_deep_model if mode == 'deep' else self.assistant_model
 
 
 @lru_cache

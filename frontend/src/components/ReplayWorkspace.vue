@@ -5,8 +5,11 @@ import DigitalTwinArena from './DigitalTwinArena.vue'
 import AppIcon from './AppIcon.vue'
 import TrainingOutcome from './TrainingOutcome.vue'
 import TrainingArchivePanel from './TrainingArchivePanel.vue'
-const props=defineProps<{drill:Drill;displayed:Drill;at:number;playing:boolean;busy:boolean;loading:boolean;apiBaseUrl:string;accessToken:string}>()
-const emit=defineEmits<{back:[];seek:[at:number];play:[];fork:[at:number,sequence?:number];compare:[];export:[];knowledge:[documentId:string];assistant:[context?:{kind:'score'|'replay';id?:string;label:string;type?:string;detail?:string}]}>()
+import PatrolEvidence from './PatrolEvidence.vue'
+import ReportExport from './ReportExport.vue'
+import type { ReportFormat } from '../api/client'
+const props=defineProps<{drill:Drill;displayed:Drill;at:number;playing:boolean;busy:boolean;loading:boolean;exporting:boolean;apiBaseUrl:string;accessToken:string}>()
+const emit=defineEmits<{back:[];seek:[at:number];play:[];fork:[at:number,sequence?:number];compare:[];export:[format:ReportFormat];knowledge:[documentId:string];assistant:[context?:{kind:'score'|'replay';id?:string;label:string;type?:string;detail?:string}]}>()
 const selected=ref<string>(''), evidenceIndex=ref(0)
 const root = ref<HTMLElement | null>(null)
 const arena = ref<InstanceType<typeof DigitalTwinArena> | null>(null)
@@ -32,11 +35,12 @@ function togglePlayback(){if(!props.playing&&props.at>=props.drill.elapsed_secon
 <template>
  <section ref="root" class="atlas-replay" aria-label="演练复盘" data-ui-theme="immersive">
   <header class="atlas-replay__header"><button @click="emit('back')"><AppIcon name="back"/>返回现场</button><strong>智演安巷 <span>演练复盘</span></strong><small>{{ drill.status==='ended'?'现场已冻结':'历史过程只读，实时演练仍在运行' }}</small></header>
-  <div class="atlas-replay__heading"><div><h1>{{drill.name}}</h1><p>演练时长 {{clock(drill.elapsed_seconds)}} · {{drill.simulation.summary.total}} 位居民 · {{events.length}} 条过程记录</p></div><div class="atlas-replay__score"><span>{{drill.score?'最终得分':'当前过程得分'}}</span><b>{{score.total_score}}</b><span>/ 100</span></div><div class="atlas-replay__heading-actions"><button @click="emit('assistant',{kind:'replay',label:'历史时刻 '+clock(at),type:'演练复盘',detail:'当前正在查看的只读历史快照'})"><AppIcon name="brain"/>AI 解读 {{clock(at)}}</button><button :disabled="!drill.score||busy" @click="emit('export')"><AppIcon name="download"/>导出复盘报告</button></div></div>
+  <div class="atlas-replay__heading"><div><h1>{{drill.name}}</h1><p>演练时长 {{clock(drill.elapsed_seconds)}} · {{drill.simulation.summary.total}} 位居民 · {{events.length}} 条过程记录</p></div><div class="atlas-replay__score"><span>{{drill.score?'最终得分':'当前过程得分'}}</span><b>{{score.total_score}}</b><span>/ 100</span></div><div class="atlas-replay__heading-actions"><button @click="emit('assistant',{kind:'replay',label:'历史时刻 '+clock(at),type:'演练复盘',detail:'当前正在查看的只读历史快照'})"><AppIcon name="brain"/>AI 解读 {{clock(at)}}</button><ReportExport label="导出本场报告" :disabled="!drill.score||busy" :exporting="exporting" @export="emit('export', $event)"/></div></div>
   <div class="atlas-replay__grid">
    <aside class="atlas-replay__events"><header><h2>过程事件 <small>{{events.length}}</small></h2><button :disabled="busy" @click="fork"><AppIcon name="split"/>创建决策分支</button></header><ol><li v-for="(event,index) in events" :key="event.id"><button :aria-pressed="selected===event.id" @click="choose(event)"><span class="atlas-replay__number">{{String(index+1).padStart(2,'0')}}</span><div><time>{{clock(event.elapsed_seconds)}}</time><strong>{{event.message}}</strong><small>{{event.actor}}</small></div></button></li></ol><p v-if="!events.length">本场尚无过程记录。</p></aside>
    <div class="atlas-replay__world"><nav aria-label="复盘世界"><span>历史现场 · {{clock(at)}}</span><button :disabled="busy" @click="fork">创建可操作分支</button><button :disabled="busy" @click="emit('compare')">双世界比较</button><label v-if="indoorFloors.length">观察楼层<select aria-label="复盘楼层" :value="indoorFloor??displayed.simulation.environment.indoor?.zones.find(zone=>zone.id===displayed.simulation.environment.indoor?.source_zone_id)?.floor" @change="indoorFloor=Number(($event.target as HTMLSelectElement).value);arena?.focusIndoorFloor(indoorFloor)"><option v-for="floor in indoorFloors" :key="floor" :value="floor">{{floor}} 层</option></select></label></nav><DigitalTwinArena ref="arena" :key="drill.id" status="paused" :elapsed-seconds="displayed.elapsed_seconds" :robot="displayed.robot" :simulation="displayed.simulation" :events="displayed.events" compact :high-contrast="false"/><footer><div><h2>原决策 <small>当前回放 {{clock(at)}}</small></h2><p>到达集合点 <strong>{{displayed.simulation.summary.evacuated}}</strong> / {{displayed.simulation.summary.total}} 人</p></div><div><p>烟气暴露 {{displayed.simulation.summary.smoke_exposed??0}} 人</p><p>拥堵 {{displayed.simulation.summary.congested??0}} 人 · 失联 {{displayed.simulation.summary.missing}} 人</p></div></footer></div>
    <aside class="atlas-replay__evidence">
+        <PatrolEvidence v-if="displayed.simulation.patrol" :simulation="displayed.simulation" :drill-id="drill.id" :at="at" :api-base-url="apiBaseUrl" :access-token="accessToken" historical @seek="value=>emit('seek',value)" @focus="(x,y)=>arena?.focusPoint(x,y)"/>
         <header>
           <h2>{{drill.score?'全场最终评分证据':'当前过程评分证据'}}</h2>
           <div>

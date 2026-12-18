@@ -135,7 +135,6 @@ export class VehicleVisuals {
     const controller = new AbortController(); this.requests.add(controller)
     const timeout = setTimeout(() => controller.abort(), 15000)
     let candidate:THREE.Group|undefined
-    let textureUrl:string|undefined
     root.userData.assetStatus='loading';this.dirty()
     try {
       if(vehicle.kind==='firetruck'){
@@ -154,38 +153,9 @@ export class VehicleVisuals {
         this.dirty()
         return
       }
-      const url = `${import.meta.env.BASE_URL}assets/kenney-car-kit/${vehicle.kind}.glb`
-      const [{ GLTFLoader }, response, texture]=await Promise.all([
-        import('three/examples/jsm/loaders/GLTFLoader.js'),
-        fetch(url,{signal:controller.signal}),
-        fetch(`${import.meta.env.BASE_URL}assets/kenney-car-kit/Textures/colormap.png`,{signal:controller.signal}),
-      ])
-      if(!response.ok||!texture.ok)throw new Error('车辆模型或纹理读取失败')
-      const [buffer,image]=await Promise.all([response.arrayBuffer(),texture.blob()])
-      textureUrl=URL.createObjectURL(image)
-      const manager=new THREE.LoadingManager()
-      // ImageBitmapLoader fetches blob: URLs through connect-src. Use the
-      // image loader for our already fetched local atlas; img-src permits it
-      // without weakening the application's network security policy.
-      manager.addHandler(/(?:^|\/)Textures\/colormap\.png$/,new THREE.TextureLoader(manager))
-      manager.setURLModifier(resource=>{
-        if(resource.endsWith('/Textures/colormap.png'))return textureUrl!
-        if(resource.startsWith('data:')||resource.startsWith('blob:'))return resource
-        throw new Error('车辆资源引用了未打包的外部文件')
-      })
-      const {scene}=await new GLTFLoader(manager).parseAsync(buffer,url.slice(0,url.lastIndexOf('/')+1));candidate=scene
+      const {scene} = await loadBlenderAsset('ambulance', controller.signal)
+      candidate = scene
       if (this.disposed) { dispose(scene); return }
-      scene.traverse(object=>{
-        if(!(object as THREE.Mesh).isMesh)return
-        const material=(object as THREE.Mesh).material
-        for(const item of Array.isArray(material)?material:[material]){
-          const map=(item as THREE.MeshStandardMaterial).map
-          const decoded: unknown = map?.image
-          if(typeof decoded!=='object'||decoded===null||!('width' in decoded)||typeof decoded.width!=='number'||decoded.width<=0) {
-            throw new Error('车辆颜色纹理未能加载')
-          }
-        }
-      })
       const wheels=fitVehicleModel(scene,5.2,Math.min(2.3,vehicle.minimum_width-.2))
       scene.traverse(object => {
         object.userData.selection = root.userData.selection
@@ -196,9 +166,10 @@ export class VehicleVisuals {
       dispose(root.userData.body); root.add(scene); root.userData.body = scene;candidate=undefined
       root.userData.wheels=wheels;root.userData.assetStatus='ready'
       root.userData.beacon.position.y=modelHeight+.08
+      poseAmbulanceRearDoors(scene, root.userData.rearDoorOpen ?? 0)
       this.dirty()
     } catch { if(candidate)dispose(candidate);if(!this.disposed){root.userData.assetStatus='fallback';this.dirty()} }
-    finally { clearTimeout(timeout);controller.abort();if(textureUrl)URL.revokeObjectURL(textureUrl);this.requests.delete(controller) }
+    finally { clearTimeout(timeout);controller.abort();this.requests.delete(controller) }
   }
 
   dispose() {

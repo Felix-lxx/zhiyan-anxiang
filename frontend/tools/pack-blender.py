@@ -24,6 +24,8 @@ jobs = {
     **{f'block{i}': (next(model.glob(f'0{i}_*.glb')), 1536, .82) for i in (1, 2, 4, 5)},
     'truck': (model / '消防车/消防车.glb', 1280, .66),
     'patrol': (model / '无人小区巡检火情通知车/无人小区巡检火情通知车.glb', 1280, .65),
+    **{name: (model / 'workbench-response' / f'{name}.glb', 1024, 1.)
+       for name in ('ambulance', 'gatenorth', 'gatesouth')},
     'kitchen': (kitchen, 2048, 1),
     'stove': (kitchen, 512, .045),
     'shed': (site, 768, .7),
@@ -230,6 +232,8 @@ def pack(name):
             args += ['-mi']
         if name in ('shed', 'stove'):
             args += ['-kn']
+        if name in ('ambulance', 'gatenorth', 'gatesouth'):
+            args += ['-kn', '-km']
         if name == 'stove':
             args[args.index('-se') + 1] = '0.035'
             args += ['-sp', '-sv']

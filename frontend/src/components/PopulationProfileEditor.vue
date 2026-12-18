@@ -1,12 +1,36 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {defaultPopulationProfile,populationIssue,type PopulationProfile} from '../domain/population'
-const props=defineProps<{modelValue:PopulationProfile|null;total:number;disabled?:boolean;overlapCount?:number}>()
+import {defaultPopulationProfile,populationIssue,type PopulationProfile,type ResidentPlacement} from '../domain/population'
+const props=defineProps<{modelValue:PopulationProfile|null;total:number;disabled?:boolean;overlapCount?:number;
+  buildings?:Array<{id:string;name:string;floors?:number;rooms?:Array<{id:string;label:string}>}>}>()
 const emit=defineEmits<{'update:modelValue':[value:PopulationProfile|null]}>()
 const profile=computed(()=>props.modelValue??defaultPopulationProfile(props.total))
 const issue=computed(()=>populationIssue(props.modelValue,props.total))
-function update(field:keyof PopulationProfile,event:Event){
+function update(field:Exclude<keyof PopulationProfile,'placed_members'>,event:Event){
   emit('update:modelValue',{...profile.value,[field]:(event.target as HTMLInputElement).valueAsNumber})
+}
+const members=computed(()=>profile.value.placed_members??[])
+const buildingFor=(id:string)=>props.buildings?.find(building=>building.id===id)
+function setMembers(placed_members:ResidentPlacement[]){
+  const value={...profile.value,placed_members}
+  for(const [count,flag] of [['mobility_count','mobility'],['direct_contact_count','direct_contact'],['sleeping_count','sleeping']] as const){
+    const fixed=placed_members.filter(person=>person[flag]).length
+    value[count]=Math.max(fixed,Math.min(value[count],fixed+props.total-placed_members.length))
+  }
+  emit('update:modelValue',value)
+}
+function replaceMember(index:number,changes:Partial<ResidentPlacement>){
+  setMembers(members.value.map((member,i)=>i===index?{...member,...changes}:member))
+}
+function changeBuilding(index:number,id:string){
+  const building=buildingFor(id)
+  replaceMember(index,{building_id:id,floor:1,room_key:building?.rooms?.[0]?.id??''})
+}
+function addMember(){
+  const building=props.buildings?.[0]
+  if(!building)return
+  setMembers([...members.value,{building_id:building.id, floor:1, room_key:building.rooms?.[0]?.id??'', age:70,
+    lives_alone:false,mobility:false,direct_contact:false,sleeping:false}])
 }
 </script>
 <template>
@@ -20,6 +44,27 @@ function update(field:keyof PopulationProfile,event:Event){
       <label>夜间熟睡<input aria-label="夜间熟睡人数" type="number" :min="0" :max="total" :value="profile.sleeping_count" :readonly="!modelValue" @input="update('sleeping_count',$event)"/><span>增加通知后的准备时间</span></label>
     </div>
     <p v-if="!modelValue">当前按人数与种子分配，修改种子不会改变各项人数。</p>
+    <details v-if="modelValue&&buildings?.length" :open="members.length>0">
+      <summary>指定成员与房间</summary>
+      <fieldset v-for="(member,index) in members" :key="index" class="population-editor__member">
+        <legend>成员 {{index+1}}</legend>
+        <label>楼栋<select :value="member.building_id" @change="changeBuilding(index,($event.target as HTMLSelectElement).value)">
+          <option v-for="building in buildings" :key="building.id" :value="building.id">{{building.name}}</option>
+        </select></label>
+        <label>楼层<input type="number" min="1" :max="buildingFor(member.building_id)?.floors??20" :value="member.floor"
+          @change="replaceMember(index,{floor:($event.target as HTMLInputElement).valueAsNumber})"/></label>
+        <label>房间<select :value="member.room_key" @change="replaceMember(index,{room_key:($event.target as HTMLSelectElement).value})">
+          <option v-for="room in buildingFor(member.building_id)?.rooms" :key="room.id" :value="room.id">{{room.label}}</option>
+        </select></label>
+        <label>年龄<input type="number" min="18" max="120" :value="member.age"
+          @change="replaceMember(index,{age:($event.target as HTMLInputElement).valueAsNumber})"/></label>
+        <label v-for="([key,label]) in ([['lives_alone','独居'],['mobility','需要陪同'],['direct_contact','需直接联系'],['sleeping','熟睡']] as const)"
+          :key="key" class="population-editor__toggle"><input type="checkbox" :checked="member[key]"
+          @change="replaceMember(index,{[key]:($event.target as HTMLInputElement).checked})"/>{{label}}</label>
+        <button type="button" @click="setMembers(members.filter((_,i)=>i!==index))">移除此成员</button>
+      </fieldset>
+      <button type="button" :disabled="members.length>=Math.min(total,100)" @click="addMember">添加指定成员</button>
+    </details>
     <details v-if="modelValue"><summary>步速与响应时间</summary><div class="population-editor__advanced">
       <label>清醒准备时间（秒）<input type="number" min="0" max="120" :value="profile.awake_preparation_seconds" @input="update('awake_preparation_seconds',$event)"/></label>
       <label>熟睡准备时间（秒）<input type="number" min="0" max="180" :value="profile.sleeping_preparation_seconds" @input="update('sleeping_preparation_seconds',$event)"/></label>
@@ -35,6 +80,7 @@ function update(field:keyof PopulationProfile,event:Event){
 legend{font-size:18px;font-weight:600;padding:0 8px 0 0}.population-editor p{margin:10px 0;font-size:14px;overflow-wrap:anywhere}
 .population-editor .population-editor__toggle{display:flex;align-items:center;justify-content:flex-start;gap:10px;min-height:44px}.population-editor__toggle input{width:18px;height:18px;flex-shrink:0}
 .population-editor__counts,.population-editor__advanced{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:16px;margin-block:16px}
+.population-editor__member{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:10px;border:1px solid var(--border-default);margin-block:12px;padding:12px}
 .population-editor__counts{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .population-editor label:not(.population-editor__toggle){display:flex;flex-direction:column;gap:6px;min-width:0}.population-editor label span{font-size:14px;color:var(--text-secondary)}
 .population-editor input:not([type=checkbox]){box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:8px 12px;font:inherit;color:var(--text-primary);background:var(--surface-input,var(--surface-panel));border:1px solid var(--border-default);border-radius:8px}

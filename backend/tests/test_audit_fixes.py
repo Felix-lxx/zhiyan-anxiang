@@ -9,6 +9,7 @@ from app.models.operations import DrillSession
 from app.services.agent_workflow import advance_run
 from types import SimpleNamespace
 import json
+import pytest
 
 
 def test_exterior_smoke_does_not_penetrate_unmodelled_rooms(exercise):
@@ -53,7 +54,7 @@ def test_fixture_history_is_recoverable_and_counts_match(exercise):
     assert client.get(root, headers=headers).is_success
 
 
-def complete_case(client, headers, root, tick, indoor=False):
+def complete_case(client, headers, root, tick, indoor=False, assessment=False):
     def call(method, suffix='', body=None):
         response = client.request(method, root + suffix, headers=headers, **({'json': body} if body is not None else {}))
         assert response.is_success, response.text
@@ -110,7 +111,22 @@ def complete_case(client, headers, root, tick, indoor=False):
     # may expose residents or incur delay. Validate the completion contract and
     # its evidence without changing physical or scoring rules to hit a floor.
     score=ended['score'];details={item['name']:item for item in score['details']}
-    for name,maximum in [('疏散与清点',25),('重点人员护送',10),('按时核验处置',20),
+    task_score = details['按时核验处置']
+    if assessment:
+        # The assessment scene freezes a 180-second budget from alarm to
+        # receipt. Real escort arrival and the subsequent verification exceed it.
+        escort = next(task for task in ended['tasks'] if task['kind'] == 'escort')
+        assert escort['deadline_seconds'] == 180
+        assert escort['completed_at'] > escort['deadline_at_seconds']
+        late, = task_score['late_tasks']
+        assert late['task_id'] == escort['id']
+        assert late['late_seconds'] == escort['completed_at'] - escort['deadline_at_seconds']
+        assert any(event['event_type'] == 'task.overdue' and event['payload'].get('task_id') == escort['id']
+                   for event in ended['events'])
+        assert task_score['score'] == 15
+    else:
+        assert task_score['score'] == 20 and not task_score.get('late_tasks')
+    for name,maximum in [('疏散与清点',25),('重点人员护送',10),
                          ('感知与响应',10),('演练完整性',5)]:
         assert details[name]['score']==maximum,score
     assert sum(item['score'] for item in score['details'])==score['total_score']
@@ -141,9 +157,11 @@ def test_repaired_shed_complete_decision(exercise):
     complete_case(client,headers,root,tick)
 
 
+@pytest.mark.parametrize('kitchen', ['assessment', 'teaching'], indirect=True)
 def test_repaired_kitchen_complete_decision(kitchen):
     client,headers,_,_,_,root,tick = kitchen
-    complete_case(client,headers,root,tick,True)
+    mode = tick(0)['simulation']['world']['parameters']['training_mode']
+    complete_case(client,headers,root,tick,indoor=True,assessment=mode == 'assessment')
 
 
 def test_broadcast_notifies_but_does_not_release_future_escort_batch(kitchen):

@@ -5,15 +5,17 @@ from typing import Any, Literal
 from uuid import uuid4
 import logging
 import json
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from httpx import RemoteProtocolError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.api.routes.auth import AuthenticatedIdentity, get_current_identity
 from app.api.routes import operations
-from app.core.config import get_settings
+from app.core.config import AnswerMode, get_settings
 from app.core.database import get_db
 from app.models.domain import Scene
 from app.services.command_lock import serialized_command
@@ -64,6 +66,7 @@ class ChatRequest(BaseModel):
     history: list[Turn] = Field(default_factory=list, max_length=12)
     at_seconds: int | None = Field(default=None, ge=0)
     use_model: bool = False
+    answer_mode: AnswerMode = 'standard'
     semantic_retrieval: bool = False
     selection_context: SelectionContext | None = None
     request_id: str | None = Field(default=None, min_length=8, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')
@@ -183,8 +186,11 @@ def answer_chat(drill_id, payload, identity, session, *, job=None, admitted=Fals
     settings = get_settings()
     status = provider_status(settings)
     offline_answer = answer
+    requested_model = settings.assistant_model_for(payload.answer_mode) or None
+    upstream_model = None
+    model_transport = None
     mode, notice = "offline", "离线规则解读，未调用大模型。"
-    if payload.use_model and status["configured"]:
+    if payload.use_model and payload.answer_mode in status['models']:
         with _guard:
             if identity.username in _active:
                 raise HTTPException(429, "上一条模型请求仍在处理，请稍后再试。")
@@ -196,21 +202,40 @@ def answer_chat(drill_id, payload, identity, session, *, job=None, admitted=Fals
             try:
                 stage('model', '模型正在依据快照与检索资料生成，内容待核对')
                 history = [t.model_dump() for t in payload.history]
-                answer = (stream_model(settings, payload.message, history, context, job.emit, job.cancelled)
-                          if job else call_model(settings, payload.message, history, context))
+                model_options = {'answer_mode': payload.answer_mode} if payload.answer_mode != 'standard' else {}
+                if job:
+                    deadline = time.monotonic() + settings.assistant_timeout_seconds
+                    try:
+                        answer = stream_model(settings, payload.message, history, context, job.emit, job.cancelled, **model_options)
+                        model_transport = 'stream'
+                    except RemoteProtocolError:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 1:
+                            raise
+                        job.emit('reset', {})
+                        stage('model', '上游连接中断，正在获取同一模型的完整回答')
+                        answer = call_model(settings, payload.message, history, context, timeout=remaining, **model_options)
+                        model_transport = 'complete_after_interrupted_stream'
+                else:
+                    answer = call_model(settings, payload.message, history, context, **model_options)
+                    model_transport = 'complete'
                 stage('verify', '正在核对引用编号与回答完整性')
                 import re
                 cited = set(re.findall(r'\[[SK]\d+\]', answer))
                 known = {f"[{source['id']}]" for source in context['sources']}
                 if cited - known:
                     raise ValueError('模型引用了本轮不存在的依据')
+                upstream_model = getattr(answer, 'upstream_model', None)
                 mode, notice = "model", "模型基于本轮快照生成，可能有误；请核对下方数据依据。"
+                if model_transport == 'complete_after_interrupted_stream':
+                    notice = '上游流式连接中断。本次由同一模型以完整响应返回，请核对下方数据依据。'
             except StreamCancelled:
                 raise
             except Exception as error:
                 if job:
                     job.emit('reset', {})
                 answer = offline_answer
+                model_transport = None
                 # Never expose upstream request URLs, API keys or provider error bodies.
                 logger.warning("Scene assistant model request failed: %s", type(error).__name__)
                 notice = "模型暂不可用，已降级为离线解读。请管理员检查模型地址、密钥和服务日志。"
@@ -220,9 +245,11 @@ def answer_chat(drill_id, payload, identity, session, *, job=None, admitted=Fals
             with _guard:
                 _active.discard(identity.username)
     elif payload.use_model:
-        notice = "尚未完成模型配置，已使用离线解读。"
+        notice = "所选模式尚未配置模型，已使用离线解读。"
     stage('save', '正在保存通过核对的最终回答')
-    reply = {"id": str(uuid4()), "mode": mode, "model": settings.assistant_model if mode == "model" else None,
+    reply = {"id": str(uuid4()), "mode": mode, "model": (upstream_model or requested_model) if mode == 'model' else None,
+            'answer_mode': payload.answer_mode, 'requested_model': requested_model if payload.use_model else None,
+            'upstream_model': upstream_model, 'model_transport': model_transport,
             "answer": answer, "notice": notice, "disclaimer": DISCLAIMER,
             "context": {k: context[k] for k in ("drill_id", "scene_name", "drill_name", "at_seconds", "historical", "counts", "selection")},
             "sources": context["sources"], "actions": actions,

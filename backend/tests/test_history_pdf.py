@@ -41,6 +41,17 @@ def test_pdf_reads_whole_ordered_history_and_preserves_evidence(client):
     assert 'TEST-SECRET' not in body and 'PRIVATE-WORLD' not in body
     assert body.count('记录项') == 64
     assert body.index('记录项000') < body.index('记录项001') < body.index('记录项063')
+    ids = [created['id'], demo['drill_id']]
+    for extension, mime in [('md', 'text/markdown'), ('html', 'text/html'), ('json', 'application/json')]:
+        export = client.post(url.removesuffix('.pdf') + '.' + extension, headers=headers, json={'drill_ids': ids})
+        assert export.status_code == 200 and export.headers['content-type'].startswith(mime)
+        assert export.headers['content-disposition'].replace('.' + extension, '.pdf') == result.headers['content-disposition']
+        assert 'TEST-SECRET' not in export.text and 'PRIVATE-WORLD' not in export.text
+        assert all(f'记录项{i:03}' in export.text for i in range(64))
+        if extension == 'json':
+            assert [run['drill_id'] for run in export.json()['runs']] == ids
+        single = client.get(root + '/report.' + extension, headers=headers)
+        assert single.status_code == 200 and single.headers['content-type'].startswith(mime)
     with operations.SessionLocal() as db:
         assert db.scalar(select(func.count(DrillEvent.id))) == count
         assert db.get(DrillSession, demo['drill_id']).status == 'paused'

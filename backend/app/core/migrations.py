@@ -8,6 +8,30 @@ from sqlalchemy import inspect, text, select, update
 from sqlalchemy.engine import Engine
 
 
+def mark_applied(connection, version):
+    stamp = datetime.now(UTC)
+    connection.execute(text('INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)'),
+        {'version': version, 'applied_at': stamp.replace(tzinfo=None) if connection.dialect.name == 'mysql' else stamp.isoformat()})
+
+
+def ensure_mysql_published_index(connection):
+    inspector = inspect(connection)
+    name = 'uq_knowledge_published_document'
+    indexes = {item['name']: item for item in inspector.get_indexes('knowledge_versions')}
+    index = indexes.get(name)
+    if index and index['column_names'] == ['published_document_id'] and index['unique']:
+        return
+    columns = {item['name'] for item in inspector.get_columns('knowledge_versions')}
+    changes = []
+    if index:
+        changes.append(f'DROP INDEX {name}')
+    if 'published_document_id' not in columns:
+        changes.append("ADD COLUMN published_document_id VARCHAR(64) GENERATED ALWAYS AS "
+                       "(CASE WHEN status = 'published' THEN document_id ELSE NULL END) VIRTUAL")
+    changes.append(f'ADD UNIQUE INDEX {name} (published_document_id)')
+    connection.execute(text('ALTER TABLE knowledge_versions ' + ', '.join(changes)))
+
+
 def run_schema_migrations(engine: Engine) -> None:
     with engine.begin() as connection:
         connection.execute(text(
@@ -23,14 +47,12 @@ def run_schema_migrations(engine: Engine) -> None:
                 # Some original builtin IDs exceed the UUID width.
                 connection.execute(text('ALTER TABLE knowledge_documents ALTER COLUMN id TYPE VARCHAR(64)'))
                 connection.execute(text('ALTER TABLE knowledge_versions ALTER COLUMN document_id TYPE VARCHAR(64)'))
-            connection.execute(text('INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)'),
-                {'version': '20261213_knowledge_index', 'applied_at': datetime.now(UTC).isoformat()})
+            mark_applied(connection, '20261213_knowledge_index')
         if '20261113_task_kind' not in applied and inspect(connection).has_table('decision_tasks'):
             columns = {c['name'] for c in inspect(connection).get_columns('decision_tasks')}
             if 'kind' not in columns:
                 connection.execute(text('ALTER TABLE decision_tasks ADD COLUMN kind VARCHAR(32)'))
-            connection.execute(text('INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)'),
-                {'version': '20261113_task_kind', 'applied_at': datetime.now(UTC).isoformat()})
+            mark_applied(connection, '20261113_task_kind')
         if '20261110_refresh_retry' not in applied and inspect(connection).has_table('auth_sessions'):
             columns = {c['name'] for c in inspect(connection).get_columns('auth_sessions')}
             if 'previous_refresh_hash' not in columns:
@@ -38,22 +60,24 @@ def run_schema_migrations(engine: Engine) -> None:
             if 'previous_refresh_until' not in columns:
                 kind = 'TIMESTAMP WITH TIME ZONE' if connection.dialect.name == 'postgresql' else 'TIMESTAMP'
                 connection.execute(text('ALTER TABLE auth_sessions ADD COLUMN previous_refresh_until ' + kind))
-            connection.execute(text('INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)'),
-                {'version': '20261110_refresh_retry', 'applied_at': datetime.now(UTC).isoformat()})
+            mark_applied(connection, '20261110_refresh_retry')
         if '20261102_knowledge_validity' not in applied and inspect(connection).has_table('knowledge_versions'):
             columns = {c['name'] for c in inspect(connection).get_columns('knowledge_versions')}
             if 'valid_until' not in columns:
                 kind = 'TIMESTAMP WITH TIME ZONE' if connection.dialect.name == 'postgresql' else 'TIMESTAMP'
                 connection.execute(text('ALTER TABLE knowledge_versions ADD COLUMN valid_until ' + kind))
-            connection.execute(text('INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)'),
-                {'version': '20261102_knowledge_validity', 'applied_at': datetime.now(UTC).isoformat()})
+            mark_applied(connection, '20261102_knowledge_validity')
         if '20261102_knowledge_published_version' not in applied and inspect(connection).has_table('knowledge_versions'):
-            from app.models.knowledge import KnowledgeVersion
-            for index in KnowledgeVersion.__table__.indexes:
-                if index.name == 'uq_knowledge_published_document':
-                    index.create(bind=connection, checkfirst=True)
-            connection.execute(text('INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)'),
-                {'version': '20261102_knowledge_published_version', 'applied_at': datetime.now(UTC).isoformat()})
+            if connection.dialect.name != 'mysql':
+                from app.models.knowledge import KnowledgeVersion
+                for index in KnowledgeVersion.__table__.indexes:
+                    if index.name == 'uq_knowledge_published_document':
+                        index.create(bind=connection, checkfirst=True)
+            mark_applied(connection, '20261102_knowledge_published_version')
+        if (connection.dialect.name == 'mysql' and '20261217_mysql_published_version' not in applied
+                and inspect(connection).has_table('knowledge_versions')):
+            ensure_mysql_published_index(connection)
+            mark_applied(connection, '20261217_mysql_published_version')
         if '20261030_01_demo_kitchen_floor' not in applied:
             inspector = inspect(connection)
             if all(inspector.has_table(name) for name in ('communities', 'community_versions', 'map_objects')):
@@ -68,8 +92,7 @@ def run_schema_migrations(engine: Engine) -> None:
                     if not ({'width', 'depth'} & properties.keys()):
                         connection.execute(update(MapObject).where(MapObject.id == house_id).values(
                             properties={**properties, **DEMO_KITCHEN_PROPERTIES}))
-                connection.execute(text('INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)'),
-                    {'version': '20261030_01_demo_kitchen_floor', 'applied_at': datetime.now(UTC).isoformat()})
+                mark_applied(connection, '20261030_01_demo_kitchen_floor')
         if "20261002_01_user_credentials" not in applied:
             inspector = inspect(connection)
             columns = {column["name"] for column in inspector.get_columns("users")} if inspector.has_table("users") else set()
@@ -77,10 +100,7 @@ def run_schema_migrations(engine: Engine) -> None:
                 connection.execute(text("ALTER TABLE users ADD COLUMN password_hash VARCHAR(255)"))
             if "is_active" not in columns:
                 connection.execute(text("ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE"))
-            connection.execute(
-                text("INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)"),
-                {"version": "20261002_01_user_credentials", "applied_at": datetime.now(UTC).isoformat()},
-            )
+            mark_applied(connection, '20261002_01_user_credentials')
         if "20261018_01_runtime_lookup_indexes" not in applied:
             from app.models.operations import DrillEvent, DrillStateSnapshot
             inspector = inspect(connection)
@@ -97,5 +117,4 @@ def run_schema_migrations(engine: Engine) -> None:
                     if index.name in {"ix_drill_events_session_sequence", "ix_drill_snapshots_session_time"}:
                         index.create(bind=connection, checkfirst=True)
             if all_tables_present:
-                connection.execute(text("INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :applied_at)"),
-                    {"version":"20261018_01_runtime_lookup_indexes", "applied_at":datetime.now(UTC).isoformat()})
+                mark_applied(connection, '20261018_01_runtime_lookup_indexes')

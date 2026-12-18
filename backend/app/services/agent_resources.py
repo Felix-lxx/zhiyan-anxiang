@@ -229,7 +229,7 @@ def robot_support(operations, session, drill, data, scope, run=None):
         return info, []
     if not robot:
         return info, []
-    if not any(e['event_type'] == 'robot.inspection_started' for e in data.get('events', [])):
+    if not data['simulation'].get('patrol') and not any(e['event_type'] == 'robot.inspection_started' for e in data.get('events', [])):
         info['notice'] = '请先开始演练并完成自动火情巡检，再批准楼门广播，避免占用尚未启动的巡检资源。'
         return info, []
     if len(buildings) == 1:

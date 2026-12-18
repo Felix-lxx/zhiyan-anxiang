@@ -22,6 +22,8 @@ import type {GoalReview} from '../domain/goal-review'
 const props = defineProps<{ apiBaseUrl:string;accessToken:string;drillId:string;active:boolean;historical:boolean;modelAvailable:boolean;embeddingAvailable?:boolean;focusId?:string;liveFeed?:AgentLiveState|null;connection?:'connecting'|'live'|'stale';goalDraft?:{id:number;text:string}|null;planFocus?:{id:string;request:number}|null }>()
 const emit = defineEmits<{ household:[id:string];preview:[people:AgentAssignment[]];passage:[id:string];residentFocus:[id:string];buildingFocus:[id:string];robot:[];vehicle:[];rollcall:[];missions:[];task:[id:string];indoor:[doorId?:string];replay:[at:number];knowledge:[id:string,version?:string,chunk?:string] }>()
 const api = createApiClient(props.apiBaseUrl, () => props.accessToken)
+const localModel = ref(false)
+const decisionModelAvailable = computed(() => localModel.value || props.modelAvailable)
 const goal = ref('将目标居民分流疏散，重点人员安排护送'), building = ref(''), assist = ref(true), useModel = ref(false)
 const robotBroadcast = ref(false)
 const householdIds=ref<string[]>([]), priorityHouseholds=ref<string[]>([])
@@ -137,9 +139,10 @@ async function read(initial=false, reconcile=false) {
   readController?.abort(); const controller=new AbortController();readController=controller
   if (initial) loading.value=true
   try {
-    const value=await api.get<{buildings:Array<{id:string;name:string}>;runs:AgentRun[];drill_status:string;responsibilities?:ResponsibilityView}>(`/drills/${scope}/agent/runs`,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])})
+    const value=await api.get<{buildings:Array<{id:string;name:string}>;runs:AgentRun[];drill_status:string;responsibilities?:ResponsibilityView;local_model_configured?:boolean}>(`/drills/${scope}/agent/runs`,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])})
     if (version!==generation || scope!==props.drillId || disposed) return
     buildings.value=value.buildings;drillStatus.value=value.drill_status;sceneResponsibilities.value=value.responsibilities??null;syncError.value=''
+    localModel.value = Boolean(value.local_model_configured)
     const incoming=value.runs.find(r=>r.id===run.value?.id)??value.runs[0]
     if(incoming)setRun(incoming)
     runs.value=value.runs
@@ -160,9 +163,9 @@ async function create() {
   requestId ||= globalThis.crypto?.randomUUID?.() ?? `goal-${Date.now()}-${Math.random().toString(36).slice(2)}`
   try {
     const householdScope={...(householdIds.value.length?{household_ids:householdIds.value}:{}),...(priorityHouseholds.value.length?{priority_household_ids:priorityHouseholds.value}:{})}
-    const body={request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],...householdScope,priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,include_case_tasks:true,use_model:useModel.value&&props.modelAvailable,semantic_retrieval:semanticRetrieval.value&&!!props.embeddingAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value}
+    const body={request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],...householdScope,priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,include_case_tasks:true,use_model:useModel.value&&decisionModelAvailable.value,semantic_retrieval:semanticRetrieval.value&&!!props.embeddingAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value}
     if(!goalReview.value){
-      const review=await api.post<GoalReview>(`/drills/${scope}/agent/goal-review`,body,{signal:AbortSignal.timeout(15000)})
+      const review=await api.post<GoalReview>(`/drills/${scope}/agent/goal-review`,body,{signal:AbortSignal.timeout(65000)})
       if(version===generation&&!disposed){
         goalReview.value=review
         await nextTick()
@@ -170,7 +173,8 @@ async function create() {
       }
       return
     }
-    const value=await api.post<AgentRun>(`/drills/${scope}/agent/runs`,{...body,goal_review_fingerprint:goalReview.value.fingerprint},{signal:AbortSignal.timeout(60000)})
+    const value=await api.post<AgentRun>(`/drills/${scope}/agent/runs`,{...body,goal_review_fingerprint:goalReview.value.fingerprint,
+      reviewed_interpretation:goalReview.value.interpretation},{signal:AbortSignal.timeout(90000)})
     if(version!==generation||disposed)return
     setRun(value);detail.value='plan';requestId='';composing.value=false;goalReview.value=null
   } catch(cause){if(version===generation){goalReview.value=null;error.value=cause instanceof Error?cause.message:'目标核对或方案生成失败，请重试。'}}
@@ -181,7 +185,7 @@ async function act(action:'approve'|'stop'|'replan'|'review') {
   if(action==='replan'&&new Set(revisionExits.value).size===2){error.value='两个出口均被禁止，请先调整约束或处理通道。';return}
   generation++;readController?.abort();const current=run.value,version=generation;busy.value=true;error.value=''
   try{
-    const value=await api.post<AgentRun>(`/drills/${props.drillId}/agent/runs/${current.id}/actions`,{action,revision:current.revision,candidate_id:action==='approve'?candidate.value?.id:null,...(action==='replan'?{objective:revisionObjective.value,forbidden_exits:revisionExits.value,use_model:revisionModel.value&&props.modelAvailable,semantic_retrieval:revisionSemantic.value&&!!props.embeddingAvailable}:{})},{signal:AbortSignal.timeout(action==='replan'?60000:30000)})
+    const value=await api.post<AgentRun>(`/drills/${props.drillId}/agent/runs/${current.id}/actions`,{action,revision:current.revision,candidate_id:action==='approve'?candidate.value?.id:null,...(action==='replan'?{objective:revisionObjective.value,forbidden_exits:revisionExits.value,use_model:revisionModel.value&&decisionModelAvailable.value,semantic_retrieval:revisionSemantic.value&&!!props.embeddingAvailable}:{})},{signal:AbortSignal.timeout(action==='replan'?90000:30000)})
     if(version!==generation||disposed)return
     setRun(value);detail.value=action==='approve'?'execution':'plan';emit('preview',[])
   }catch(cause){if(version===generation){error.value=cause instanceof Error?cause.message:'计划操作失败';await read(false,true)}}
@@ -277,10 +281,11 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <label class="agent-workspace__check"><input type="checkbox" v-model="robotBroadcast" :disabled="busy" />机器人到楼门广播</label>
           <p class="agent-workspace__meta">选择单栋时直达该楼门；选择全部居民时按涉及楼栋拆成顺序任务。居民撤离并行，机器人每次真实到位后才广播。</p>
         </div>
-        <label v-if="modelAvailable" class="agent-workspace__check"><input type="checkbox" v-model="useModel" :disabled="busy" />授权模型读取目标、精简现场、知识片段与工具结果并推荐方案</label>
+        <label v-if="decisionModelAvailable" class="agent-workspace__check"><input type="checkbox" v-model="useModel" :disabled="busy" />{{localModel?'使用本地千问解析目标并归纳已校验方案':'授权模型读取目标、精简现场、知识片段与工具结果并推荐方案'}}</label>
         <label v-if="embeddingAvailable" class="agent-workspace__check"><input type="checkbox" v-model="semanticRetrieval" :disabled="busy"/>授权语义检索本次目标与已发布资料</label>
-        <p class="agent-workspace__meta">先核对范围和动作，再暂停现场比较方案。{{useModel&&modelAvailable?'模型仅在已确认范围内读取工具结果并推荐。':'使用本地解析与领域仿真。'}}</p>
+        <p class="agent-workspace__meta">先核对范围和动作，再暂停现场比较方案。</p>
         <section v-if="goalReview" class="goal-review" aria-label="目标确认单" aria-live="polite">
+          <p v-if="goalReview.model_notice">{{goalReview.model_notice}}</p>
           <p v-if="goalReview.scope.priority_household_ids?.length">已核对优先住户：{{goalReview.scope.priority_household_ids.map(householdLabel).join('、')}}。实际执行仍需满足通知与岗位条件。</p>
           <h4>确认本次训练目标</h4>
           <p>{{goalReview.summary.building_name}} · {{goalReview.summary.total}} 人，其中 {{goalReview.summary.priority}} 人需要重点保障</p>
@@ -332,7 +337,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <details v-if="['awaiting_approval','needs_review'].includes(run.status)" class="agent-workspace__constraints"><summary>修订取向与禁用出口</summary>
             <label>修订优化取向<select v-model="revisionObjective" aria-label="修订优化取向" :disabled="busy"><option value="balanced">风险与效率均衡</option><option value="low_exposure">优先降低暴露</option><option value="fast_arrival">优先尽快到场</option></select></label>
             <fieldset :disabled="busy"><legend>本次禁止使用的出口</legend><label class="agent-workspace__check"><input v-model="revisionExits" type="checkbox" value="north"/>禁止北侧出口</label><label class="agent-workspace__check"><input v-model="revisionExits" type="checkbox" value="south"/>禁止南侧出口</label></fieldset>
-            <label v-if="modelAvailable" class="agent-workspace__check"><input v-model="revisionModel" type="checkbox" :disabled="busy"/>授权模型读取本次异常、知识与候选结果，核对修订建议</label>
+            <label v-if="decisionModelAvailable" class="agent-workspace__check"><input v-model="revisionModel" type="checkbox" :disabled="busy"/>{{localModel?'用本地千问比较已校验候选':'授权模型读取本次异常、知识与候选结果，核对修订建议'}}</label>
             <label v-if="embeddingAvailable" class="agent-workspace__check"><input v-model="revisionSemantic" type="checkbox" :disabled="busy"/>授权语义检索本次修订依据</label>
             <p class="agent-workspace__meta">修改后点击“按当前现场重新比较”生成新版本。原目标人员不变，已受理的行动保留；本次约束不会随批准请求临时修改。</p>
           </details>
@@ -347,6 +352,8 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
               <p v-if="item.equivalent_rules?.length" class="agent-workspace__equivalent">{{item.equivalent_rules.join('、')}}产生完全相同的人员分配与机器人动作，系统已合并为一个可执行方案。</p>
               <section v-if="item.allocation" class="agent-workspace__decision" aria-label="出口分配依据">
                 <h4>为什么这样分流</h4><p>{{item.allocation.description}}</p>
+                <p v-if="item.allocation.solver">{{item.allocation.solver.engine}} {{item.allocation.solver.version}} · {{item.allocation.solver.status}} · {{item.allocation.solver.horizon_seconds}} 秒内分配 {{item.allocation.solver.covered}} 人</p>
+                <p v-if="item.allocation.solver?.unassigned_ids?.length">未分配 {{item.allocation.solver.unassigned_ids.join('、')}}</p>
                 <p v-if="item.allocation.rule==='risk_capacity'" class="agent-workspace__meta">相对路径优先方案，{{item.allocation.changed_residents}} 人调整出口。{{item.allocation.same_allocation?'当前两种规则得到相同分配，不人为制造方案差异。':''}}</p>
                 <p v-if="item.baseline_metrics" class="agent-workspace__meta">相对不下达本方案、沿用原安排：{{item.forecast_seconds}} 秒后到场 {{signed(item.metrics.arrived-item.baseline_metrics.arrived)}} 人，暴露超阈值 {{signed(item.metrics.exposed-item.baseline_metrics.exposed)}} 人，累计排队 {{signed(item.metrics.queue_seconds-item.baseline_metrics.queue_seconds)}} 人秒。</p>
                 <details v-if="item.allocation.bottlenecks.length">
@@ -403,7 +410,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <p v-if="!run.candidates.length">{{run.scope.completion}}</p>
         </section>
         <section v-else-if="detail==='execution'" aria-label="目标执行步骤">
-          <SpeechPlayback :text="executionSpeech" :active="active&&!busy&&!voiceBusy" label="朗读当前执行摘要"/>
+          <SpeechPlayback :text="executionSpeech" :active="active&&!busy" :api-base-url="apiBaseUrl" :access-token="accessToken" label="朗读当前执行摘要"/>
           <section v-if="run.resources" class="agent-workspace__ownership" aria-label="资源归属"><h4>本计划资源</h4><p class="agent-workspace__meta">已登记 {{run.resources.resident_count}} 名居民；资源归属写入数据库，刷新或重启不会重复派遣。</p><ul v-if="run.resources.items.length"><li v-for="resource in run.resources.items" :key="resource.key"><strong>{{resource.name}}</strong><span>{{({owned:'本计划占用',occupied:'其他计划占用',released:'已释放'} as Record<string,string>)[resource.state]}}<template v-if="resource.revision"> · 版本 {{resource.revision}}</template></span><button v-if="['robot','vehicle'].includes(resource.kind)||run.execution?.staff.some(staff=>resource.key==='staff:'+staff.id&&staff.resident_id)" type="button" @click="focusResource(resource.key)">定位现场</button></li></ul><p v-else class="agent-workspace__meta">当前没有独占资源；护送、机器人与车辆资源在批准时校验登记。</p></section>
           <p v-if="run.decision" class="agent-workspace__meta">执行依据：{{run.decision.title}} · 批准版本 {{run.decision.revision}} · {{clock(run.decision.approved_at)}} 确认。完整分流依据保留在“依据”中。</p>
           <button v-if="run.outcomes?.length" type="button" class="agent-workspace__disclosure" @click="openOutcomeEvidence">{{run.outcomes[0]?.result?'查看预测与实际结果差异':`查看 ${clock(run.outcomes[0]!.due_seconds)} 结果核对计划`}}<AppIcon name="arrowRight" :size="18" /></button>

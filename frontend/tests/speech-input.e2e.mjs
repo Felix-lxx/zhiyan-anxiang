@@ -90,7 +90,7 @@ try {
     window.speechSynthesis.cancel=()=>{window.__cancelled=(window.__cancelled||0)+1}
   })
   await page.getByRole('button',{name:'朗读这条回答',exact:true}).last().click()
-  assert.ok(await page.evaluate(()=>window.__spoken.includes('核对目标居民')))
+  await page.waitForFunction(()=>window.__spoken?.includes('核对目标居民'))
   await page.evaluate(() => {
     const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
     navigator.mediaDevices.getUserMedia = async constraints => {

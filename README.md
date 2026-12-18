@@ -4,7 +4,7 @@
 
 ![小区三维漫游，消防车专属车位与环岛巡检](docs/images/blender-tour.jpg)
 
-[操作指南](使用指南.md) · [系统架构](docs/architecture/README.md) · [部署升级](docs/operations/deployment.md) · [当前交付与验证](docs/reports/current-release.md) · [文档导航](docs/README.md)
+[项目特色介绍（图文）](项目特色介绍.md) · [操作指南](使用指南.md) · [系统架构](docs/architecture/README.md) · [部署升级](docs/operations/deployment.md) · [当前交付与验证](docs/reports/current-release.md) · [文档导航](docs/README.md)
 
 ## 场景准备与复盘
 
@@ -169,7 +169,7 @@ Docker部署执行`docker compose up --build`，使用PostgreSQL和前端代理�
 
 ### 升级与 PDF 中文字体
 
-从旧版升级时，在原后端虚拟环境中重新安装 `requirements.txt`，使用原来的 `DATABASE_URL` 重启后端，在前端目录执行 `npm ci` 并重新启动开发服务。可在[接口文档](http://127.0.0.1:8000/docs)中搜索 `drill-history/report.pdf`，确认当前进程已加载报表接口。
+从旧版升级时，在原后端虚拟环境中重新安装 `requirements.txt`，使用原来的 `DATABASE_URL` 重启后端，在前端目录执行 `npm ci` 并重新启动开发服务。演练记录可导出当前页，单场复盘可导出已完成的场次，两处均可选 PDF、Markdown、HTML 或 JSON。巡检报告的 HTML 图表可离线交互，PDF 中保留同一批数据的矢量图。可在[接口文档](http://127.0.0.1:8000/docs)中搜索 `drill-history/report.{filetype}`。
 
 PDF 由后端 ReportLab 生成。Windows 默认使用微软雅黑，Docker 镜像已包含文泉驿正黑。直接在 Linux 上运行时可安装 `fonts-wqy-zenhei`，或在 `.env` 中将 `REPORT_FONT_PATH` 设为支持中文的 TrueType 字体路径。
 

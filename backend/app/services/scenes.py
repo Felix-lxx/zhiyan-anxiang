@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.domain import Community, DecisionOption, DecisionPoint, Scene, SceneStatus, SceneTemplate, SceneVersion
@@ -12,6 +12,8 @@ from app.services.scene_parameters import initial_parameters
 TEMPLATES = [
     {"code": "night_charging_shed_fire", "name": "夜间电动自行车充电棚火灾", "description": "适用于集中充电棚起火、夜间居民疏散与消防通道占用处置。", "defaults": {"time": "20:15", "fire_source_type": "charging_shed", "wind": "微风", "initial_stage": "smoldering"}},
     {"code": "kitchen_fire", "name": "居民厨房火灾", "description": "适用于楼栋室内初起火灾、楼道疏散和物业响应。", "defaults": {"time": "18:30", "fire_source_type": "kitchen", "wind": "无", "initial_stage": "smoldering"}},
+    {'code': 'outdoor_patrol', 'name': '自定义巡检', 'description': '在社区地图自选室外隐患，观察巡检或超时起火。',
+     'defaults': {'time': '20:15', 'fire_source_type': 'outdoor_point', 'ignition_mode': 'patrol_timeout', 'detection_deadline_s': 120}},
 ]
 
 
@@ -26,7 +28,9 @@ def ensure_templates(session: Session) -> None:
 def list_templates(session: Session) -> list[SceneTemplate]:
     ensure_templates(session)
     # 主案例模板置顶，使场景工作台的默认选择与比赛演示案例一致。
-    return list(session.scalars(select(SceneTemplate).order_by(SceneTemplate.code.desc())))
+    return list(session.scalars(select(SceneTemplate).order_by(
+        case((SceneTemplate.code == 'night_charging_shed_fire', 0), (SceneTemplate.code == 'kitchen_fire', 1), else_=2),
+        SceneTemplate.code)))
 
 
 def list_scenes(session: Session, community_id: str) -> list[Scene]:
@@ -60,12 +64,18 @@ def update_scene_parameters(session: Session, *, scene: Scene, parameters: dict)
     version = scene.versions[-1] if scene.versions else None
     if version is None:
         return None
-    source = resolve_fire_source(session, version.community_version_id, parameters)
-    expected_type = 'kitchen' if scene_contract(scene).code == 'kitchen_fire' else 'charging_shed'
+    contract = scene_contract(scene)
+    expected_type = contract.source_types[0]
     if parameters.get('fire_source_type', 'charging_shed') != expected_type:
         from app.services.fire_sources import InvalidFireSource
         raise InvalidFireSource('参数类型与案例不一致，请重新选择案例。')
-    merged_parameters = {**version.parameters, **parameters, 'fire_source_type': expected_type, 'fire_source': fire_source_address(source, parameters)}
+    merged_parameters = {**version.parameters, **parameters, 'fire_source_type': expected_type}
+    if expected_type == 'outdoor_point':
+        from app.services.patrol_world import validate_patrol_location
+        validate_patrol_location(session, version.community_version_id, merged_parameters)
+    else:
+        source = resolve_fire_source(session, version.community_version_id, merged_parameters)
+        merged_parameters['fire_source'] = fire_source_address(source, merged_parameters)
     if merged_parameters.get('population_profile') is not None:
         from pydantic import ValidationError
         from app.schemas.scene import PopulationProfile

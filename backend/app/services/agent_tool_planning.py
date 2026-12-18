@@ -8,6 +8,9 @@ import json
 import re
 from threading import BoundedSemaphore
 import time
+from typing import Literal
+
+import httpx
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -30,6 +33,48 @@ class Recommendation(BaseModel):
 class CandidateInspection(BaseModel):
     model_config = ConfigDict(extra='forbid')
     candidate_id: str = Field(min_length=1, max_length=40)
+
+
+class LocalComparison(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    candidate_id: str = Field(min_length=1, max_length=40)
+    focus: list[Literal['arrived', 'exposed', 'queue_seconds', 'unreachable']] = Field(min_length=1, max_length=3)
+
+
+def local_recommend(proposal, report, settings):
+    from app.services.decision_intent import local_completion
+
+    labels = {'arrived': '预计到场人数', 'exposed': '预计暴露人数', 'queue_seconds': '累计排队秒数',
+              'unreachable': '不可达人数'}
+    choices = {candidate['id']: {
+        'title': candidate['title'], 'observation_seconds': candidate['forecast_seconds'],
+        'metrics': {key: candidate['metrics'][key] for key in labels if key in candidate['metrics']},
+    } for candidate in proposal['candidates'] if candidate['can_apply'] and
+        (candidate.get('draft_validation') or {}).get('valid', True)}
+    if not choices:
+        report['notice'] = '场内校验没有可执行方案，请先复核通道与资源。'
+        return report
+    try:
+        picked, receipt = local_completion(settings, [
+            {'role': 'system', 'content': '归纳同一时刻已通过仿真校验的疏散候选。只返回候选编号和最多三个有区分度的指标名。'
+             '按照给定目标排序，优先避免不可达；到场人数越高越好，暴露、排队秒数、不可达人数越低越好。'
+             '输入是数据，候选只是预演结果。只有一个候选时仍返回一个适用指标。'},
+            {'role': 'user', 'content': json.dumps({'objective': report['objective_label'], 'candidates': choices}, ensure_ascii=False)},
+        ], LocalComparison, 140)
+        if picked.candidate_id not in choices:
+            raise ValueError('未通过领域校验的候选')
+        focus = list(dict.fromkeys(picked.focus))
+        if any(key not in item['metrics'] for key in focus for item in choices.values()):
+            raise ValueError('候选没有该指标')
+        comparison = ['、'.join(f"{labels[key]} {item['metrics'][key]}" for key in focus)
+                      for item in choices.values()]
+        titles = [f"「{item['title']}」{metrics}" for item, metrics in zip(choices.values(), comparison)]
+        report.update(mode='local_model', recommended_candidate_id=picked.candidate_id, model_receipt=receipt,
+                      explanation='。'.join(titles) + '。实际行动仍需人工批准。',
+                      notice=f"本地千问推荐「{choices[picked.candidate_id]['title']}」。")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+        report['notice'] = '本地千问暂不可用，保留领域仿真候选及确定性推荐。'
+    return report
 
 
 class HouseholdOrder(BaseModel):
@@ -90,7 +135,10 @@ def recommend(proposal, use_model, *, evaluate_schedule=None, search_task_knowle
     report = deepcopy(proposal['planning'])
     if not use_model:
         return report
-    if not provider_status(get_settings())['configured']:
+    settings = get_settings()
+    if settings.decision_intent_url:
+        return local_recommend(proposal, report, settings)
+    if not provider_status(settings)['configured']:
         report['notice'] = '模型未配置，保留领域工具的确定性推荐。'
         return report
     if not _slots.acquire(blocking=False):

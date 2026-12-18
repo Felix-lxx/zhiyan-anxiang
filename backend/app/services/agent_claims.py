@@ -6,7 +6,7 @@ remain authoritative after stop/review/manual takeover. No TTL can steal an acto
 from datetime import UTC, datetime
 from uuid import uuid4
 from sqlalchemy import select, update, or_
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.dialects import mysql, postgresql, sqlite
 from app.models.agent import AgentResourceClaim, AgentRun
 from app.models.operations import DrillCommand, DrillEvent
 from app.domain.errors import CommandRejected
@@ -100,13 +100,18 @@ def acquire(session, run, data):
         return True, '沿用本计划已登记资源，不重复预占。'
     # Ensure stable slots with an atomic dialect-specific insert. The unique key
     # is the final protection even when different workers race on SQLite.
-    insert = sqlite.insert if session.get_bind().dialect.name == 'sqlite' else postgresql.insert
+    dialect = session.get_bind().dialect.name
+    insert = {'mysql': mysql.insert, 'sqlite': sqlite.insert, 'postgresql': postgresql.insert}[dialect]
     try:
         with session.begin_nested():
             for key, name in sorted(required.items()):
-                session.execute(insert(AgentResourceClaim).values(id=str(uuid4()), drill_session_id=run.drill_session_id,
-                    resource_key=key, resource_name=name, updated_at=datetime.now(UTC)).on_conflict_do_nothing(
-                        index_elements=['drill_session_id', 'resource_key']))
+                statement = insert(AgentResourceClaim).values(id=str(uuid4()), drill_session_id=run.drill_session_id,
+                    resource_key=key, resource_name=name, updated_at=datetime.now(UTC))
+                if dialect == 'mysql':
+                    statement = statement.on_duplicate_key_update(id=AgentResourceClaim.id)
+                else:
+                    statement = statement.on_conflict_do_nothing(index_elements=['drill_session_id', 'resource_key'])
+                session.execute(statement)
                 changed = session.execute(update(AgentResourceClaim).where(
                     AgentResourceClaim.drill_session_id == run.drill_session_id,
                     AgentResourceClaim.resource_key == key,

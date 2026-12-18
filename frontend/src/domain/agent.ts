@@ -19,7 +19,7 @@ export interface AgentCandidate {
   draft_validation?:TaskDraftValidation
   notification_prerequisites?:{waiting:number;notice:string}
   equivalent_rules?:string[]
-  allocation?:{rule:'path'|'risk_capacity'|'containment'|'suppression_staged';description:string;changed_residents:number;same_allocation:boolean;peak_risk:number;bottlenecks:Array<{edge_id:string;name:string;assigned:number;waiting:number;flow_capacity:number;risk_score:number;resident_id:string}>}
+  allocation?:{rule:'path'|'risk_capacity'|'containment'|'suppression_staged'|'cp_exposure'|'cp_congestion';description:string;changed_residents:number;same_allocation:boolean;peak_risk:number;solver?:{engine:string;version:string;status:string;covered:number;horizon_seconds:number;unassigned_ids?:string[]};bottlenecks:Array<{edge_id:string;name:string;assigned:number;waiting:number;flow_capacity:number;risk_score:number;resident_id:string}>}
   baseline_metrics?:{arrived:number;exposed:number;queue_seconds:number}
   id:string; title:string; can_apply:boolean; reason:string; coverage:string; forecast_at:number; forecast_seconds:number
   assignments:AgentAssignment[]
@@ -132,7 +132,8 @@ export interface AgentPlanningReport {
   }>
   knowledge_assessment?:import('./knowledge').KnowledgeAssessment
   version:number;at_seconds:number;event_sequence:number;objective:string;objective_label:string
-  recommended_candidate_id:string|null;mode:'deterministic'|'model_tools';notice:string;explanation?:string;citations?:string[];ranking_method?:string
+  recommended_candidate_id:string|null;mode:'deterministic'|'model_tools'|'local_model';notice:string;explanation?:string;citations?:string[];ranking_method?:string
+  model_receipt?:{model:string;revision:string|null;elapsed_ms:number}
   checks:Array<{candidate_id:string;valid:boolean;blockers:string[]}>
   trace:Array<{tool:string;label:string;status:'completed'|'rejected';summary:string;round?:number}>
 }

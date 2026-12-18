@@ -100,7 +100,7 @@ try {
   await call(root+'/participant-actions',{role:'物业/网格员',action:'resource_ready',message:'值班组已核对现场物资'})
   await state('end')
   await page.goto(base+'/projects?section=history')
-  const download = page.getByRole('button',{name:'导出本页 PDF 分析报表'})
+  const download = page.getByRole('button',{name:'导出本页报表'})
   async function exportPdf(name) {
     const [file] = await Promise.all([page.waitForEvent('download'),download.click()])
     assert.ok(file.suggestedFilename().endsWith('.pdf'))

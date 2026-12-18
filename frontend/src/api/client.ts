@@ -1,3 +1,5 @@
+export type ReportFormat = 'pdf' | 'md' | 'html' | 'json'
+
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown
   auth?: boolean
@@ -97,12 +99,24 @@ export class ApiClient {
   get<T>(path: string, options: ApiRequestOptions = {}) { return this.request<T>(path, { ...options, method: 'GET' }) }
   post<T>(path: string, body?: unknown, options: ApiRequestOptions = {}) { return this.request<T>(path, { ...options, method: 'POST', body }) }
   async postPdf(path: string, body: unknown, signal?: AbortSignal) {
-    const response = await this.response(path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/pdf' },
-      body: JSON.stringify(body), signal,
+    return this.reportBlob(path, 'pdf', body, signal)
+  }
+  async speechAudio(text: string, signal: AbortSignal) {
+    const response = await this.response('/speech/synthesize', {
+      method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8', Accept: 'audio/wav' },
+      body: text, signal,
     })
-    if (!response.headers.get('Content-Type')?.startsWith('application/pdf')) {
-      throw new Error('未收到有效的 PDF 报表，请稍后重试。')
+    if (response.headers.get('Content-Type')?.split(';')[0] !== 'audio/wav') throw new Error('播报音频格式无效。')
+    return response.blob()
+  }
+  async reportBlob(path: string, format: ReportFormat, body?: unknown, signal?: AbortSignal) {
+    const mediaType = { pdf: 'application/pdf', md: 'text/markdown', html: 'text/html', json: 'application/json' }[format]
+    const headers = new Headers({ Accept: mediaType })
+    if (body !== undefined) headers.set('Content-Type', 'application/json')
+    const response = await this.response(path, { method: body === undefined ? 'GET' : 'POST',
+      headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
+    if (!response.headers.get('Content-Type')?.startsWith(mediaType)) {
+      throw new Error('服务器返回的报表格式不符，请稍后重试。')
     }
     return response.blob()
   }

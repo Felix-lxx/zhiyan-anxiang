@@ -1,6 +1,6 @@
 """Bounded, read-only cross-scene history. Never advances the simulation."""
 from datetime import UTC, datetime
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from app.models.domain import Scene
 from app.models.operations import DrillEvent, DrillScore, DrillSession
 
@@ -36,15 +36,13 @@ def history_page(session, community_id, *, page=1, page_size=20, search='',
     total = session.scalar(count.where(scope))
     matched = session.scalar(count.where(*filters))
     page = min(page, max(1, (matched + page_size - 1) // page_size))
-    # Extract a single scalar from the frozen creation event, not all residents or events.
-    population = select(DrillEvent.payload['world']['parameters']['resident_count'].as_integer()).where(
-        DrillEvent.drill_session_id == DrillSession.id, DrillEvent.event_type == 'drill.created'
-    ).order_by(DrillEvent.sequence).limit(1).correlate(DrillSession).scalar_subquery()
-    source_type = select(DrillEvent.payload['world']['parameters']['fire_source_type'].as_string()).where(
-        DrillEvent.drill_session_id == DrillSession.id, DrillEvent.event_type == 'drill.created'
-    ).order_by(DrillEvent.sequence).limit(1).correlate(DrillSession).scalar_subquery()
-    query = select(DrillSession, Scene.name, DrillScore, population, source_type).join(
-        Scene, Scene.id == DrillSession.scene_id).outerjoin(DrillScore, DrillScore.drill_session_id == DrillSession.id)
+    # Keep large JSON columns outside the sort used by MySQL for paging.
+    query = select(
+        DrillSession.id, DrillSession.scene_id, DrillSession.name, DrillSession.status,
+        DrillSession.created_at, DrillSession.started_at, DrillSession.elapsed_seconds, DrillSession.time_scale,
+        Scene.name.label('scene_name'), DrillScore.total_score,
+    ).join(Scene, Scene.id == DrillSession.scene_id).outerjoin(
+        DrillScore, DrillScore.drill_session_id == DrillSession.id)
     order = [DrillSession.created_at.desc(), DrillSession.id.desc()]
     if sort == 'oldest':
         order = [DrillSession.created_at.asc(), DrillSession.id.asc()]
@@ -52,22 +50,40 @@ def history_page(session, community_id, *, page=1, page_size=20, search='',
         order.insert(0, func.coalesce(DrillScore.total_score, -1).desc())
     now = datetime.now(UTC)
 
-    def serialize(row):
-        drill, scene_name, score, residents, fire_source_type = row
-        from app.services.presentation import drill_label
-        created = drill.created_at.replace(tzinfo=UTC) if drill.created_at.tzinfo is None else drill.created_at
-        return dict(id=drill.id, sceneId=drill.scene_id, sceneName=scene_name, name=drill_label(drill.name, {'parameters': {'fire_source_type': fire_source_type}}),
-                    status=drill.status, created_at=created.isoformat(), elapsed_seconds=elapsed_at(drill, now),
-                    resident_count=max(1, min(1000, residents)) if residents is not None else None,
-                    score=None if score is None else dict(total_score=score.total_score,
-                        details=[], recommendations=score.recommendations))
-
-    rows = session.execute(query.where(*filters).order_by(*order).offset((page-1)*page_size).limit(page_size))
+    rows = session.execute(query.where(*filters).order_by(*order).offset((page-1)*page_size).limit(page_size)).all()
     unfinished = session.execute(query.where(scope, DrillSession.status.in_(['ready', 'running', 'paused']))
         .order_by(case((DrillSession.status.in_(['running', 'paused']), 0), else_=1),
                   DrillSession.created_at.desc(), DrillSession.id.desc()).limit(1)).first()
     review = session.execute(query.where(scope, DrillSession.status == 'ended')
         .order_by(DrillSession.created_at.desc(), DrillSession.id.desc()).limit(1)).first()
+    all_rows = [row for row in [*rows, unfinished, review] if row is not None]
+    scored_ids = {row.id for row in all_rows if row.total_score is not None}
+    recommendations = dict(session.execute(select(DrillScore.drill_session_id, DrillScore.recommendations)
+        .where(DrillScore.drill_session_id.in_(scored_ids))).all()) if scored_ids else {}
+    creation = {}
+    if all_rows:
+        first = select(
+            DrillEvent.drill_session_id.label('drill_id'), func.min(DrillEvent.sequence).label('sequence'),
+        ).where(DrillEvent.drill_session_id.in_({row.id for row in all_rows}),
+                DrillEvent.event_type == 'drill.created').group_by(DrillEvent.drill_session_id).subquery()
+        params = DrillEvent.payload['world']['parameters']
+        evidence = select(
+            first.c.drill_id, params['resident_count'].as_integer(), params['fire_source_type'].as_string(),
+        ).join(DrillEvent, and_(DrillEvent.drill_session_id == first.c.drill_id,
+                               DrillEvent.sequence == first.c.sequence))
+        creation = {drill_id: (population, source) for drill_id, population, source in session.execute(evidence)}
+
+    def serialize(drill):
+        from app.services.presentation import drill_label
+        population, source_type = creation.get(drill.id, (None, None))
+        created = drill.created_at.replace(tzinfo=UTC) if drill.created_at.tzinfo is None else drill.created_at
+        return dict(id=drill.id, sceneId=drill.scene_id, sceneName=drill.scene_name,
+                    name=drill_label(drill.name, {'parameters': {'fire_source_type': source_type}}),
+                    status=drill.status, created_at=created.isoformat(), elapsed_seconds=elapsed_at(drill, now),
+                    resident_count=max(1, min(1000, population)) if population is not None else None,
+                    score=None if drill.total_score is None else dict(total_score=drill.total_score,
+                        details=[], recommendations=recommendations.get(drill.id, [])))
+
     return dict(items=[serialize(row) for row in rows], total=total, matched=matched,
                 page=page, page_size=page_size, latest_unfinished=serialize(unfinished) if unfinished else None,
                 latest_review=serialize(review) if review else None)

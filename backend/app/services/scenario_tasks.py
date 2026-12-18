@@ -8,6 +8,7 @@ STANDARD = {
                                 ('escort', '疏散重点人员护送清点', 180)],
     'kitchen_fire': [('gas_off', '切断厨房燃气', 180), ('containment', '核验起火房门关闭', 180),
                      ('broadcast', '楼门广播与疏散', 180), ('escort', '重点人员护送清点', 180)],
+    'outdoor_patrol': [('manual', '核查室外隐患位置与处置结果', 180)],
 }
 
 

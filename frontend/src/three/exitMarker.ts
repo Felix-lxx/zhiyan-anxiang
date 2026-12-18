@@ -5,6 +5,50 @@ interface Point {x:number;y:number}
 interface Road {start:Point;end:Point;width_meters:number}
 interface Solid extends Point {width:number;depth:number}
 
+function orientedRect(center:Point, right:Point, forward:Point, halfWidth:number, halfDepth:number) {
+  return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([sx,sy])=>({
+    x:center.x+sx!*right.x*halfWidth+sy!*forward.x*halfDepth,
+    y:center.y+sx!*right.y*halfWidth+sy!*forward.y*halfDepth,
+  }))
+}
+
+function intersects(left:Point[], right:Point[]) {
+  for (const polygon of [left,right]) for (const index of [0,1]) {
+    const a=polygon[index]!,b=polygon[index+1]!, dx=b.x-a.x,dy=b.y-a.y
+    const projection=(shape:Point[])=>shape.map(point=>point.x*dy-point.y*dx)
+    const first=projection(left),second=projection(right)
+    if (Math.max(...first)<Math.min(...second)||Math.max(...second)<Math.min(...first)) return false
+  }
+  return true
+}
+
+export function fitDetailedExit(model:THREE.Group, marker:THREE.Group, roads:Road[], solids:Solid[]) {
+  model.scale.x=marker.userData.clearOpening/8.2
+  model.updateMatrixWorld(true)
+  const angle=marker.rotation.y, right={x:Math.cos(angle),y:-Math.sin(angle)}, forward={x:Math.sin(angle),y:Math.cos(angle)}
+  const ground=roads.flatMap(road=>{
+    const length=Math.hypot(road.end.x-road.start.x,road.end.y-road.start.y)
+    if(length<.001)return []
+    const direction={x:(road.end.x-road.start.x)/length,y:(road.end.y-road.start.y)/length}
+    return [orientedRect({x:(road.start.x+road.end.x)/2,y:(road.start.y+road.end.y)/2},
+      {x:direction.y,y:-direction.x},direction,road.width_meters/2+.15,length/2+.15)]
+  })
+  const buildings=solids.map(solid=>orientedRect(solid,{x:1,y:0},{x:0,y:1},solid.width/2+.1,solid.depth/2+.1))
+  let safe=true
+  model.traverse(part=>{
+    if(!safe || !(part instanceof THREE.Mesh))return
+    const bounds=new THREE.Box3().setFromObject(part,true)
+    if(bounds.isEmpty())return
+    const centre=bounds.getCenter(new THREE.Vector3()), extent=bounds.getSize(new THREE.Vector3())
+    const position={x:marker.position.x+50+right.x*centre.x+forward.x*centre.z,
+      y:marker.position.z+50+right.y*centre.x+forward.y*centre.z}
+    const shape=orientedRect(position,right,forward,extent.x/2,extent.z/2)
+    safe=!buildings.some(building=>intersects(shape,building)) &&
+      (bounds.min.y>=marker.userData.clearHeight-.002 || !ground.some(lane=>intersects(shape,lane)))
+  })
+  return safe
+}
+
 function distanceToRoad(p:Point,road:Road){
   const dx=road.end.x-road.start.x,dy=road.end.y-road.start.y,length=dx*dx+dy*dy
   const t=length>1e-8?Math.max(0,Math.min(1,((p.x-road.start.x)*dx+(p.y-road.start.y)*dy)/length)):0

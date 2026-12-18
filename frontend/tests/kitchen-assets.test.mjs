@@ -21,7 +21,7 @@ const { fitSiteAsset } = await load('siteAssetFit')
 test('all shipped Blender GLBs contain renderable meshes and no external dependencies', async () => {
   const dir = new URL('../public/assets/blender/', import.meta.url)
   const names = (await readdir(dir)).filter(name => name.endsWith('.glb')).sort()
-  assert.deepEqual(names, 'bench block1 block2 block4 block5 canopy car court hydrant kitchen lamp patrol shed shrub stove tree truck'.split(' ').map(name => name + '.glb'))
+  assert.deepEqual(names, 'ambulance bench block1 block2 block4 block5 canopy car court gatenorth gatesouth hydrant kitchen lamp patrol shed shrub stove tree truck'.split(' ').map(name => name + '.glb'))
   for (const name of names) {
     const data = await readFile(new URL(name, dir))
     assert.equal(data.toString('ascii', 0, 4), 'glTF', name)

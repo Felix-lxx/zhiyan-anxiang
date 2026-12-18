@@ -1,9 +1,9 @@
 """Versioned knowledge and immutable retrieval evidence, separate from drill facts."""
 from datetime import UTC, datetime
 from uuid import uuid4
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Index, text
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text, UniqueConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column
-from app.core.database import Base
+from app.core.database import Base, UTCDateTime
 
 
 class KnowledgeDocument(Base):
@@ -17,14 +17,15 @@ class KnowledgeDocument(Base):
     source_url: Mapped[str] = mapped_column(String(1200), default='')
     publisher: Mapped[str] = mapped_column(String(200), default='')
     builtin: Mapped[bool] = mapped_column(default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(UTC))
 
 
 class KnowledgeVersion(Base):
     __tablename__ = 'knowledge_versions'
     __table_args__ = (UniqueConstraint('document_id', 'number'),
         Index('uq_knowledge_published_document', 'document_id', unique=True,
-              sqlite_where=text("status = 'published'"), postgresql_where=text("status = 'published'")))
+              sqlite_where=text("status = 'published'"), postgresql_where=text("status = 'published'"))
+        .ddl_if(dialect=('sqlite', 'postgresql')))
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     document_id: Mapped[str] = mapped_column(ForeignKey('knowledge_documents.id', ondelete='CASCADE'), index=True)
     number: Mapped[int] = mapped_column(Integer)
@@ -35,10 +36,10 @@ class KnowledgeVersion(Base):
     pages: Mapped[list] = mapped_column(JSON, default=list)
     failure: Mapped[str] = mapped_column(Text, default='')
     reviewer: Mapped[str | None] = mapped_column(String(64))
-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    valid_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
     embedding_model: Mapped[str | None] = mapped_column(String(200))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(UTC))
 
 
 class KnowledgeChunk(Base):
@@ -79,7 +80,7 @@ class KnowledgeRetrieval(Base):
     method: Mapped[str] = mapped_column(String(40))
     notice: Mapped[str] = mapped_column(Text, default='')
     hits: Mapped[list] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(UTC))
 
 
 class KnowledgeExperience(Base):
@@ -94,4 +95,4 @@ class KnowledgeExperience(Base):
     document_id: Mapped[str] = mapped_column(ForeignKey('knowledge_documents.id', ondelete='CASCADE'), unique=True)
     basis: Mapped[dict] = mapped_column(JSON)
     basis_hash: Mapped[str] = mapped_column(String(64))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(UTC))

@@ -1,6 +1,6 @@
 """One publication contract shared by preparation, publishing and new runs."""
 from pydantic import ValidationError
-from app.schemas.scene import ChargingShedParametersUpdate, KitchenParametersUpdate
+from app.schemas.scene import ChargingShedParametersUpdate, CustomPatrolParameters, KitchenParametersUpdate
 from app.services.scenario_contracts import scene_contract
 from app.services.fire_sources import resolve_fire_source, InvalidFireSource
 
@@ -22,6 +22,9 @@ FIELDS = {
     'duty_staff_count': ('值守岗位数量', 'duty-staff-count', 1),
     'simulation_seed': ('场景种子', 'simulation-seed', 1),
     'tasks': ('案例标准处置任务', 'scenario-tasks', 3),
+    'ground_point': ('隐患位置', 'fire-source', 2),
+    'patrol': ('巡检参数', 'fire-source', 2),
+    'detection_deadline_s': ('发现时限', 'fire-source', 2),
 }
 
 
@@ -45,21 +48,37 @@ def validate_configuration(session, scene, parameter_override=None):
         if missing:
             issue('tasks', '缺少标准处置任务：' + '、'.join(item[1] for item in missing) + '。请在决策任务中补齐后发布。')
         parameters = {**version.parameters, **(parameter_override or {})}
+        schemas = {'kitchen_fire': KitchenParametersUpdate, 'outdoor_patrol': CustomPatrolParameters,
+                   'night_charging_shed_fire': ChargingShedParametersUpdate}
         try:
-            (KitchenParametersUpdate if contract.code == 'kitchen_fire' else ChargingShedParametersUpdate).model_validate(parameters)
+            validated = schemas[contract.code].model_validate(parameters)
         except ValidationError as exc:
             for error in exc.errors():
                 key = str(error['loc'][0]) if error['loc'] else 'population_profile'
                 if key in FIELDS:
                     message = error['msg'].removeprefix('Value error, ') if key=='population_profile' else '缺失或格式不正确。'
                     issue(key, f'请检查{FIELDS[key][0]}：{message}')
+        else:
+            from app.services.population_profiles import validate_placements
+            try:
+                validate_placements(session, version.community_version_id, validated.model_dump())
+            except ValueError as exc:
+                issue('population_profile', str(exc))
         if parameters.get('fire_source_type') not in contract.source_types:
             issue('fire_source_type', '起火类型与当前案例不一致，请返回参数页重新保存。')
-        try:
-            resolve_fire_source(session, version.community_version_id, parameters)
-        except InvalidFireSource as exc:
-            if not any(item['key'] == 'fire_source_object_id' for item in details):
-                issue('fire_source_object_id', str(exc))
+        if contract.code == 'outdoor_patrol':
+            if not details:
+                from app.services.patrol_world import validate_patrol_location
+                try:
+                    validate_patrol_location(session, version.community_version_id, parameters)
+                except InvalidFireSource as exc:
+                    issue('ground_point', str(exc))
+        else:
+            try:
+                resolve_fire_source(session, version.community_version_id, parameters)
+            except InvalidFireSource as exc:
+                if not any(item['key'] == 'fire_source_object_id' for item in details):
+                    issue('fire_source_object_id', str(exc))
     return dict(passed=not details, issues=[item['message'] for item in details], issue_details=details,
                 version_id=version.id if version else None, version_number=version.version_number if version else None,
                 capabilities=contract.payload(),

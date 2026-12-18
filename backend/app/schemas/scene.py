@@ -66,6 +66,18 @@ class SceneRead(BaseModel):
     capabilities: ScenarioCapabilitiesRead | None = None
 
 
+class ResidentPlacement(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    building_id: str = Field(min_length=1, max_length=64)
+    floor: int = Field(ge=1, le=20, strict=True)
+    room_key: str | None = Field(default=None, pattern=r'^[a-zA-Z][a-zA-Z0-9_-]{0,31}$')
+    age: int = Field(ge=18, le=120, strict=True)
+    lives_alone: bool = False
+    mobility: bool = False
+    direct_contact: bool = False
+    sleeping: bool = False
+
+
 class PopulationProfile(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -76,6 +88,7 @@ class PopulationProfile(BaseModel):
     sleeping_preparation_seconds: int = Field(default=25, ge=0, le=180, strict=True)
     walking_speed: float = Field(default=1.25, ge=.8, le=1.8, allow_inf_nan=False, strict=True)
     mobility_walking_speed: float = Field(default=.65, ge=.3, le=1.2, allow_inf_nan=False, strict=True)
+    placed_members: list[ResidentPlacement] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode='after')
     def coherent_response(self):
@@ -106,21 +119,62 @@ class CommunityTrainingParameters(BaseModel):
         if self.community_profile != 'night_shift':
             raise ValueError('请先启用社区夜班规则，再配置成员需求。')
         count = getattr(self, 'resident_count', 0)
+        placed = self.population_profile.placed_members
+        if len(placed) > count:
+            raise ValueError('指定成员人数不能超过居民总数。')
         for name in ('mobility_count', 'direct_contact_count', 'sleeping_count'):
-            if getattr(self.population_profile, name) > count:
+            total = getattr(self.population_profile, name)
+            fixed = sum(getattr(member, name.removesuffix('_count')) for member in placed)
+            if total > count:
                 raise ValueError('每项需求人数不能超过参演居民总数；各项可以重叠。')
+            if not fixed <= total <= fixed + count - len(placed):
+                raise ValueError('指定成员的需求与总人数不一致，请调整该项总数。')
         return self
 
 
-class ChargingShedParametersUpdate(CommunityTrainingParameters):
-    fire_source_type: Literal['charging_shed'] = 'charging_shed'
-    fire_source_object_id: str = Field(min_length=1, max_length=64)
+class OutdoorTrainingParameters(CommunityTrainingParameters):
     start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     wind_direction: str = Field(min_length=1, max_length=32)
     resident_count: int = Field(ge=1, le=1000)
     hydrant_status: str = Field(pattern=r"^(available|faulty)$")
     south_lane_status: str = Field(pattern=r"^(open|restricted|blocked)$")
     stair_width: float = Field(default=1.2, ge=0.6, le=3.0)
+
+
+class ChargingShedParametersUpdate(OutdoorTrainingParameters):
+    fire_source_type: Literal['charging_shed'] = 'charging_shed'
+    fire_source_object_id: str = Field(min_length=1, max_length=64)
+
+
+class GroundPoint(BaseModel):
+    x: float = Field(ge=0, le=100, allow_inf_nan=False)
+    y: float = Field(ge=0, le=100, allow_inf_nan=False)
+
+
+class PatrolSettings(BaseModel):
+    radius_m: float = Field(default=12, ge=1, le=35, allow_inf_nan=False)
+    fov_deg: float = Field(default=360, ge=15, le=360, allow_inf_nan=False)
+    sample_period_s: int = Field(default=2, ge=1, le=30)
+    required_hits: int = Field(default=3, ge=1, le=20)
+    start_node_id: str | None = Field(default=None, max_length=64)
+    waypoint_node_ids: list[str] = Field(default_factory=list, max_length=40)
+    signal_gaps_s: list[tuple[int, int]] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode='after')
+    def valid_gaps(self):
+        if any(start < 0 or end <= start for start, end in self.signal_gaps_s):
+            raise ValueError('信号中断起止秒无效。')
+        return self
+
+
+class CustomPatrolParameters(OutdoorTrainingParameters):
+    fire_source_type: Literal['outdoor_point']
+    ground_point: GroundPoint
+    ignition_mode: Literal['patrol_timeout'] = 'patrol_timeout'
+    detection_deadline_s: int = Field(default=120, ge=1, le=600)
+    patrol: PatrolSettings = Field(default_factory=PatrolSettings)
+    initial_blocked_edge_ids: list[str] = Field(default_factory=list, max_length=64)
+    allow_missed_detection: bool = False
 
 
 class FireSourceCandidateRead(BaseModel):
@@ -149,6 +203,7 @@ class SimulationPreviewRead(BaseModel):
     configuration_validation: dict[str, Any] | None = None
     simulation: dict[str, Any] = Field(default_factory=dict)
     minute: int
+    at_seconds: int | None = None
     fire_level: str
     smoke_level: str
     risk_level: str

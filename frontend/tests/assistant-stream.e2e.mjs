@@ -37,6 +37,29 @@ try{
   assert.equal(saved.items.length,1);assert.equal(saved.items[0].reply.mode,'offline')
   await page.reload();await page.locator('canvas').first().waitFor();await openChat()
   await assistant.locator('.scene-assistant__message[data-role="assistant"]').waitFor()
+  const composer=assistant.getByLabel('向场景助手提问',{exact:true})
+  const suggestion=assistant.locator('#scene-assistant-completion-help')
+  await composer.focus()
+  await suggestion.waitFor()
+  await page.screenshot({path:`${output}/question-completion.png`})
+  await composer.press('Tab')
+  assert.ok((await composer.inputValue()).endsWith('？'),'Tab must fill a complete question')
+  assert.equal(await composer.evaluate(element=>element===document.activeElement),true)
+  await suggestion.waitFor({state:'hidden'})
+  assert.equal((await request(root+'/assistant/conversation')).items.length,1,'Accepting a suggestion must not send it')
+  await composer.fill('道路')
+  await suggestion.waitFor()
+  await composer.press('Escape')
+  assert.equal(await composer.inputValue(),'道路')
+  assert.equal(await assistant.isVisible(),true,'Esc must dismiss the prediction without closing the panel')
+  await suggestion.waitFor({state:'hidden'})
+  await composer.press('Tab')
+  assert.equal(await composer.evaluate(element=>element===document.activeElement),false,'Tab must resume focus navigation')
+  await composer.fill('道路拥堵')
+  await suggestion.waitFor()
+  await suggestion.click()
+  assert.match(await composer.inputValue(),/^道路拥堵.+？$/)
+  assert.equal((await request(root+'/assistant/conversation')).items.length,1)
   // No model/provider is invoked in this phase. Hold browser ReadableStream open
   // to inspect progress and cancellation on production components.
   await page.evaluate(reply=>{
@@ -82,6 +105,6 @@ try{
   assert.equal(await assistant.locator('.scene-assistant__message[data-role="assistant"]').count(),2,'Final receipt replaces the draft once')
   assert.equal((await request(root+'/assistant/conversation')).items.length,1,'Browser protocol fixture must not write real exchanges')
   assert.deepEqual(errors,[])
-  const report={realApi:{stream:true,mode:'offline',saved:1,reload:true},browserProtocol:{stages:true,partialText:true,cancel:true,finalReceipt:true,sizes},externalModelCalls:0,errors}
+  const report={realApi:{stream:true,mode:'offline',saved:1,reload:true},browserProtocol:{stages:true,partialText:true,cancel:true,finalReceipt:true,sizes,questionCompletion:{tab:true,escape:true,pointer:true,requiresSend:true}},externalModelCalls:0,errors}
   writeFileSync(output+'/result.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report))
 }finally{await browser.close()}

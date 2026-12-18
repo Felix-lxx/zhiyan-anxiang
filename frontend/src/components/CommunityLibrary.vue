@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
+import UsageGuide from './UsageGuide.vue'
 import { ApiError, createApiClient } from '../api/client'
 import CommunityReadiness from './CommunityReadiness.vue'
 import type { Community } from '../domain/models'
@@ -180,7 +181,7 @@ async function launchThreeDemo(): Promise<void> {
 
 onMounted(() => {
   window.addEventListener('beforeunload',beforeUnload)
-  void loadCommunities()
+  if (activeSection.value === 'projects') void loadCommunities()
 })
 </script>
 
@@ -276,18 +277,7 @@ onMounted(() => {
         </div>
       </section>
 
-      <section v-else-if="activeSection === 'guide'" class="home-view" aria-labelledby="guide-view-title">
-        <div class="home-view-heading"><h1 id="guide-view-title" tabindex="-1">使用说明</h1><p>从社区建模到演练复盘，按一条完整路径使用系统。</p></div>
-        <div class="home-guide-page">
-          <ol class="home-guide-steps">
-            <li><span>1</span><div><h2>准备社区</h2><p>在社区项目中创建或选择社区，编辑楼栋、道路、消防设施和集合点。保存后，地图与三维预览使用同一份数据。</p><button class="entry-link" type="button" @click="openSection('projects')">打开社区项目<AppIcon name="arrowRight" :size="16" /></button></div></li>
-            <li><span>2</span><div><h2>进入演练</h2><p>从项目的「演练中心」进入已有场景，也可以使用示例训练自动准备充电棚火灾案例。</p><button class="entry-link" type="button" @click="openSection('training')">打开示例训练<AppIcon name="arrowRight" :size="16" /></button></div></li>
-            <li><span>3</span><div><h2>在三维现场下达指令</h2><p>点击居民、道路或机器人，先查看路线、风险和预计影响，再确认封路、疏散或任务指派。</p></div></li>
-            <li><span>4</span><div><h2>观察结果并复盘</h2><p>关注排队、拥堵、烟气暴露和机器人执行状态。演练结束后查看证据记录，并从关键决策点创建另一分支比较结果。</p></div></li>
-          </ol>
-          <aside class="home-guide-note"><AppIcon name="inspect" :size="20" /><div><h2>比赛演示建议</h2><p>先演示一次错误路线，再从同一快照改选出口。评委可以直接看到人员改道、风险变化与评分证据。</p></div></aside>
-        </div>
-      </section>
+      <UsageGuide v-else-if="activeSection === 'guide'" />
 
       <section v-else class="home-view" aria-labelledby="account-view-title">
         <div class="home-view-heading"><h1 id="account-view-title" tabindex="-1">个人中心</h1><p>查看当前工作空间身份与可用权限。</p></div>

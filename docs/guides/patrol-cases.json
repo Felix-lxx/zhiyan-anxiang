@@ -1,0 +1,120 @@
+{
+  "bounds_m": [
+    88,
+    54
+  ],
+  "route_m": [
+    [
+      10,
+      9
+    ],
+    [
+      10,
+      27
+    ],
+    [
+      76,
+      27
+    ],
+    [
+      76,
+      45
+    ],
+    [
+      66,
+      45
+    ]
+  ],
+  "speed_mps": 2,
+  "radius_m": 12,
+  "fov_deg": 360,
+  "first_sample_s": 0,
+  "sample_period_s": 2,
+  "required_hits": 3,
+  "deadline_s": 56,
+  "occluders_m": {
+    "1号楼": [
+      17,
+      11,
+      34,
+      22
+    ],
+    "2号楼": [
+      53,
+      11,
+      69,
+      22
+    ],
+    "3号楼": [
+      17,
+      33,
+      31,
+      42
+    ],
+    "4号楼": [
+      55,
+      34,
+      68,
+      40
+    ],
+    "充电棚": [
+      35,
+      31,
+      53,
+      34
+    ],
+    "短墙": [
+      48.7,
+      21,
+      49.3,
+      22.3
+    ]
+  },
+  "cases": [
+    {
+      "id": "P1",
+      "target_m": [
+        45,
+        21
+      ],
+      "detected_s": 26,
+      "ignited_s": null
+    },
+    {
+      "id": "P2",
+      "target_m": [
+        45,
+        35
+      ],
+      "detected_s": null,
+      "ignited_s": 56
+    },
+    {
+      "id": "P3",
+      "target_m": [
+        62,
+        50
+      ],
+      "detected_s": null,
+      "ignited_s": 56
+    },
+    {
+      "id": "P4",
+      "target_m": [
+        65,
+        50
+      ],
+      "detected_s": 56,
+      "ignited_s": null
+    },
+    {
+      "id": "P5",
+      "target_m": [
+        50,
+        17
+      ],
+      "detected_s": null,
+      "ignited_s": 56
+    }
+  ]
+}

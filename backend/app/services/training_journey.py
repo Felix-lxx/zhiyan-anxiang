@@ -14,7 +14,7 @@ def build_briefing(world: dict) -> dict:
     floor = source.get("floor") or world.get("parameters", {}).get("fire_floor")
     if kitchen and floor and not source.get("name"):
         address = f"{address} · {floor} 层"
-    return {
+    briefing = {
         "version": 1,
         "case_title": world.get("scenario_contract", {}).get("title", "社区消防训练"),
         "objective": ("先核实分户收到通知，安排有限夜班岗位；" if world.get("community_training") else "") + ("组织居民撤离并逐人清点，完成重点人员护送，核验燃气与房门处置。" if kitchen
@@ -29,6 +29,12 @@ def build_briefing(world: dict) -> dict:
         "completion_conditions": ["居民实际到达集合点", "到场居民逐人清点", "重点人员完成护送", "处置任务提交有效证据", "运行中指令完成或明确取消"],
         "measures": ["到达与清点人数", "重点人员护送结果", "累计烟气暴露", "处置与核验时刻"],
     }
+    if world.get('ignition_mode') == 'patrol_timeout':
+        briefing.update(objective='通过全区巡检发现室外隐患，确认后核验处置结果。超过时限则进入火灾处置。',
+                        fire_location='等待巡检确认',
+                        completion_conditions=['限时确认隐患并提交人工核验，或完成起火后的响应'],
+                        measures=['发现时刻', '覆盖面积', '连续有效采样', '人工核验时刻'])
+    return briefing
 
 
 def project_journey(*, world: dict | None, status: str, elapsed: int,
@@ -46,6 +52,25 @@ def project_journey(*, world: dict | None, status: str, elapsed: int,
     active_commands = [c for c in commands if c.get("status") in {"submitted", "accepted", "executing", "queued", "blocked", "paused"}]
     event_types = {e.event_type for e in events}
     alarm = "robot.alarm_confirmed" in event_types
+    patrol = simulation.get('patrol')
+    if patrol and not alarm:
+        state = patrol['state']
+        titles = {'ready':'开始限时巡检', 'surveying':'巡检车正在查找隐患', 'detected':'隐患已确认，等待核验',
+                  'resolved':'隐患核验已完成', 'undetermined':'提前结束，巡检结果未定', 'ignited':'巡检超时起火'}
+        action = ({'id':'start','label':'开始巡检','detail':'启动演练时钟，并记录第 0 秒采样。','kind':'start'} if status=='ready' else
+                  {'id':'review','label':'查看巡检回放','detail':'核对历史覆盖和采样证据。','kind':'review'} if status=='ended' else
+                  {'id':'finish','label':'结束巡检','detail':'冻结已提交的核验和采样证据。','kind':'finish'} if state=='resolved' else
+                  {'id':'patrol','label':'查看核查任务','detail':'确认位置后接收任务并提交处置证据。','kind':'missions'})
+        target = patrol.get('target_xy_m')
+        if target:
+            briefing['fire_location'] = f'已确认室外隐患 ({target[0]:.2f}, {target[1]:.2f})'
+        return {'version':1, 'as_of_seconds':elapsed, 'phase':'prepare' if status=='ready' else 'review' if status=='ended' else 'detect',
+            'title':titles[state], 'paused':status=='paused', 'briefing':briefing, 'briefing_origin':'frozen',
+            'summary':f"已扫 {patrol['covered_m2']} 平方米，发现时限 {patrol['deadline_s']} 秒。",
+            'actions':[dict(action, target_id=None, severity='normal')], 'additional_action_count':0, 'waiting':[],
+            'completion':{'ready':state=='resolved' and status in {'running','paused'}, 'blockers':[] if state=='resolved' else [titles[state]]},
+            'resources':{'staff_available':sum(p.get('state')=='available' for p in simulation['environment'].get('response_staff',[])),
+                         'staff_total':len(world.get('response_staff',[])), 'robot_state':(robot or {}).get('state'), 'vehicles':[]}}
     acknowledged = "participant.acknowledge" in event_types
     missing = [p for p in remaining if p.get("status") == "missing"]
     blocked = [p for p in remaining if p.get("route_reachable") is False]

@@ -1037,12 +1037,12 @@ test('vehicle fitting faces the authored front toward motion and wheels do not c
 })
 
 test('packaged ambulance rear leaves open from their own hinges during boarding',async()=>{
-  const glb=await readFile(new URL('../public/assets/kenney-car-kit/ambulance.glb',import.meta.url))
-  const scene=JSON.parse(glb.subarray(20,20+glb.readUInt32LE(12)).toString('utf8'))
-  const rear=scene.nodes.filter(node=>node.name==='door-left'||node.name==='door-right')
-  assert.equal(rear.length,2,'The delivered ambulance asset must have two separate rear leaves')
-  const model=new THREE.Group()
-  for(const node of rear){const leaf=new THREE.Group();leaf.name=node.name;model.add(leaf)}
+  const {scene:model}=await readBlenderGeometry('ambulance')
+  const wheels=fitVehicleModel(model,5.2,2.3)
+  assert.equal(wheels.length,4)
+  assert.ok(model.getObjectByName('door-left')&&model.getObjectByName('door-right'))
+  const bounds=new THREE.Box3().setFromObject(model,true)
+  assert.ok(Math.abs(bounds.min.y)<1e-5 && bounds.max.z-bounds.min.z<=5.20001 && bounds.max.x-bounds.min.x<=2.30001)
   assert.ok(poseAmbulanceRearDoors(model,1))
   assert.ok(model.getObjectByName('door-left').rotation.y<0)
   assert.ok(model.getObjectByName('door-right').rotation.y>0)

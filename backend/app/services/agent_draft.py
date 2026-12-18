@@ -232,7 +232,7 @@ def check_draft(candidate, data, scope):
         resource_summary[0]['minimum_batches'] = math.ceil(escort_units / len(staff)) if staff else None
     basis_fields = ('id', 'kind', 'arguments', 'resident_ids', 'action', 'exit', 'depends_on', 'release_after',
                     'command_id', 'household_id', 'notification_household_id', 'target_position',
-                    'release_condition', 'release_water_source_id', 'release_gate', 'gate_resident_ids')
+                    'release_condition', 'release_water_source_id', 'release_gate', 'gate_resident_ids', 'release_delay_s')
     basis = [{field: step[field] for field in basis_fields if field in step} for step in steps]
     return _result(errors, waits, contracts, resource_summary, data, basis)
 

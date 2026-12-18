@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -56,6 +57,9 @@ def rate_limit(session, scope, subject, limit=60, seconds=60):
     elif dialect == "postgresql":
         session.execute(postgresql_insert(SecurityRateWindow).values(**values).on_conflict_do_nothing(
             index_elements=[SecurityRateWindow.key]))
+    elif dialect == "mysql":
+        session.execute(mysql_insert(SecurityRateWindow).values(**values).on_duplicate_key_update(
+            key=SecurityRateWindow.key))
     else:
         # Current supported deployments use SQLite or PostgreSQL. Keep a
         # portable path for development dialects without weakening the limit.

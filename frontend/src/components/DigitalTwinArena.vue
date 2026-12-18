@@ -42,14 +42,17 @@ import { floorConnectionPolygons, createFloorConnections, sideEntryClearance, ty
 import { declaredDoorways, renderedDoorways, type DwellingDoorways } from '../three/interiorDoorways'
 import { alignPlanarTexture } from '../three/planarGeometry'
 import { createFloorArchitecture, createCorridorFinish } from '../three/floorArchitecture'
-import { createExitMarker } from '../three/exitMarker'
+import { createExitMarker, fitDetailedExit } from '../three/exitMarker'
 import { fitStaticFootprint } from '../three/staticFootprint'
+import { PatrolCoverage } from '../three/patrolCoverage'
+import type { PointM, SurveyProjection } from '../domain/patrol'
 
 interface Resident extends RescueResident { height?: number; building_id?: string; floor?: number; current_floor?: number; indoor_stage?: string; current_edge_id?: string | null; id: string; label: string; vulnerable: boolean; status: string; x: number; y: number; progress: number; exit?: 'north' | 'south'; behavior?: string; smoke_exposure?: number; congestion?: number; queue_seconds?: number; last_location?: string; assisted?: boolean; search_responsible?: string; speed_factor?: number; route_points?: Array<{ x: number; y: number; height?: number }>; route_edge_ids?: string[]; route_reachable?: boolean; estimated_seconds?: number }
 interface SpatialEdgeState { id: string; name?:string; start_node_id?:string; end_node_id?:string; kind: string; start: { x: number; y: number; height: number }; end: { x: number; y: number; height: number }; width_meters: number; density_percent?: number; live_occupancy?: number; waiting_count?: number; capacity_persons?: number }
 interface Resident { traits?:string[];walking_speed?:number;preparation_seconds?:number;household_label?:string;profile_label?:string;notification_state?:'unnotified'|'sent'|'confirmed'; motion_trace?: Array<{ x:number; y:number; height:number; at_seconds:number }> }
 interface RoadEdgeState { geometry_blocked?: boolean; blocked_reason?: string; reserved_by_vehicle?: string | null; id: string; name: string; start: { x: number; y: number }; end: { x: number; y: number }; width_meters: number; status: 'open' | 'restricted' | 'blocked'; blocked_by_event: boolean; risk_score: number; smoke_risk?: number; density_percent?: number; live_occupancy?: number; waiting_count?: number; capacity_persons?: number; flow_capacity_per_second?: number }
 interface Simulation {
+  patrol?: SurveyProjection
   community?: import('../domain/community').CommunityTraining | null
   vehicles?: Vehicle[]
   spatial_network?: { nodes: Array<{id:string;name:string;x:number;y:number;height:number;kind:string;floor:number;is_exit?:boolean;building_id?:string;width?:number;depth?:number;door_aperture_width?:number}>; edges: SpatialEdgeState[]; stairwells?:Record<string,KitchenStairwell> }
@@ -94,6 +97,7 @@ const props = defineProps<{
   cameraEnabled?: boolean
   fireSourceSelection?: { enabled: boolean; selectedId: string; eligibleIds: string[] }
   roomSelection?: boolean
+  groundSelection?: boolean
   indoorFloor?: number
 }>()
 const emit = defineEmits<{
@@ -111,6 +115,7 @@ const emit = defineEmits<{
   dispatchVehicle: [id: string]
   fireSourcePick: [objectId: string]
   fireRoomPick: [selection:{floor:number;room:string}]
+  groundPick: [point:PointM]
   inspectIndoor: [doorId?: string]
   inspectDevice: [deviceId: string]
   indoorFocus: [value: { buildingId: string; floor: number;zoneId?:string }]
@@ -178,7 +183,11 @@ const fps = ref(0)
 const quality = ref<'low' | 'medium' | 'high'>(window.innerWidth < 760 ? 'low' : (navigator.hardwareConcurrency ?? 8) <= 4 ? 'medium' : 'high')
 const residentMeshes = new Map<string, THREE.Group>()
 let crowdRenderer: CrowdRenderer | undefined
-const library = new BlenderLibrary(markRenderDirty, name => flashNotice('模型载入失败 · '+name))
+const failedGates = ref(new Set<'gatenorth'|'gatesouth'>())
+const library = new BlenderLibrary(markRenderDirty, name => {
+  if (name === 'gatenorth' || name === 'gatesouth') failedGates.value.add(name)
+  flashNotice('模型载入失败 · '+name)
+})
 // Keep off-screen buildings and street props off the network until the first exterior view.
 const exteriorJobs: Array<() => void> = []
 let exteriorReady = false
@@ -213,8 +222,10 @@ const stairSurfaces:StairSurface[]=[]
 const stairHeatMeshes = new Map<string, THREE.Mesh>()
 let roadHeatMesh: THREE.InstancedMesh | null = null
 const indoorView = ref(false)
-const showFireSource = computed(() => !props.simulation?.environment.indoor || !indoorView.value ||
+const showFireSource = computed(() => props.simulation?.patrol ? props.simulation.fire.intensity>0 :
+  !props.simulation?.environment.indoor || !indoorView.value ||
   (visibleIndoorBuilding.value === props.simulation.environment.indoor.building_id && visibleIndoorFloor.value === props.simulation.world?.parameters?.fire_floor))
+const patrolCoverage=new PatrolCoverage()
 const displayToolsOpen = ref(false)
 const sceneToolsExpanded = ref(false)
 const sceneToolsId = useId()
@@ -237,7 +248,7 @@ let robotRouteSignature = ''
 let lastEntitySeconds = -1
 let blockageSignature = ''
 const hydrantModels: Array<{ id?:string; group: THREE.Group; paint: THREE.MeshStandardMaterial[]; warning: THREE.Mesh; isEast: boolean }> = []
-const exitModels: Array<{ group: THREE.Group; materials: THREE.MeshStandardMaterial[]; nodeId?: string }> = []
+const exitModels: Array<ReturnType<typeof createExitMarker> & { nodeId?: string; gate?: 'gatenorth'|'gatesouth'; load?:()=>void }> = []
 const assemblyModels = new Map<string, ReturnType<typeof createAssemblyPoint>>()
 const assemblyNodes = computed(() => props.simulation?.spatial_network?.nodes.filter(node => node.kind === 'assembly' && /^assembly:(north|south)$/.test(node.id)) ?? [])
 const selectedAssembly = computed(() => assemblyNodes.value.find(node => node.name === selected.value?.title && selected.value?.type === '集合点'))
@@ -246,7 +257,7 @@ const assemblyCounts = computed(() => selectedAssembly.value ? assemblyAttendanc
 const assemblyPending = computed(() => selectedAssembly.value ? assemblyPeople.value.filter(person => person.node_id === selectedAssembly.value!.id && person.status === 'evacuated' && !person.counted) : [])
 const actorAssetStatus = ref<ActorAssetStatus>('ready')
 const vehicleModelFailures=ref(0),vehicleModelLoading=ref(0)
-const modelResourceStatus=computed<ActorAssetStatus>(()=>actorAssetStatus.value==='loading'||vehicleModelLoading.value?'loading':actorAssetStatus.value==='fallback'||vehicleModelFailures.value?'fallback':'ready')
+const modelResourceStatus=computed<ActorAssetStatus>(()=>actorAssetStatus.value==='loading'||vehicleModelLoading.value?'loading':actorAssetStatus.value==='fallback'||vehicleModelFailures.value||failedGates.value.size?'fallback':'ready')
 const retryingModels = ref(false)
 function walkingSurface(x:number,z:number,reference:number):number {
   let nearest:number|undefined
@@ -260,7 +271,10 @@ const actorAssets = new ActorAssets(status => { actorAssetStatus.value = status;
 async function retryActorModels() {
   if (retryingModels.value || destroyed) return
   retryingModels.value = true
-  try { await Promise.allSettled([actorAssets.retryFailed(),vehicleVisuals?.retryFailed()]) }
+  try {
+    for (const item of exitModels) if(item.gate&&failedGates.value.has(item.gate))item.load?.()
+    await Promise.allSettled([actorAssets.retryFailed(),vehicleVisuals?.retryFailed()])
+  }
   finally { retryingModels.value = false }
 }
 const actorMotion = new ActorMotion()
@@ -427,10 +441,29 @@ function addExit(name: string, x: number, z: number, access?:{x:number;y:number}
   const target=access??{x:x+50,y:z+50}
   const node=props.simulation?.road_network?.nodes.filter(item=>item.is_exit&&(item.name===name||Math.hypot(item.x-target.x,item.y-target.y)<.5))
     .sort((a,b)=>Math.hypot(a.x-target.x,a.y-target.y)-Math.hypot(b.x-target.x,b.y-target.y))[0]
-  const marker=createExitMarker(node??target,props.simulation?.road_network?.edges??[],props.simulation?.world?.objects.filter(o=>!['exit','assembly_point'].includes(o.type))??[])
+  const roads=props.simulation?.road_network?.edges??[]
+  const solids=props.simulation?.world?.objects.filter(o=>!['exit','assembly_point'].includes(o.type))??[]
+  const marker=createExitMarker(node??target,roads,solids)
   const {group}=marker;group.userData.exitObjectId=objectId;scene.add(group)
-  exitModels.push({...marker,nodeId:node?.id})
   register(group, { title: name, type: '安全出口', detail: '正在读取出口相邻路段状态', x: group.position.x+50, y:group.position.z+50 })
+  const gate=group.userData.portal && (/北门|north/i.test(name) ? 'gatenorth' : /南门|south/i.test(name) ? 'gatesouth' : undefined)
+  const visual:typeof exitModels[number]={...marker,nodeId:node?.id}
+  exitModels.push(visual)
+  if (!gate) return
+  const fallback=group.children.filter(child=>child.name.startsWith('exit-')&&child.name!=='exit-painted-threshold')
+  visual.gate=gate
+  visual.load=()=>attachExterior(gate,group,model=>{
+    failedGates.value.delete(gate)
+    if (!fitDetailedExit(model,group,roads,solids)) return false
+    model.traverse(part=>{
+      if(!(part instanceof THREE.Mesh) || !(part.material instanceof THREE.MeshStandardMaterial) || !part.material.name.startsWith('门灯暖白漫射罩'))return
+      part.material=part.material.clone()
+      part.material.color.copy(marker.materials[0]!.color)
+      marker.materials.push(part.material)
+    })
+    fallback.forEach(child=>child.visible=false)
+  })
+  visual.load()
 }
 
 function createFireSystem(): void {
@@ -528,6 +561,7 @@ function buildScene(): void {
     attachExterior('canopy',courtyard,()=>{})
   }
   for(const object of scene.children)if(!beforeCommunity.has(object))communityContext.add(object)
+  scene.add(patrolCoverage.group)
   createFireSystem(); createRobot(); createResidents(); updateEntities(); indoorGeometry.visible = false
   if(props.simulation?.environment.indoor) {
     indoorFireVisuals=new IndoorFireVisuals(props.simulation.environment.indoor,worldPoint,(object,data)=>register(object,data as Parameters<typeof register>[1]),props.simulation.spatial_network?.edges,()=>markRenderDirty())
@@ -1215,6 +1249,8 @@ function updateStairHeat(): void {
 }
 
 function updateEntities(): void {
+  patrolCoverage.update(props.simulation?.patrol,worldPoint)
+  patrolCoverage.group.visible=!indoorView.value
   if(selected.value?.spatialEdgeId){
     const id=selected.value.spatialEdgeId
     const edge=props.simulation?.road_network?.edges.find(item=>item.id===id)??props.simulation?.spatial_network?.edges.find(item=>item.id===id)
@@ -1354,7 +1390,7 @@ function updateEntities(): void {
     const taskRoute = currentRobotTask.value?.route_points ?? props.robot.task_queue?.filter(task => task.status === 'completed').slice(-1)[0]?.route_points ?? []
     actorMotion.accept(robotGroup, next, taskRoute.map(p => worldPoint(p.x, p.y, p.height)), props.elapsedSeconds, props.status === 'running')
     robotGroup.userData.targetPosition=next
-    if(robotGroup.userData.scan)robotGroup.userData.scan.visible=['sensing','inspecting','scanning','verifying'].includes(props.robot.state)
+    if(robotGroup.userData.scan)robotGroup.userData.scan.visible=!props.simulation?.patrol&&['sensing','inspecting','scanning','verifying'].includes(props.robot.state)
     rebuildRoute()
   }
   for (const resident of props.simulation?.residents ?? []) {
@@ -1514,7 +1550,7 @@ function onPointerMove(event: PointerEvent): void {
 function cancelMarquee(): void { marquee.value=null }
 
 function isVisibleTarget(object:THREE.Object3D):boolean {
-  if(object===fireCore&&props.simulation?.environment.indoor)return false
+  if(object===fireCore&&(props.simulation?.environment.indoor||!showFireSource.value))return false
   let ancestor:THREE.Object3D|null=object
   while(ancestor){if(!ancestor.visible)return false;ancestor=ancestor.parent}
   return true
@@ -1531,6 +1567,11 @@ function onPointerUp(event: PointerEvent): void {
   if (pointerStart.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 5) return
   const bounds = renderer.domElement.getBoundingClientRect(); pointer.x = ((event.clientX - bounds.left) / bounds.width) * 2 - 1; pointer.y = -((event.clientY - bounds.top) / bounds.height) * 2 + 1
   raycaster.setFromCamera(pointer, camera)
+  if(props.groundSelection){
+    const point=raycaster.intersectObject(groundPlane)[0]?.point
+    if(point){emit('groundPick',[Number((point.x+50).toFixed(2)),Number((point.z+50).toFixed(2))])}
+    return
+  }
   const hits = raycaster.intersectObjects(interactiveMeshes, true)
   // Hidden LODs, floors and indoor residents must not intercept a spatial action.
   const visibleHits = hits.filter(candidate => isVisibleTarget(candidate.object))
@@ -1756,6 +1797,7 @@ onMounted(() => {
   catch { renderError.value = '当前浏览器无法初始化三维渲染，请检查硬件加速设置后重新进入演练中心。' }
 })
 onBeforeUnmount(() => {
+  patrolCoverage.dispose()
   clearPassageFocus()
   indoorFireVisuals?.dispose()
   studioEnvironment?.dispose(); studioEnvironment=undefined;communityContext.clear();stairSurfaces.length=0

@@ -101,7 +101,7 @@ def rank_chunks(session, scope, query, vectors, *, context_terms=(), vector_thre
     size, average = session.execute(scope.with_only_columns(func.count(Chunk.id), func.avg(Chunk.token_count))).one()
     if not size:
         return []
-    average = max(1, average or 0)
+    average = max(1.0, float(average or 0))
     frequency, matches, candidates = Counter(), defaultdict(dict), {}
     # Keep parameter counts below SQLite's bind limit even on long questions.
     for offset in range(0, len(wanted), 800):

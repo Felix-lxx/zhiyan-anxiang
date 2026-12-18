@@ -6,7 +6,8 @@ const emit=defineEmits<{target:[target:{kind:'household'|'task';id:string;label:
 <template>
   <section class="planning-evidence" aria-label="知识与工具规划记录">
     <h4>{{approved?'批准前规划依据':'本次规划依据'}}</h4>
-    <p>{{report.objective_label}} · {{report.mode==='model_tools'?'模型已调用只读工具核对':'领域工具约束规划'}}</p>
+    <p>{{report.objective_label}} · {{report.mode==='local_model'?'本地千问比较已校验候选':report.mode==='model_tools'?'模型已调用只读工具核对':'领域工具约束规划'}}</p>
+    <p v-if="report.model_receipt" class="planning-evidence__meta">{{report.model_receipt.model}} · {{(report.model_receipt.elapsed_ms/1000).toFixed(1)}} 秒</p>
     <p>{{report.explanation||(approved?'方案已由组织者确认；本区保存批准前的工具检查结果。':report.notice)}}</p>
     <p v-if="report.knowledge_assessment?.experience_count">{{report.knowledge_assessment.notice}}</p>
     <p v-if="report.citations?.length" class="planning-evidence__meta">参考 {{report.citations.map(id=>'['+id+']').join('、')}}，原文见本计划参考资料。</p>
