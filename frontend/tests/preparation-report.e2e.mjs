@@ -108,7 +108,15 @@ try {
     assert.equal(readFileSync(out+'/'+name+'.pdf').subarray(0,5).toString(),'%PDF-')
   }
   await exportPdf('history')
+  // Repeat runs can share drill names. Filter by this test's actual scene before checking the exported IDs.
+  const filtered = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith('/drill-history') && url.searchParams.get('status') === 'ended'
+      && url.searchParams.get('scene_id') === scene.id
+  })
   await page.getByLabel('演练状态',{exact:true}).selectOption('ended')
+  await page.getByLabel('所属场景',{exact:true}).selectOption(scene.id)
+  assert.deepEqual((await (await filtered).json()).items.map(item => item.id), [run.id])
   await page.locator('.atlas-history tbody tr').filter({hasText:run.name}).waitFor()
   await page.route('**/drill-history/report.pdf',route=>route.fulfill({
     status:503,contentType:'application/json',body:JSON.stringify({detail:'报表暂不可用'})}),{times:1})

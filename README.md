@@ -2,6 +2,12 @@
 
 面向社区火情初期的住户通知、重点人员接应、有限资源处置与演练复盘。通过两个角色端，把场景准备、三维现场、人工决策、责任任务和结果证据连接起来。
 
+## 联合演练与专业复盘
+
+本机双击 `start.cmd`，进入 [智演安巷工作台](http://127.0.0.1:5173/)。[使用手册](docs/guides/联合演练使用手册.md) · [演练与验收记录](docs/reports/联合演练验收与修复记录.md) · [联合演练 PDF](docs/reports/联合演练样本/ZA-2330E3F892E187B3.pdf) · [实机录像](docs/reports/联合演练样本/E-replay.mp4)
+
+![联合演练第 34 秒的救护车与工作台](docs/reports/联合演练样本/E-workbench.png)
+
 ![小区三维漫游，消防车专属车位与环岛巡检](docs/images/blender-tour.jpg)
 
 [项目特色介绍（图文）](项目特色介绍.md) · [操作指南](使用指南.md) · [系统架构](docs/architecture/README.md) · [部署升级](docs/operations/deployment.md) · [当前交付与验证](docs/reports/current-release.md) · [文档导航](docs/README.md)
