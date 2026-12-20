@@ -132,8 +132,8 @@ def movement_graphic(run):
         return
     height = 73+len(arrived)*24
     yield ('rect', MIST, 0, 0, 516, height)
-    legend = [('派单前', '#9fbbb9'), ('派单至接上', BLUE), ('接上后或自主移动', TEAL), ('到场后待清点', GOLD)]
-    for x, (name, color) in zip((14, 107, 223, 379), legend):
+    legend = [('派单或通知前', '#9fbbb9'), ('派单至接上', BLUE), ('至抵达（含等待）', TEAL), ('到场后待清点', GOLD)]
+    for x, (name, color) in zip((14, 126, 232, 379), legend):
         yield ('rect', color, x, 10, 8, 8)
         yield ('text', INK, x+13, 18, 8.5, name)
     end = max(1, run.elapsed, *[p['arrived_seconds'] for p in arrived])
@@ -145,11 +145,13 @@ def movement_graphic(run):
     for i, p in enumerate(arrived):
         y = 35+24*i
         yield ('text', INK, 14, y+10, 9, str(p.get('label') or f'轨迹 {i+1}')[:8])
-        assigned, met = receipt(p, 'assignment'), p.get('meet_seconds')
+        assigned, met, notified = receipt(p, 'assignment'), p.get('meet_seconds'), receipt(p, 'notification')
         arrival, count = p['arrived_seconds'], receipt(p, 'rollcall')
         spans = [(0, arrival, 2)]
         if number(assigned) and number(met) and 0 <= assigned <= met <= arrival:
             spans = [(0, assigned, 0), (assigned, met, 1), (met, arrival, 2)]
+        elif number(notified) and 0 <= notified <= arrival:
+            spans = [(0, notified, 0), (notified, arrival, 2)]
         if number(count) and count >= arrival:
             spans.append((arrival, count, 3))
         for a, b, key in spans:

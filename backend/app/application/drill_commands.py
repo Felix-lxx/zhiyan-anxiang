@@ -16,6 +16,22 @@ from app.services.command_lock import serialized_command, timed_command
 from app.services.state_store import persist_snapshot
 
 
+def _receipt_summary(payload: LiveCommand, effects: list[DrillEvent]) -> str:
+    # A vehicle command first settles pending arrivals and other vehicles' work.
+    # Those events belong in the journal, but cannot describe the new instruction.
+    if payload.kind == 'vehicle.command':
+        action = payload.arguments.get('command')
+        expected = {'dispatch': 'vehicle.dispatched', 'replan': 'vehicle.replanned',
+                    'cancel': 'vehicle.cancelled', 'stop_action': 'vehicle.action_stopped',
+                    'load': 'vehicle.action_started', 'handover': 'vehicle.action_started',
+                    'spray': 'vehicle.action_started'}.get(action)
+        for event in reversed(effects):
+            if event.event_type == expected and event.payload.get('vehicle_id') == payload.arguments.get('vehicle_id'):
+                return event.message
+        return LABELS[payload.kind]
+    return effects[0].message if effects else LABELS[payload.kind]
+
+
 @dataclass(frozen=True)
 class CommandOrigin:
     kind: Literal['director', 'agent'] = 'director'
@@ -143,7 +159,7 @@ class DrillCommandApplication:
                 DrillEvent.drill_session_id == drill_id, DrillEvent.sequence > before['latest_event_sequence']
             ).order_by(DrillEvent.sequence)))
             receipt = runtime.append_event(session, drill, 'command.accepted', identity.username,
-                effects[0].message if effects else LABELS[payload.kind], {
+                _receipt_summary(payload, effects), {
                     **fingerprint, 'command_id': payload.command_id, 'origin': asdict(origin),
                     'event_ids': [e.id for e in effects], 'score_before': before['score_preview']['total_score'],
                     'score_after_acceptance': result['score_preview']['total_score'],

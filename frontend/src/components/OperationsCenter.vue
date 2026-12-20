@@ -460,7 +460,13 @@ async function seekReplay(at: number): Promise<void> {
   try {
     const value = await api.request<NonNullable<typeof replay.value>>(`${props.apiBaseUrl}/drills/${drillId}/replay?at_seconds=${replayAt.value}`, { headers: headers() })
     if (request === replayRequest && current.value?.id === drillId) replay.value = value
-  } catch (cause) { if (request === replayRequest) { error.value = cause instanceof Error ? cause.message : '回放加载失败，请重试'; replayPlaying.value = false } }
+  } catch (cause) {
+    if (request === replayRequest) {
+      replayAt.value = replay.value?.at_seconds ?? current.value?.elapsed_seconds ?? 0
+      error.value = cause instanceof Error ? cause.message : '回放加载失败，请重试'
+      replayPlaying.value = false
+    }
+  }
   finally { if (request === replayRequest) replayLoading.value = false }
 }
 function leaveReplay(): void { replayRequest++; replay.value = null; replayPlaying.value = false; replayLoading.value = false }

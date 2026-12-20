@@ -86,3 +86,30 @@ def test_incident_log_does_not_leave_a_last_page_for_two_short_records():
     pages = [p.extract_text() for p in PdfReader(BytesIO(result.getvalue())).pages]
     assert len(pages) == 3
     assert all(sum(f'#{n:03}' in body for body in pages) == 1 for n in range(1, 50))
+
+
+def test_timeline_balances_tail_for_short_and_long_entries():
+    from datetime import UTC, datetime
+    from reportlab.pdfgen.canvas import Canvas
+    from app.services.history_pdf import HistoryPDF, _register_font
+    from app.services.history_report import Entry, Report
+    _register_font()
+    out = BytesIO()
+    report = HistoryPDF(Canvas(out), Report('时刻复核', datetime.now(UTC), []))
+    report.page()
+    report.y = 500
+    events = [Entry(n, n, 'drill.started', '导演', '演练状态变更') for n in range(1, 29)]
+    report.timeline(SimpleNamespace(events=events))
+    report.c.save()
+    pages = [p.extract_text() for p in PdfReader(BytesIO(out.getvalue())).pages]
+    assert len(pages) == 3
+    assert min(p.count('演练状态变更') for p in pages) >= 6
+
+
+def test_arrival_chart_distinguishes_wait_before_household_contact_from_later_interval():
+    from app.services.review_graphics import movement_graphic
+    run = SimpleNamespace(elapsed=100, evacuation={'residents': [
+        {'notification': {'seconds': 20}, 'arrived_seconds': 75, 'rollcall': {'seconds': 90}}]})
+    spans = [shape for shape in movement_graphic(run) if shape[0] == 'rect' and shape[-1] == 12]
+    assert [round(s[-2] * 100/401) for s in spans] == [20, 55, 15]
+    assert len({s[1] for s in spans}) == 3

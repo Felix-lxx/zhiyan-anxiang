@@ -101,7 +101,8 @@ def review_sections(run):
     plans, comparison, basis, routes = plan_comparison(evacuation.get('plans', []))
     sections.append(section('AI 决策与方案修订', plans, fallback='截面内没有可供比较的冻结决策版本。'))
     if comparison:
-        basis.insert(0, '下表为候选预演。耗时和末次会合按秒计，暴露按人数计，排队和岗位占用按人秒计。横线表示缺少估计。')
+        basis.insert(0, '预演窗口内统计暴露人数与排队人秒。耗时、末次会合（秒）和岗位占用（人秒）另按路线与接应安排估算，'
+                     '可以超过预演窗口。横线表示缺少估计。')
     sections.append(section('多方案量化比较', basis, ['候选方案', '校验', '耗时', '暴露', '排队', '末次会合', '占岗'],
                             comparison, '无候选预测，不评价方案优劣。'))
     arrived = Counter(EXITS.get(p.get('assembly'), '其他集合点') for p in residents if p.get('arrived_seconds') is not None)

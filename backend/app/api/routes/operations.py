@@ -437,6 +437,14 @@ def settle_clock(session, drill):
     settle_patrol_at(session, drill, cut)
     drill.elapsed_seconds = cut
     drill.started_at = None
+    # The scheduler may not have reached this instant. Settle against the
+    # stopped clock so the event log, replay and score agree at a time cut.
+    if session.scalar(select(DrillEvent.id).where(
+        DrillEvent.drill_session_id == drill.id,
+        DrillEvent.event_type.in_(('vehicle.dispatched', 'vehicle.action_started'))
+    ).limit(1)):
+        reconcile_vehicle_services(session, drill)
+        record_vehicle_arrivals(session, drill)
     return cut
 
 

@@ -6,6 +6,7 @@ import { useSceneOverlayLayout } from '../composables/useSceneOverlayLayout'
 
 const sceneUtilities = useSceneOverlayLayout()
 import * as THREE from 'three'
+import { releaseLighting } from '../three/releaseLighting'
 import { ContactShading } from '../three/contactShading'
 import { courtyardGround, fitChargingShelter } from '../three/courtyardGround'
 import { residentialLayout, type Residence } from '../three/residentialLayout'
@@ -1806,7 +1807,13 @@ function onPointerUp(event: PointerEvent): void {
   updateEntities()
 }
 
-function flashNotice(message: string): void { interactionNotice.value = message; window.setTimeout(() => { if (interactionNotice.value === message) interactionNotice.value = '' }, 2600) }
+let noticeTimer: number | undefined
+let cueTimer: number | undefined
+function flashNotice(message: string): void {
+  clearTimeout(noticeTimer)
+  interactionNotice.value = message
+  noticeTimer = window.setTimeout(() => { interactionNotice.value = '' }, 2600)
+}
 function setTool(tool: typeof toolMode.value): void {
   emit('cancelAction')
   toolMode.value = tool
@@ -1865,7 +1872,7 @@ function dropEvent(event: DragEvent): void {
   const roadSelection = roadHit?.object.userData.selection
   const target = type === 'channel_blocked' ? roadSelection?.title ?? '' : selection?.title ?? ''
   const valid = type === 'channel_blocked' ? Boolean(roadSelection?.roadEdgeId) : type === 'hydrant_failure' ? /消火栓/.test(target) : /居民|人员|3 号楼/.test(target)
-  if (!valid) { interactionNotice.value = '投放位置不匹配：请拖到对应道路、消火栓或居民对象。'; window.setTimeout(() => { interactionNotice.value = '' }, 2600); return }
+  if (!valid) { flashNotice('投放位置不匹配，请拖到对应道路、消火栓或居民对象。'); return }
   if (type === 'channel_blocked' && roadSelection?.roadEdgeId) {
     selected.value = roadSelection
     emit('previewAction', { kind: 'road', edgeId: roadSelection.roadEdgeId })
@@ -1978,7 +1985,8 @@ watch(() => props.events?.[0]?.sequence, () => {
   const xy=event.payload?.target_xy_m??event.payload?.origin
   const target=xy?.length?worldPoint(xy[0]!,xy[1]!,xy[2]):event.payload?.x!==undefined&&event.payload?.y!==undefined?worldPoint(event.payload.x,event.payload.y):null
   if (target && !userOrbiting && viewMode.value==='director' && !props.compact && !indoorView.value && props.cameraEnabled !== false) { normalLens(); targetLookAt.copy(target); targetCameraPosition.copy(target).add(new THREE.Vector3(18, 24, 22)); renderDirty = true }
-  window.setTimeout(() => { if (directorCue.value === event.message) directorCue.value = '' }, 4200)
+  clearTimeout(cueTimer)
+  cueTimer = window.setTimeout(() => { directorCue.value = '' }, 4200)
 })
 onMounted(() => {
   motionPreference.addEventListener('change', updateMotionPreference)
@@ -1987,6 +1995,9 @@ onMounted(() => {
   catch { renderError.value = '当前浏览器无法初始化三维渲染，请检查硬件加速设置后重新进入演练中心。' }
 })
 onBeforeUnmount(() => {
+  clearTimeout(noticeTimer)
+  clearTimeout(cueTimer)
+  if (renderer && scene) releaseLighting(renderer, scene)
   patrolCoverage.dispose()
   patrolActors.clear();extraFires.length=0;placementPins.length=0
   clearPassageFocus()

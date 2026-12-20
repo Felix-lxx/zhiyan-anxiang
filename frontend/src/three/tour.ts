@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { releaseLighting } from './releaseLighting'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { loadBlenderAsset, releaseAsset, restoreTextures } from './blenderAssets'
@@ -455,6 +456,7 @@ export class Tour {
     this.abort.abort()
     cancelAnimationFrame(this.frame)
     this.observer.disconnect()
+    releaseLighting(this.renderer, this.outside, this.inside, this.studio)
     this.navigation.dispose()
     this.controls.dispose()
     this.truckRig?.dispose()
@@ -471,6 +473,7 @@ export class Tour {
     this.shading?.dispose()
     this.environment.dispose()
     this.renderer.dispose()
+    this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
   }
 }

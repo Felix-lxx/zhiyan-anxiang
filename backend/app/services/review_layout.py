@@ -151,7 +151,7 @@ def blocks(run):
     else:
         yield from part(11)
         yield from figure('抵达前的阶段与到场后等待', movement_graphic(run),
-                          '从开场起计。深色竖线为个人抵达时刻，条段为相邻节点间隔，含途中等待。最多展示最后抵达的八人。', series='arrival')
+                          '深色竖线标记抵达。绿色段从接上时刻起计，无接应分段时从通知确认起计，两者均缺则从开场计。包含等待，最多展示最后抵达的八人。', series='arrival')
         yield from part(12)
         yield from part(15)
         yield from figure('集合点抵达与清点进度', accumulation_graphic(run),

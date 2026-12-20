@@ -162,3 +162,53 @@ def test_live_walkers_clear_reserved_corridor_before_vehicle_moves(exercise):
         assert (controlled["x"], controlled["y"]) == (initial["x"], initial["y"])
     else:
         raise AssertionError("Vehicle was not released after pedestrians cleared")
+
+
+def test_clock_cut_records_arrival_and_finished_service_without_scheduler_tick(exercise):
+    """A pause or end can win the race against the next periodic engine tick."""
+    client, headers, _, root, _, _, clock, _, start = exercise
+    scene = start()['simulation']
+    truck = scene['vehicles'][0]
+    options = (plan_vehicle(scene['road_network'], truck, n['id']) for n in scene['road_network']['nodes']
+               if action_plan(scene['world'], scene, {**truck, 'x': n['x'], 'y': n['y']}, 'spray')['can_apply'])
+    route = next(plan for plan in options if plan['can_apply'])
+    sent = client.post(root + '/vehicles', headers=headers, json={
+        'vehicle_id': truck['id'], 'command': 'dispatch', 'target_node_id': route['target_node_id']})
+    assert sent.status_code == 200, sent.text
+    clock['t'] += route['planned_duration_seconds'] + 1
+    paused = client.patch(root + '/state', headers=headers, json={'action': 'pause'}).json()
+    assert sum(e['event_type'] == 'vehicle.arrived' for e in paused['events']) == 1
+    assert client.patch(root + '/state', headers=headers, json={'action': 'resume'}).is_success
+    response = client.post(root + '/commands', headers=headers, json={
+        'command_id': 'spray-cut-001', 'kind': 'vehicle.command',
+        'arguments': {'vehicle_id': truck['id'], 'command': 'spray'}})
+    assert response.is_success
+    clock['t'] = response.json()['simulation']['vehicles'][0]['service']['ends_at_seconds']
+    frozen = client.patch(root + '/state', headers=headers, json={'action': 'end'}).json()
+    assert frozen['simulation']['vehicles'][0]['service'] is None
+    assert sum(e['event_type'] == 'vehicle.action_completed' for e in frozen['events']) == 1
+    assert sum(e['event_type'] == 'vehicle.arrived' for e in frozen['events']) == 1
+    assert frozen['events'][0]['event_type'] == 'drill.ended'
+
+
+def test_service_receipt_selects_requested_action_even_when_arrival_is_settled_first(exercise):
+    client, headers, _, root, _, _, clock, _, start = exercise
+    scene = start()['simulation']
+    truck = scene['vehicles'][0]
+    plans = [plan_vehicle(scene['road_network'], truck, n['id']) for n in scene['road_network']['nodes']
+             if action_plan(scene['world'], scene, {**truck, 'x': n['x'], 'y': n['y']}, 'spray')['can_apply']]
+    route = next(plan for plan in plans if plan['can_apply'])
+    assert client.post(root + '/vehicles', headers=headers, json={
+        'vehicle_id': truck['id'], 'command': 'dispatch', 'target_node_id': route['target_node_id']}).is_success
+    clock['t'] += route['planned_duration_seconds'] + 1
+    response = client.post(root + '/commands', headers=headers, json={
+        'command_id': 'service-wins-001', 'kind': 'vehicle.command',
+        'arguments': {'vehicle_id': truck['id'], 'command': 'spray'}})
+    assert response.is_success
+    events = response.json()['events']
+    receipt = next(e for e in events if e['event_type'] == 'command.accepted')
+    action = next(e for e in events if e['event_type'] == 'vehicle.action_started')
+    arrived = next(e for e in events if e['event_type'] == 'vehicle.arrived')
+    assert arrived['sequence'] < action['sequence'] < receipt['sequence']
+    assert receipt['message'] == action['message']
+    assert response.json()['commands'][0]['status'] == 'executing'

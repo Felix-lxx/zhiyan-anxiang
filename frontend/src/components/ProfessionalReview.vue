@@ -50,7 +50,7 @@ const retryLabel = computed(() => result.value?.status === 'idle' ? '开始分�
 const jumpAt = computed(() => {
   const values = fact.value?.values
   if (!values) return
-  for (const key of ['首次秒', '接上秒', '抵达秒', '批准时刻秒', '清点完成秒', '原派单秒', '调派秒']) {
+  for (const key of ['核算时刻秒', '首次秒', '接上秒', '抵达秒', '批准时刻秒', '清点完成秒', '原派单秒', '调派秒']) {
     const n = values[key]
     if (typeof n === 'number' && n >= 0) return Math.ceil(n)
   }

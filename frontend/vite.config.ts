@@ -20,6 +20,8 @@ export default defineConfig({
           const path = id.replace(/\\/g, '/')
           if (path.includes('/three/examples/jsm/loaders/')) return 'three-asset-loaders'
           if (path.includes('/three/examples/jsm/controls/')) return 'three-controls'
+          // Keep the independently importable math/geometry module separate from WebGL.
+          if (path.endsWith('/three/build/three.core.js')) return 'three-core'
           if (path.includes('/node_modules/three/')) return 'three-engine'
           return undefined
         },

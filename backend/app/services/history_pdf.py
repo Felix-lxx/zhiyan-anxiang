@@ -169,8 +169,15 @@ class HistoryPDF:
             self.y += 26
 
     def timeline(self, run):
-        self.space(116)
-        self.heading('附录    完整事件时间轴')
+        label = '附录    完整事件时间轴'
+        entries = [wrap(f'{event.actor}  ·  {event.message}', WIDTH - 155, 10) for event in run.events]
+        heights = [max(34, 14 + 15 * len(lines)) for lines in entries]
+        # Start with room for at least three ordinary records. Keep the last two
+        # pages balanced when only a few entries would spill onto the final page.
+        self.space(29 + min(160, sum(heights[:3])))
+        self.heading(label)
+        capacity = BOTTOM - 98 - 29
+        remaining = sum(heights)
         if not run.events:
             self.paragraph('本场暂无已记录的事件。', color=MUTED)
         for index, event in enumerate(run.events):
@@ -179,16 +186,15 @@ class HistoryPDF:
             if event.kind in ('indoor.detector_alarm', 'robot.alarm_confirmed'):
                 kind = '火情告警'
             accent = AMBER if family == 'inject' or event.kind == 'task.overdue' else TEAL
-            rows = wrap(f'{event.actor}  ·  {event.message}', WIDTH - 155, 10)
+            rows = entries[index]
             # Keep ordinary entries together and repeat time and sequence
             # when unusually long user evidence spans more than one page.
-            need = max(34, 14 + 15 * len(rows))
-            if index == len(run.events)-2:
-                last = run.events[-1]
-                need += max(34, 14 + 15 * len(wrap(f'{last.actor}  ·  {last.message}', WIDTH - 155, 10)))
-            if self.y + need > BOTTOM:
+            need = heights[index]
+            room = BOTTOM - self.y
+            if index and (need > room or room < remaining <= capacity / 2):
                 self.page(continued=True)
-                self.heading('附录    完整事件时间轴')
+                self.heading(label)
+            remaining -= need
             while rows:
                 count = int((BOTTOM - self.y - 14) // 15)
                 batch, rows = rows[:count], rows[count:]
