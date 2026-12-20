@@ -46,7 +46,8 @@ def scene_context(world, ended):
 def attach_evidence(session, runs):
     """Permit a live history export to see only the individual hazards already disclosed."""
     kinds = (*OUTCOMES, *VEHICLE, 'drill.created', 'drill.ended', 'patrol.sampled', 'inject.channel_blocked',
-             'road.reopened', 'robot.dispatched', 'robot.patrol_resumed', 'robot.replanned', 'robot.cancelled')
+             'road.reopened', 'robot.dispatched', 'robot.patrol_resumed', 'robot.replanned', 'robot.cancelled',
+             'robot.target_assigned', 'robot.task_cancelled')
     columns = (DrillEvent.drill_session_id, DrillEvent.id, DrillEvent.sequence, DrillEvent.elapsed_seconds,
                DrillEvent.event_type, DrillEvent.payload)
     events = select(*columns).where(DrillEvent.drill_session_id.in_(runs), DrillEvent.event_type.in_(kinds))

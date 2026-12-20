@@ -130,12 +130,27 @@ def planning_context(proposal):
     }
 
 
-def recommend(proposal, use_model, *, evaluate_schedule=None, search_task_knowledge=None):
+def recommend(proposal, use_model, *, evaluate_schedule=None, search_task_knowledge=None, deep_comparison=False):
     proposal = deepcopy(proposal)
     report = deepcopy(proposal['planning'])
     if not use_model:
         return report
     settings = get_settings()
+    if deep_comparison:
+        from app.services.agent_deep_review import compare
+        if not provider_status(settings).get('models', {}).get('deep'):
+            report['notice'] = '深度模型未配置，保留领域仿真推荐。'
+            return report
+        if not _slots.acquire(blocking=False):
+            report['notice'] = '深度模型正在比较其他场次，保留领域仿真推荐。'
+            return report
+        try:
+            return compare(proposal, report, settings)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+            report['notice'] = '深度模型未返回可核验的比较，保留领域仿真推荐。'
+            return report
+        finally:
+            _slots.release()
     if settings.decision_intent_url:
         return local_recommend(proposal, report, settings)
     if not provider_status(settings)['configured']:

@@ -163,3 +163,49 @@ def test_model_must_inspect_its_own_candidate_contract_and_cannot_read_a_foreign
     assert result['mode'] == 'model_tools'
     assert sum(step['status'] == 'rejected' for step in result['trace']) == 2
     assert result['trace'][-2]['tool'] == 'inspect_candidate'
+
+
+def test_deep_comparison_is_opt_in_anonymous_and_cannot_approve(monkeypatch):
+    import json
+    from app.services import agent_tool_planning as tools
+    from app.services.scene_assistant import ModelAnswer
+    from app.core.config import get_settings
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, 'decision_intent_url', 'http://127.0.0.1:18093')
+    monkeypatch.setattr(cfg, 'assistant_deep_model', 'deep-decision')
+    monkeypatch.setattr(tools, 'provider_status', lambda _: {'configured': True, 'models': {'deep': 'deep-decision'}})
+    p = proposal()
+    p['candidates'][0].update(title='第一案', forecast_seconds=90,
+                              metrics={'estimated_duration_s': 501, 'arrived': 1, 'private_name': 'secret'})
+    p['candidates'].extend([dict(id='candidate-3', title='第三案', can_apply=True, draft_validation={'valid': False},
+                                metrics={'estimated_duration_s': 30})])
+    seen = []
+
+    def generate(settings, messages):
+        data = json.loads(messages[-1]['content'])
+        assert len(data['candidates']) == 1 and data['candidates']['A']['预计历时秒'] == 501
+        assert not any(v in str(data) for v in ['secret', '一号楼', '已发布资料', 'candidate-', '目标原文'])
+        seen.append(data)
+        return ModelAnswer(json.dumps({'option': 'A', 'analysis': '预计历时501秒，观察窗口不能代替全程评估。'}),
+                           'deep-decision')
+    monkeypatch.setattr('app.services.review_model.generate_deep', generate)
+    assert recommend(p, False)['mode'] == 'deterministic' and not seen
+    result = recommend(p, True, deep_comparison=True)
+    assert result['mode'] == 'deep_comparison' and result['model_receipt']['model'] == 'deep-decision'
+    assert result['recommended_candidate_id'] == 'candidate-1' and '501' in result['explanation']
+    assert p['planning']['mode'] == 'deterministic' and len(seen) == 1
+
+
+def test_deep_comparison_rejects_invented_values_and_foreign_choices(monkeypatch):
+    import json
+    from app.services import agent_tool_planning as tools
+    from app.services.scene_assistant import ModelAnswer
+    monkeypatch.setattr(tools, 'provider_status', lambda _: {'configured': True, 'models': {'deep': 'deep'}})
+    p = proposal()
+    p['candidates'][0].update(title='第一案', metrics={'estimated_duration_s': 501})
+    for choice, answer in [('B', '只推荐这个方案'), ('A', '预计投入99999人'), ('A', '<script>test</script>')]:
+        monkeypatch.setattr('app.services.review_model.generate_deep', lambda *args:
+                            ModelAnswer(json.dumps({'option': choice, 'analysis': answer}), 'deep'))
+        result = recommend(p, True, deep_comparison=True)
+        assert result['mode'] == 'deterministic' and 'model_receipt' not in result
+        assert '99999' not in str(result)

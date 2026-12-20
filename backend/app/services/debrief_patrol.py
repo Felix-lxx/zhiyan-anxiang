@@ -29,7 +29,7 @@ def diagnoses(survey, context):
                 continue
             observations[reading.get('hazard_id', 'hazard-1')].append((sample, reading))
     names = {obj['id']: obj['name'] for obj in context.get('buildings', []) if obj.get('id')}
-    findings, roots, actions, targets = [], [], [], []
+    findings = []
     for hid, pairs in observations.items():
         label = hid.replace('hazard-', '隐患 ')
         cases = [e for e in survey.get('outcomes', []) if e['hazard_id'] == hid]
@@ -50,9 +50,7 @@ def diagnoses(survey, context):
                 findings.append(f"从确认到人工核验处置用了 {delay} 秒（事件 #{resolved['sequence']}）。")
             if ignition:
                 delay = ignition['seconds'] - detected['seconds']
-                roots.append(f"{label}已被发现，但 {delay} 秒内未完成核验处置，随后起火。")
-                actions.append('给核验岗位指定替补，分别记录接单和处置完成时刻。')
-                targets.append(f'{label}在确认后少于 {delay} 秒完成核验处置，另核对处置回执。')
+                findings.append(f"{label}已被发现，但 {delay} 秒内未完成核验处置，随后起火。")
             continue
         if not ignition:
             findings.append(f'{label}在本截面尚无确认或起火事件，暂不归类为漏检。')
@@ -76,19 +74,8 @@ def diagnoses(survey, context):
         required = survey['settings'].get('required_hits')
         best = max((r.get('consecutive_hits', 0) for s, r in before), default=0)
         if required is not None:
-            roots.append(f'{label}单车最长连续命中 {best} 次，未达到 {required} 次的确认条件。')
-            targets.append(f"{label}在第 {ignition['seconds']} 秒前由同一辆车连续命中至少 {required} 次，并在处置时限内核验。")
-        if blocked:
-            actions.append('对遮挡路段从另一侧道路复测，保持量程、视场和采样周期不变，比较可见采样次数。')
-        elif reasons['out_of_view']:
-            actions.append('在原路线增加反向巡查，记录进入视场的持续时间与连续命中数。')
-        elif reasons['signal_missing'] or reasons['latent']:
-            actions.append('对照信号缺失和潜伏时段调整复访间隔，核查信号恢复后是否仍有完整的识别窗口。')
-        elif reasons['out_of_range']:
-            actions.append('以未覆盖道路为依据调整巡检起点或路线，复测最近观测距离。保留原传感器量程。')
-        elif reasons['hit']:
-            actions.append('单独降低巡检车速度复测，在同一探测范围内比较有效采样数与全区覆盖率。')
-    return findings, roots, actions, targets
+            findings.append(f'{label}单车最长连续命中 {best} 次，未达到 {required} 次的确认条件。')
+    return findings
 
 
 def coverage(survey):

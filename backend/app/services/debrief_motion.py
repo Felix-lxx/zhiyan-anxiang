@@ -28,8 +28,8 @@ def escort_intervals(person):
     return [diff(a, b) for a, b in zip(times, times[1:])]
 
 
-def review_escorts(residents, goals):
-    rows, notes, waits = [], [], []
+def review_escorts(residents):
+    rows, notes = [], []
     for person in residents:
         if not person.get('needs_assistance') and not person.get('assignment'):
             continue
@@ -45,16 +45,12 @@ def review_escorts(residents, goals):
         assigned_to_meeting = diff(times[0], times[3])
         meeting_to_arrival = diff(times[3], times[5])
         if assigned_to_meeting is not None:
-            waits.append(assigned_to_meeting)
             total = f'，会合至到场 {meeting_to_arrival:g} 秒' if meeting_to_arrival is not None else ''
             known = [(value, label) for value, label in zip(durations, INTERVALS) if value is not None]
             bottleneck = f'。已记录的最长阶段为{max(known)[1]}，耗时 {max(known)[0]:g} 秒' if known else ''
             notes.append(f'{name}从下达到会合 {assigned_to_meeting:g} 秒{total}{bottleneck}。')
         elif times[0] is not None:
-            goals['roots'].append(f'{name}有接应指令，截面内尚未形成会合记录。')
-    if waits and max(waits) > 0:
-        goals['actions'].append('保持路况、种子和人员设置不变，调整值守员起点后复测。核对其他任务缺口和累计暴露。')
-        goals['targets'].append(f'最慢一组下达至会合用时低于本场 {max(waits):g} 秒，同时检查其余岗位缺口是否增加。')
+            notes.append(f'{name}有接应指令，截面内尚未形成会合记录。')
     if rows:
         notes.append('下表列出各段耗时（秒）。到达接应位置和会合可发生于同一仿真步。缺少任一端记录时以横线标记。')
     return notes, rows

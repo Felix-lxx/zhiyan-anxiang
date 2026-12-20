@@ -42,6 +42,7 @@ class Run:
     patrol: dict | None = None
     evacuation: dict | None = None
     context: dict = field(default_factory=dict)
+    analysis: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -53,6 +54,8 @@ class Report:
     def fingerprint(self):
         runs = [asdict(run) for run in self.runs]
         for run in runs:
+            # Model revisions annotate the evidence. They never redefine it.
+            run.pop('analysis', None)
             if run['evacuation'] is None:
                 run.pop('evacuation')
         basis = {'version': 1, 'community': self.community, 'runs': runs}
@@ -64,7 +67,7 @@ class Report:
         return 'ZA-' + self.fingerprint()[:16].upper()
 
 
-def read_history_report(session, community_id, username, ids):
+def read_history_report(session, community_id, username, ids, *, include_analysis=True):
     # Capture a high-water mark with the score/status. An active session may
     # receive more commands while the second query is running.
     last_sequence = select(func.max(DrillEvent.sequence)).where(
@@ -125,6 +128,9 @@ def read_history_report(session, community_id, username, ids):
         run.events.append(Entry(row.elapsed_seconds, row.sequence, row.event_type, actor, message))
     from app.services.report_evidence import attach_evidence
     attach_evidence(session, runs)
+    if include_analysis:
+        from app.services.review_jobs import attach_reviews
+        attach_reviews(session, runs)
     return Report(rows[0][2], now, [runs[key] for key in ids])
 
 
@@ -200,9 +206,12 @@ def progression(run):
         yield {'ready': '本场尚未启动。', 'paused': '演练已暂停。', 'running': '演练仍在进行。'}.get(run.status, '') + '仅展示导出时已有的记录，暂无最终评分。'
     elif run.score is None:
         yield '本场已结束，未找到最终评分。'
+    from app.services.review_facts import patrol_only
     results = [f'{name} {run.summary[key]} 人' for key, name in (
         ('evacuated', '到达集合点'), ('counted', '已核验'), ('smoke_exposed', '烟气暴露'),
         ('missing', '失联')) if run.summary.get(key) is not None]
+    if patrol_only(run):
+        results = ['演练止于巡检防控阶段，未触发疏散或清点']
     if 'completed' in run.tasks and 'total' in run.tasks:
         results.append(f"完成任务 {run.tasks['completed']}/{run.tasks['total']} 项")
     if results:

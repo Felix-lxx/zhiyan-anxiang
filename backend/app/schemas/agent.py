@@ -26,6 +26,7 @@ class GoalCreate(BaseModel):
     priority_assist: bool = True
     robot_broadcast: bool = False
     use_model: bool = False
+    deep_comparison: bool = False
     floors: list[int] = Field(default_factory=list, max_length=30)
     objective: Literal['balanced', 'low_exposure', 'fast_arrival'] = 'balanced'
     forbidden_edge_ids: list[str] = Field(default_factory=list, max_length=64)
@@ -53,6 +54,8 @@ class GoalCreate(BaseModel):
 
     @model_validator(mode='after')
     def bind_review(self):
+        if self.deep_comparison and not self.use_model:
+            raise ValueError('需启用模型才能比较匿名候选。')
         if self.reviewed_interpretation and not self.goal_review_fingerprint:
             raise ValueError('模型解析结果须与目标确认单一起提交。')
         return self
@@ -63,12 +66,15 @@ class PlanAction(BaseModel):
     candidate_id: str | None = Field(default=None, max_length=40)
     action: Literal["approve", "stop", "replan", "review"]
     use_model: bool = False
+    deep_comparison: bool = False
     semantic_retrieval: bool = False
     objective: Literal['balanced', 'low_exposure', 'fast_arrival'] | None = None
     forbidden_exits: list[Literal['north', 'south']] | None = Field(default=None, max_length=2)
 
     @model_validator(mode='after')
     def revision_only(self):
+        if self.deep_comparison and not self.use_model:
+            raise ValueError('需启用模型才能比较匿名候选。')
         if self.action != 'replan' and (self.use_model or self.semantic_retrieval or self.objective is not None or self.forbidden_exits is not None):
             raise ValueError('修订约束和模型授权仅能用于重新比较，不能随批准请求修改方案。')
         if self.forbidden_exits is not None and len(set(self.forbidden_exits)) == 2:

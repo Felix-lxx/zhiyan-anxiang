@@ -18,6 +18,10 @@ class StreamCancelled(Exception):
 
 def stream_model(settings, question, history, context, emit, cancelled, *, answer_mode='standard'):
     path, headers, body = model_request(settings, question, history, context, stream=True, answer_mode=answer_mode)
+    return stream_request(settings, path, headers, body, emit, cancelled, answer_mode=answer_mode)
+
+
+def stream_request(settings, path, headers, body, emit, cancelled, *, answer_mode='standard'):
     headers['Accept-Encoding'] = 'identity'
     if settings.assistant_provider != 'ollama':
         headers['Accept'] = 'text/event-stream'

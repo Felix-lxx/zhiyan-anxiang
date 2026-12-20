@@ -65,6 +65,10 @@ def run_schema_migrations(engine: Engine) -> None:
                 kind = 'TIMESTAMP WITH TIME ZONE' if connection.dialect.name == 'postgresql' else 'TIMESTAMP'
                 connection.execute(text('ALTER TABLE auth_sessions ADD COLUMN previous_refresh_until ' + kind))
             mark_applied(connection, '20261110_refresh_retry')
+        if '20261220_professional_review' not in applied and inspect(connection).has_table('drill_sessions'):
+            from app.models.operations import ProfessionalReview
+            ProfessionalReview.__table__.create(bind=connection, checkfirst=True)
+            mark_applied(connection, '20261220_professional_review')
         if '20261102_knowledge_validity' not in applied and inspect(connection).has_table('knowledge_versions'):
             columns = {c['name'] for c in inspect(connection).get_columns('knowledge_versions')}
             if 'valid_until' not in columns:

@@ -12,12 +12,11 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from app.core.config import get_settings
-from app.services.history_charts import plot_groups
+from app.services.review_layout import blocks
 from app.services.history_report import Report, Run, clock
-from app.services.debrief import review_sections
 from app.services.debrief_patrol import SAMPLE_HEADERS, samples_for_table
-from app.services.history_graphics import diagrams, draw_diagram
-from app.services.report_columns import widths
+from app.services.history_graphics import draw_diagram
+from app.services.report_columns import numeric_column, widths
 
 
 W, H = A4
@@ -32,18 +31,22 @@ FONT = 'DrillChinese'
 _font_lock = Lock()
 
 
+def font_path():
+    paths = [get_settings().report_font_path, 'C:/Windows/Fonts/msyh.ttc',
+             '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
+             '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
+             '/System/Library/Fonts/STHeiti Light.ttc']
+    path = next((p for p in paths if p and Path(p).is_file()), None)
+    if not path:
+        raise FileNotFoundError('Set REPORT_FONT_PATH to a Chinese TrueType font')
+    return path
+
+
 def _register_font():
     with _font_lock:
         if FONT in pdfmetrics.getRegisteredFontNames():
             return
-        paths = [get_settings().report_font_path, 'C:/Windows/Fonts/msyh.ttc',
-                 '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
-                 '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
-                 '/System/Library/Fonts/STHeiti Light.ttc']
-        path = next((p for p in paths if p and Path(p).is_file()), None)
-        if not path:
-            raise FileNotFoundError('Set REPORT_FONT_PATH to a Chinese TrueType font')
-        pdfmetrics.registerFont(TTFont(FONT, path))
+        pdfmetrics.registerFont(TTFont(FONT, font_path()))
 
 
 def stamp(value):
@@ -84,7 +87,7 @@ class HistoryPDF:
         if self.y:
             self.c.showPage()
         self.rect(LEFT, 28, 4, 14, GREEN)
-        self.text(LEFT + 11, 27, '智演安巷    /    演练分析报表', 11, TEAL)
+        self.text(LEFT + 11, 27, '智演安巷    /    演练复盘报告', 11, TEAL)
         self.text(RIGHT, 29, short('项目    ' + self.report.community, 330, 9), 9, MUTED, True)
         self.rect(LEFT, 53, WIDTH, .7, LINE)
         self.rect(LEFT, H - 43, WIDTH, .7, LINE)
@@ -101,7 +104,9 @@ class HistoryPDF:
             self.page(continued=True)
 
     def paragraph(self, value, size=10, color=INK):
-        for line in wrap(value, WIDTH - 4, size):
+        lines = wrap(value, WIDTH - 4, size)
+        self.space(min(2, len(lines)) * (size+6))
+        for line in lines:
             self.space(size + 6)
             self.text(LEFT, self.y, line, size, color)
             self.y += size + 6
@@ -115,14 +120,14 @@ class HistoryPDF:
 
     def metrics(self, items):
         cell = WIDTH / len(items)
-        self.rect(LEFT, self.y, WIDTH, 62, TEAL, 6)
+        self.rect(LEFT, self.y, WIDTH, 55, TEAL, 6)
         for i, (label, value) in enumerate(items):
             x = LEFT + i * cell
             if i:
-                self.rect(x, self.y + 13, .6, 36, '#679b90')
+                self.rect(x, self.y + 10, .6, 35, '#679b90')
             self.text(x + 14, self.y + 9, label, 9, '#c4e6dc')
             self.text(x + 14, self.y + 25, value, 16, '#ffffff')
-        self.y += 77
+        self.y += 65
 
     def bar(self, x, y, width, value, maximum):
         self.rect(x, y, width, 6, LINE, 3)
@@ -164,10 +169,11 @@ class HistoryPDF:
             self.y += 26
 
     def timeline(self, run):
+        self.space(116)
         self.heading('附录    完整事件时间轴')
         if not run.events:
             self.paragraph('本场暂无已记录的事件。', color=MUTED)
-        for event in run.events:
+        for index, event in enumerate(run.events):
             family = event.kind.partition('.')[0]
             kind = KINDS.get(family, '现场')
             if event.kind in ('indoor.detector_alarm', 'robot.alarm_confirmed'):
@@ -176,18 +182,22 @@ class HistoryPDF:
             rows = wrap(f'{event.actor}  ·  {event.message}', WIDTH - 155, 10)
             # Keep ordinary entries together and repeat time and sequence
             # when unusually long user evidence spans more than one page.
-            if self.y + max(39, 14 + 15 * len(rows)) > BOTTOM:
+            need = max(34, 14 + 15 * len(rows))
+            if index == len(run.events)-2:
+                last = run.events[-1]
+                need += max(34, 14 + 15 * len(wrap(f'{last.actor}  ·  {last.message}', WIDTH - 155, 10)))
+            if self.y + need > BOTTOM:
                 self.page(continued=True)
                 self.heading('附录    完整事件时间轴')
             while rows:
                 count = int((BOTTOM - self.y - 14) // 15)
                 batch, rows = rows[:count], rows[count:]
-                height = max(39, 14 + 15 * len(batch))
+                height = max(34, 14 + 15 * len(batch))
                 y = self.y
                 self.rect(LEFT + 64, y, 1, height, LINE)
                 self.rect(LEFT + 61, y + 12, 7, 7, accent, 3.5)
                 self.text(LEFT, y + 6, clock(event.seconds), 10, TEAL)
-                self.text(LEFT, y + 21, f'#{event.sequence:03}', 8, MUTED)
+                self.text(LEFT, y + 19, f'#{event.sequence:03}', 8, MUTED)
                 self.rect(LEFT + 78, y + 6, 56, 19, PALE if accent == TEAL else '#faede5', 4)
                 self.text(LEFT + 84, y + 9, kind, 9, accent)
                 for j, line in enumerate(batch):
@@ -201,78 +211,99 @@ class HistoryPDF:
 
     def table(self, columns, rows, label):
         widths_pt = [WIDTH * n / 100 for n in widths(columns)]
-        size = 9
-        line = 13.5
+        size, line = 9, 13.5
+        numeric = [numeric_column(name) for name in columns]
 
         def lines(row):
-            return [wrap(item, width-12, size) for item, width in zip(row, widths_pt)]
+            return [wrap(str(item), width-12, size) or [''] for item, width in zip(row, widths_pt)]
 
-        def band(values, fill, color):
-            height = max(map(len, values))*line + 8
-            self.rect(LEFT, self.y, WIDTH, height, fill)
+        def band(values, color):
             start = LEFT
             for i, cell in enumerate(values):
+                x = start + (widths_pt[i]-6 if numeric[i] else 6)
                 for n, value in enumerate(cell):
-                    self.text(start+6, self.y+3+line*n, value, size, color)
+                    self.text(x, self.y+3+line*n, value, size, color, numeric[i])
                 start += widths_pt[i]
-            self.y += height
-            return height
+            self.y += max(map(len, values))*line + 8
 
         head = lines(columns)
         header_height = max(map(len, head))*line + 8
         started = False
-        for index, row in enumerate(rows):
+
+        def top(continued):
+            if continued:
+                self.rect(LEFT, self.y, WIDTH, 1.1, INK)
+                self.page(continued=True)
+            caption = label + ('（续）' if continued else '')
+            self.text(LEFT, self.y, caption, 10, TEAL)
+            self.y += 19
+            self.rect(LEFT, self.y, WIDTH, 1.1, INK)
+            band(head, INK)
+            self.rect(LEFT, self.y, WIDTH, .5, INK)
+
+        for row in rows:
             cells = lines(row)
             height = max(map(len, cells))*line + 8
             if not started:
-                self.space(header_height + min(100, height))
-                band(head, PALE, TEAL)
+                self.space(21+header_height+min(360, height))
+                top(False)
                 started = True
-            if self.y + min(height, 310) > BOTTOM:
-                self.page(continued=True)
-                self.heading(label + '（续）')
-                band(head, PALE, TEAL)
+            elif self.y + min(height, 360) + 2 > BOTTOM:
+                top(True)
             while any(cells):
-                capacity = int((BOTTOM - self.y - 8) // line)
+                capacity = int((BOTTOM-self.y-10)//line)
                 if capacity <= 0:
-                    self.page(continued=True)
-                    self.heading(label + '（续）')
-                    band(head, PALE, TEAL)
+                    top(True)
                     continue
-                band([cell[:capacity] for cell in cells], '#f6faf9' if index % 2 else '#ffffff', INK)
+                band([cell[:capacity] for cell in cells], INK)
                 cells = [cell[capacity:] for cell in cells]
-            self.rect(LEFT, self.y, WIDTH, .4, LINE)
         if started:
-            self.y += 11
+            self.rect(LEFT, self.y, WIDTH, 1.1, INK)
+            self.y += 16
 
     def review(self, run):
-        for index, part in enumerate(review_sections(run), 1):
-            title = f"{index:02}    {part['title']}"
-            graphic = diagrams(run, index)
-            if graphic:
-                self.space(95 + graphic[0][-1])
-            elif part['rows']:
-                self.space(110)
-            self.heading(title)
-            for text in part['paragraphs']:
-                self.paragraph(text)
-            if part['rows']:
-                self.table(part['columns'], part['rows'], part['title'])
-            draw_diagram(self, graphic, LEFT, H)
-            if index == 6 and run.patrol:
-                plots = list(plot_groups(run.patrol))
-                for start in range(0, len(plots), 2):
-                    self.space(160)
-                    pair = plots[start:start+2]
+        for item in blocks(run):
+            kind, title = item.kind, item.text
+            if kind == 'table':
+                self.table(*item.data, title)
+            elif kind in ('flow', 'figure'):
+                graphic, caption = item.data
+                self.space(graphic[0][-1]+60)
+                draw_diagram(self, graphic, LEFT, H)
+                self.paragraph(title, 10, TEAL)
+                self.paragraph(caption, 8.5, MUTED)
+                self.y += 6
+            elif kind == 'plots':
+                for start in range(0, len(item.data), 2):
+                    self.space(187)
+                    pair = item.data[start:start+2]
                     width = (WIDTH - 10) / 2 if len(pair) == 2 else WIDTH
                     for offset, (key, chart) in enumerate(pair):
                         self.patrol_plot(chart, key, LEFT + (width+10)*offset, width)
                     self.y += 158
-            self.y += 7
+                    self.paragraph(title + ('（续）' if start else ''), 10, TEAL)
+            elif kind == 'chapter':
+                self.space(151)
+                self.y += 8
+                self.rect(LEFT, self.y, WIDTH, 1, TEAL)
+                self.y += 9
+                self.paragraph(title, 15, TEAL)
+            elif kind in ('finding', 'decision', 'subhead', 'headline'):
+                self.space(80)
+                self.y += 5
+                self.paragraph(title, 16 if kind == 'headline' else 11.5, TEAL if kind != 'headline' else INK)
+            elif kind == 'meta' and len(wrap(title, WIDTH - 120, 9)) == 1:
+                self.text(RIGHT, self.y - 21, title, 9, MUTED, True)
+            elif kind in ('meta', 'refs', 'note', 'eyebrow', 'limits'):
+                if kind == 'eyebrow':
+                    self.space(105)
+                self.paragraph(('适用边界　' if kind == 'limits' else '') + title, 9, MUTED)
+            elif kind == 'check':
+                self.paragraph('复验　' + title, 10, INK)
+            else:
+                self.paragraph(title, 11 if kind == 'lead' else 10)
         if run.patrol and run.patrol['samples']:
-            self.space(105)
-            self.heading('附录    逐车采样明细')
-            self.table(SAMPLE_HEADERS, samples_for_table(run.patrol), '逐车采样明细')
+            self.table(SAMPLE_HEADERS, samples_for_table(run.patrol), '附录    逐车采样明细')
 
     def patrol_plot(self, data, key, panel_x, panel_width):
         distance = key == 'distance'
@@ -358,7 +389,7 @@ class HistoryPDF:
         self.paragraph(f'场景    {run.scene}', color=MUTED)
         end = f'      结束于 {stamp(run.ended)}' if run.ended else ''
         self.paragraph(f'创建于 {stamp(run.created)}{end}      演练倍率 {run.time_scale:g} 倍', size=9, color=MUTED)
-        self.y += 7
+        self.y += 4
         population = run.summary.get('total', run.population)
         self.metrics([('演练时长', clock(run.elapsed)), ('居民人数', population if population is not None else '未记录'),
                       ('事件总数', len(run.events)), ('最终得分', run.score if run.score is not None else '未评分')])

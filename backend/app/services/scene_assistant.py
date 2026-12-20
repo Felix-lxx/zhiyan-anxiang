@@ -45,7 +45,7 @@ def provider_status(settings: Settings) -> dict:
     configured = bool(models)
     return {"provider": settings.assistant_provider, "configured": configured,
             "model": models.get('standard'), 'models': models,
-            "notice": "模型仅在勾选授权并发送问题后调用。" if configured else "尚未配置大模型；当前可使用离线场景解读。"}
+            "notice": "对话发送前需勾选授权。演练结束后，复盘将另行调用深度模型分析匿名统计。" if configured else "尚未配置大模型；当前可使用离线场景解读。"}
 
 
 def build_context(data: dict, scene_name: str, historical: bool, question: str = "", selection: dict | None = None) -> dict:
@@ -283,6 +283,11 @@ def model_request(settings: Settings, question: str, history: list[dict], contex
 def call_model(settings: Settings, question: str, history: list[dict], context: dict, *,
                answer_mode: AnswerMode = 'standard', timeout: float | None = None) -> ModelAnswer:
     path, headers, body = model_request(settings, question, history, context, answer_mode=answer_mode)
+    return send_model_request(settings, path, headers, body, timeout=timeout)
+
+
+def send_model_request(settings: Settings, path: str, headers: dict, body: dict, *,
+                       timeout: float | None = None) -> ModelAnswer:
     with httpx.Client(timeout=timeout or settings.assistant_timeout_seconds, follow_redirects=False) as client:
         with client.stream("POST", settings.assistant_base_url.rstrip("/") + path, headers=headers, json=body) as response:
             response.raise_for_status()

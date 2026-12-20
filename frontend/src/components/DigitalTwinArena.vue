@@ -157,6 +157,7 @@ let renderer: THREE.WebGLRenderer
 let controls: OrbitControls
 let animationFrame = 0
 let resizeObserver: ResizeObserver
+let drawable = false
 let robotGroup: THREE.Group
 let routeLine: THREE.Line | null = null
 let fireLight: THREE.PointLight
@@ -676,7 +677,16 @@ function buildScene(): void {
 
 function resize(): void {
   if (!host.value || !renderer || !camera) return
-  const { clientWidth, clientHeight } = host.value; renderer.setSize(clientWidth, clientHeight, false); camera.aspect = clientWidth / Math.max(1, clientHeight); camera.updateProjectionMatrix(); renderDirty = true
+  const { clientWidth, clientHeight } = host.value
+  // A replay can mount while the workspace transition still hides its grid.
+  // Keep the last valid drawing buffer until ResizeObserver reports a usable size.
+  const ratio = renderer.getPixelRatio()
+  drawable = clientWidth * ratio >= 1 && clientHeight * ratio >= 1
+  if (!drawable) return
+  renderer.setSize(clientWidth, clientHeight, false)
+  camera.aspect = clientWidth / clientHeight
+  camera.updateProjectionMatrix()
+  renderDirty = true
   if (props.fireSourceSelection?.enabled && !props.simulation?.environment.indoor) frameFireSources()
   else if (indoorView.value && viewMode.value === 'director' && visibleIndoorFloor.value && !userOrbiting) {
     if(roomInspection.value&&inspectionZoneId.value)focusIndoorZone(inspectionZoneId.value);else focusIndoorFloor(visibleIndoorFloor.value, visibleIndoorBuilding.value)
@@ -1192,7 +1202,7 @@ function animate(time = 0): void {
   const frameInterval = quality.value === 'low' ? 1000 / 24 : quality.value === 'medium' ? 1000 / 30 : 0
   if (time - lastFrameTime < frameInterval && !renderDirty) return
   const delta = Math.min(.05, Math.max(0, (time-lastFrameTime)/1000)); lastFrameTime=time
-  if (!pageVisible) return
+  if (!pageVisible || !drawable) return
   // Reduced motion removes decorative pulses and camera easing, not the drill's
   // essential spatial feedback. Positions still stop at the server's last sample.
   const activelyAnimating = props.status === 'running'

@@ -40,7 +40,10 @@ def create_lifespan(settings: Settings):
         from app.services.agent_workflow import serve as serve_agent
         from app.services.engine_scheduler import serve as serve_engine
 
+        from app.services.review_jobs import serve as serve_review
+
         workers = [
+            asyncio.create_task(serve_review(), name="professional-review"),
             asyncio.create_task(serve_engine(), name="drill-engine-scheduler"),
             asyncio.create_task(serve_agent(), name="agent-workflow-supervisor"),
         ]

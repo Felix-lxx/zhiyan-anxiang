@@ -183,3 +183,26 @@ class SpeechRecord(Base):
     first_frame_ms: Mapped[int | None] = mapped_column(Integer)
     total_ms: Mapped[int] = mapped_column(Integer)
     source_sequence: Mapped[int | None] = mapped_column(Integer)
+
+
+class ProfessionalReview(Base):
+    """Versioned analysis, kept separate from immutable exercise events and scores."""
+
+    __tablename__ = "professional_reviews"
+    __table_args__ = (
+        UniqueConstraint('drill_session_id', 'revision', name='uq_review_drill_revision'),
+        Index('ix_review_pending', 'status', 'created_at'),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    drill_session_id: Mapped[str] = mapped_column(ForeignKey("drill_sessions.id", ondelete="CASCADE"), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    model: Mapped[str | None] = mapped_column(String(128))
+    source_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    basis_sha256: Mapped[str | None] = mapped_column(String(64))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    lease_id: Mapped[str | None] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(UTC), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

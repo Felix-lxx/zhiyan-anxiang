@@ -45,7 +45,6 @@ def review_sections(run):
     evacuation = run.evacuation or {}
     residents = evacuation.get('residents', [])
     scene, space = details(run)
-    goals = {'roots': [], 'actions': [], 'targets': []}
     summary = [line for line in progression(run) if not line.startswith('00:')]
     statuses = Counter(e.kind for e in run.events)
     if survey:
@@ -78,18 +77,14 @@ def review_sections(run):
         patrol.append(f"{number(count)} 辆巡检车，量程 {number(config.get('radius_m'))} 米，水平视场 "
                       f"{number(config.get('fov_deg'))} 度。每 {number(config.get('sample_period_s'))} 秒采样，"
                       f"需连续命中 {number(config.get('required_hits'))} 次，实际记录 {len(samples)} 个采样事件。")
+        deadline = config.get('deadline_s')
+        if run.status == 'ended' and deadline is not None and run.elapsed < deadline:
+            patrol.append(f'本场在第 {run.elapsed} 秒结束，距设定截止时刻尚有 {deadline-run.elapsed:g} 秒。'
+                          '图表与判定只覆盖实际采样时段。')
         if config.get('speed_mps') is not None:
             patrol.append(f"设定速度 {config['speed_mps']:g} 米/秒。图中按车辆分别连接传感器采样坐标。")
         area = coverage(survey)
-        findings, reasons, actions, targets = diagnoses(survey, c)
-        goals['roots'].extend(reasons)
-        goals['actions'].extend(actions)
-        goals['targets'].extend(targets)
-        last = samples[-1] if samples else {}
-        eligible, covered = last.get('eligible_m2'), last.get('covered_m2')
-        if eligible and covered is not None and covered < eligible:
-            goals['actions'].append('对照轨迹图补排未覆盖道路。固定巡检时长、车数和传感器参数，只改变一条巡检路线。')
-            goals['targets'].append(f'可巡面积相同时，累计覆盖超过本场 {covered} 平方米，单独复核按时处置数。')
+        findings = diagnoses(survey, c)
     sections.append(section('巡检轨迹与探测范围', patrol, fallback='本场未记录巡检传感器配置。'))
     sections.append(section('累计覆盖与盲区', area, fallback='无可用于网格统计的巡检记录。'))
     sections.append(section('发现与漏检原因', findings, fallback='没有已公开的目标级判定，暂不推断发现或漏检原因。'))
@@ -117,13 +112,14 @@ def review_sections(run):
                   number(p.get('arrived_seconds')), number((p.get('rollcall') or {}).get('seconds'))] for p in residents]
     sections.append(section('居民疏散路径', routes, ['居民', '实际途经道路', '路程（米）', '到场（秒）', '清点（秒）'],
                             path_rows, '未记录居民移动轨迹。'))
-    notes, escort_rows = review_escorts(residents, goals)
+    notes, escort_rows = review_escorts(residents)
     sections.append(section('高层与特殊人员接应', notes, ['居民', *INTERVALS], escort_rows,
                             '没有需要接应的人员记录。'))
     notes, missions = vehicle_missions(c.get('vehicles', []))
     sections.append(section('消防车与救护车调度', notes, ['任务', '目的地', '下达时刻', '预计秒数', '回执', '重算次数'],
                             missions, '无车辆派遣事件。'))
     milestones = {'drill.started', 'patrol.started', 'robot.dispatched', 'robot.patrol_resumed', 'fire.ignited',
+                  'robot.target_assigned', 'robot.task_cancelled', 'robot.replanned',
                   'hazard.detected', 'hazard.resolved', 'inject.channel_blocked', 'road.reopened', 'vehicle.arrived',
                   'vehicle.dispatched', 'resident.command', 'participant.resident_counted', 'drill.ended'}
     key_events = [[f'#{e.sequence}', clock(e.seconds), e.message] for e in run.events if e.kind in milestones]
@@ -136,8 +132,6 @@ def review_sections(run):
         pressure.append(f"{len(queues)} 人累计排队 {amount:g} 人秒。")
         if amount:
             pressure.append(f"等待时间最长的是{worst['label']}，累计 {worst['queue_seconds']:g} 秒。")
-            goals['actions'].append('保持人员和出口不变，错开同一楼梯的放行时间，检查排队和最后到场时间。')
-            goals['targets'].append(f'同规模居民累计排队低于本场 {amount:g} 人秒，同时对照现场暴露人数。')
     for road in c.get('observed', {}).get('roads_at_end', []):
         state = '封禁' if road.get('status') == 'blocked' else '排队'
         pressure.append(f"结束时{road.get('name', '道路')}处于{state}状态，等待人数 {number(road.get('waiting_count'))}。")
@@ -145,17 +139,13 @@ def review_sections(run):
     scores = [[d.get('name', ''), f"{number(d.get('score'))} / {d['max_score']}" if d.get('max_score') else '不适用',
                d.get('evidence') or '未记录'] for d in run.details]
     sections.append(section('评分依据', [], ['评分项', '分项得分', '依据'], scores, '当前截面没有最终评分。'))
-    if run.summary.get('counted') is not None and run.summary.get('total') is not None:
-        gap = run.summary['total'] - run.summary['counted']
-        if gap > 0 and (evacuation.get('plans') or statuses['resident.command']):
-            goals['roots'].append(f'清点记录缺 {gap} 人。到场状态与人工核验是独立证据。')
-            goals['actions'].append('按居民编号比对到场与清点记录，逐一核对尚未回执的人员。')
-            goals['targets'].append('结束时清点缺口为 0 人，逐人保留核验回执。')
-    sections.append(section('问题与根本原因', goals['roots'], fallback='目前证据不足以归因于单一故障。'))
-    sections.append(section('整改措施', goals['actions'] or run.recommendations, fallback='对照缺失的处置回执补核记录后再确定整改项。'))
-    if not goals['targets'] and run.score is not None:
-        goals['targets'].append(f'保持同场景条件复测 1 次，目标为得分不低于本场 {run.score} 分，同时核对各项时限。')
-    sections.append(section('下一轮量化复训目标', goals['targets'], fallback='待本场结束并冻结基线后再设定目标。'))
+    analysis = run.analysis or {}
+    review = analysis.get('review', {}) if analysis.get('status') == 'ready' else {}
+    findings = review.get('findings', [])
+    sections.append(section('问题与根本原因', [f"{x['title']}。{x['analysis']} 〔{'、'.join(x['evidence'])}〕"
+                                             for x in findings]))
+    sections.append(section('整改措施', [review.get('decision')]))
+    sections.append(section('下一轮量化复训目标', [x['check'] for x in findings]))
     notes = [f"本场取自演练 {run.drill_id or '—'}，事件截至 #{run.event_sequence}。原始时钟按演练秒计，暂停不增加用时。"]
     if c.get('map_version'):
         notes.append(f"底图版本 {c['map_version']}。场景版本 {c.get('scene_version') or '—'}。")

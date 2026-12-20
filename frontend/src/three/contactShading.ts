@@ -70,13 +70,17 @@ export class ContactShading {
   private quad = new FullScreenQuad(this.material)
   render(renderer:T.WebGLRenderer, scene:T.Scene, camera:T.Camera, radius:number) {
     const size = renderer.getDrawingBufferSize(this.uniforms.pixel.value)
+    if (size.x < 1 || size.y < 1) return
     this.target.setSize(size.x,size.y)
     this.uniforms.radius.value = radius
     this.uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse)
     size.set(1/size.x,1/size.y)
     renderer.setRenderTarget(this.target)
-    renderer.render(scene,camera)
-    renderer.setRenderTarget(null)
+    try {
+      renderer.render(scene,camera)
+    } finally {
+      renderer.setRenderTarget(null)
+    }
     this.quad.render(renderer)
   }
 

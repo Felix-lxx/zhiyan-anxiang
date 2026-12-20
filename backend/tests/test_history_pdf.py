@@ -68,3 +68,21 @@ def test_pdf_rejects_wrong_owner_or_partial_page(client):
     assert client.post(url, headers=headers, json={'drill_ids': ids + ['absent']}).status_code == 404
     client.app.dependency_overrides[get_current_identity] = lambda: SimpleNamespace(username='different')
     assert client.post(url, headers=headers, json={'drill_ids': ids}).status_code == 404
+
+
+def test_incident_log_does_not_leave_a_last_page_for_two_short_records():
+    from datetime import UTC, datetime
+    from reportlab.pdfgen.canvas import Canvas
+    from app.services.history_pdf import HistoryPDF, _register_font
+    from app.services.history_report import Entry, Report
+    _register_font()
+    result = BytesIO()
+    doc = HistoryPDF(Canvas(result), Report('时刻复核', datetime.now(UTC), []))
+    doc.page()
+    doc.y = 295
+    records = [Entry(n, n, 'drill.started', '总控', '第%d项' % n) for n in range(1, 50)]
+    doc.timeline(SimpleNamespace(events=records))
+    doc.c.save()
+    pages = [p.extract_text() for p in PdfReader(BytesIO(result.getvalue())).pages]
+    assert len(pages) == 3
+    assert all(sum(f'#{n:03}' in body for body in pages) == 1 for n in range(1, 50))

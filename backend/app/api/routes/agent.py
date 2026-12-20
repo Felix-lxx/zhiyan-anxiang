@@ -59,6 +59,8 @@ def request_fingerprint(payload):
         values.pop('goal_review_fingerprint', None)
     if values.get('reviewed_interpretation') is None:
         values.pop('reviewed_interpretation', None)
+    if not values.get('deep_comparison'):
+        values.pop('deep_comparison', None)
     if not values.get('auto_replan'):
         values.pop('auto_replan', None)
     if not values.get('semantic_retrieval'):
@@ -87,9 +89,11 @@ def list_runs(drill_id: str, identity: AuthenticatedIdentity = Depends(get_curre
     drill = operations.require_drill(session, drill_id, identity.username)
     data = operations.snapshot(session, drill)
     from app.services.agent_index import recent_runs
+    from app.services.scene_assistant import provider_status
     runs = recent_runs(session, drill_id, identity.username)
     return {"buildings": buildings_for(data), "roads":road_options(data), "runs": [run_payload(session, r, data) for r in runs],
             "drill_status": drill.status, "responsibilities": responsibility_view(data),
+            "deep_comparison_available": bool(provider_status(get_settings())["models"].get("deep")),
             "local_model_configured": bool(get_settings().decision_intent_url)}
 
 
@@ -136,7 +140,7 @@ def create_run(drill_id: str, payload: GoalCreate, identity: AuthenticatedIdenti
         if not payload.use_model or proposal['status'] != 'awaiting_approval':
             return proposal
         session.rollback()
-        report = recommend(proposal, True, evaluate_schedule=schedule_evaluator(session, drill_id, proposal, identity),
+        report = recommend(proposal, True, deep_comparison=payload.deep_comparison, evaluate_schedule=schedule_evaluator(session, drill_id, proposal, identity),
                            search_task_knowledge=knowledge_evaluator(session, drill_id, proposal, identity))
         return _save_recommendation(session, drill_id, proposal['id'], proposal['revision'], report, identity)
     frozen_data = freeze_for_review(session, drill_id, identity, payload) if payload.pause_for_review else None
@@ -148,7 +152,7 @@ def create_run(drill_id: str, payload: GoalCreate, identity: AuthenticatedIdenti
     if not payload.use_model or proposal['status'] != 'awaiting_approval' or not proposal.get('planning'):
         return proposal
     session.rollback()  # Provider calls must never retain a scene or resource lock.
-    report = recommend(proposal, True, evaluate_schedule=schedule_evaluator(session, drill_id, proposal, identity),
+    report = recommend(proposal, True, deep_comparison=payload.deep_comparison, evaluate_schedule=schedule_evaluator(session, drill_id, proposal, identity),
                        search_task_knowledge=knowledge_evaluator(session, drill_id, proposal, identity))
     return _save_recommendation(session, drill_id, proposal['id'], proposal['revision'], report, identity)
 
@@ -180,14 +184,14 @@ def _save_recommendation(session, drill_id, run_id, revision, report, identity):
     if run.revision == revision and run.status == 'awaiting_approval' and drill.status != 'ended':
         knowledge = report.pop('knowledge_update', None)
         generated = report.pop('generated_candidates', [])
-        if generated:
+        if generated or report.get('mode') == 'deep_comparison':
             data = operations.snapshot(session, drill)
             if (data['latest_event_sequence'] != report['event_sequence']
                     or data['elapsed_seconds'] != report['at_seconds']):
                 report = {**run.scope['planning'], 'notice': '模型计算期间现场已变化，未保存新草案；请按当前现场重新比较。'}
                 # Keep the previous report and its citation set together.
                 knowledge = None
-            else:
+            elif generated:
                 from app.services.agent_draft import check_draft
                 if len(generated) > 2 or any(not check_draft(c, data, run.scope)['valid'] for c in generated):
                     raise HTTPException(409, '住户重排草案已失效，请重新比较。')
@@ -195,7 +199,7 @@ def _save_recommendation(session, drill_id, run_id, revision, report, identity):
         run.scope = {**run.scope, 'planning': report}
         if knowledge is not None:
             run.scope = {**run.scope, 'knowledge': knowledge}
-        if report['mode'] in {'model_tools', 'local_model'}:
+        if report['mode'] in {'model_tools', 'local_model', 'deep_comparison'}:
             run.planner = report['mode']
         if run.scope.get('goal_contract'):
             run.planner_notice = '目标沿用已核对范围；' + report['notice']
@@ -316,7 +320,7 @@ def plan_action(drill_id: str, run_id: str, payload: PlanAction, identity: Authe
     proposal = _apply_plan_action(drill_id, run_id, payload, identity, session)
     if payload.action == 'replan' and payload.use_model and proposal['status'] == 'awaiting_approval' and proposal.get('planning'):
         session.rollback()
-        report = recommend(proposal, True, evaluate_schedule=schedule_evaluator(session, drill_id, proposal, identity),
+        report = recommend(proposal, True, deep_comparison=payload.deep_comparison, evaluate_schedule=schedule_evaluator(session, drill_id, proposal, identity),
                            search_task_knowledge=knowledge_evaluator(session, drill_id, proposal, identity))
         return _save_recommendation(session, drill_id, run_id, proposal['revision'], report, identity)
     return proposal

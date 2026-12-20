@@ -132,7 +132,7 @@ export interface AgentPlanningReport {
   }>
   knowledge_assessment?:import('./knowledge').KnowledgeAssessment
   version:number;at_seconds:number;event_sequence:number;objective:string;objective_label:string
-  recommended_candidate_id:string|null;mode:'deterministic'|'model_tools'|'local_model';notice:string;explanation?:string;citations?:string[];ranking_method?:string
+  recommended_candidate_id:string|null;mode:'deterministic'|'model_tools'|'local_model'|'deep_comparison';notice:string;explanation?:string;citations?:string[];ranking_method?:string
   model_receipt?:{model:string;revision:string|null;elapsed_ms:number}
   checks:Array<{candidate_id:string;valid:boolean;blockers:string[]}>
   trace:Array<{tool:string;label:string;status:'completed'|'rejected';summary:string;round?:number}>

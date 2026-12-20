@@ -14,7 +14,10 @@ ReportFormat = Literal['pdf', 'md', 'html', 'json', 'docx']
 def report_response(report: Report, filetype: ReportFormat) -> Response:
     if filetype == 'docx':
         from app.services.history_word import render_word
-        content = render_word(report)
+        try:
+            content = render_word(report)
+        except FileNotFoundError as exc:
+            raise HTTPException(503, '服务器缺少图表所需的中文字体，请配置报告字体后重试。') from exc
         media_type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
     elif filetype == 'html':
         from app.services.history_html import render_html

@@ -690,6 +690,9 @@ def score_drill(session: Session, drill: DrillSession) -> DrillScore:
             ended_event.payload = {**ended_event.payload, 'evacuation_evidence': evidence}
     score = DrillScore(drill_session_id=drill.id, total_score=data["total_score"], details=data["details"], recommendations=data["recommendations"])
     session.add(score)
+    if ended_event:
+        from app.services.review_jobs import enqueue_review
+        enqueue_review(session, drill, sequence=max(event.sequence for event in events))
     return score
 
 
@@ -1717,7 +1720,7 @@ def drill_report(drill_id: str, response: Response, identity: AuthenticatedIdent
         'report_id': report.reference, 'evidence_sha256': report.fingerprint(), 'drill_id': drill.id,
         'patrol_evidence': report.runs[0].patrol,
         'evacuation_evidence': report.runs[0].evacuation,
-        'review': review_sections(report.runs[0]),
+        'review': review_sections(report.runs[0]), 'analysis': report.runs[0].analysis,
         "title": f"{drill.name}复盘报告", "status": drill.status, "duration_seconds": drill.elapsed_seconds,
         "participants": data["participants"], "score": data["score"], "score_preview": data["score_preview"], "simulation_summary": data["simulation"]["summary"],
         'evidence': [{'id': event.id, 'sequence': event.sequence, 'event_type': event.event_type, 'actor': event.actor,
@@ -1726,6 +1729,32 @@ def drill_report(drill_id: str, response: Response, identity: AuthenticatedIdent
                      for event in all_events if event.sequence <= report.runs[0].event_sequence],
         "robot": data["robot"], "tasks": data["tasks"], "training": data["journey"],
     }
+
+
+@router.get('/drills/{drill_id}/professional-review')
+def professional_review(drill_id: str, response: Response,
+                        identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    from app.services.review_jobs import latest, view
+    drill = require_drill(session, drill_id, identity.username)
+    if drill.status != 'ended':
+        raise HTTPException(409, '演练结束后可查看专业结论。')
+    response.headers['Cache-Control'] = 'private, no-store'
+    sequence = session.scalar(select(func.max(DrillEvent.sequence)).where(DrillEvent.drill_session_id == drill.id))
+    return view(latest(session, drill.id), sequence=sequence)
+
+
+@router.post('/drills/{drill_id}/professional-review')
+def request_professional_review(drill_id: str, response: Response,
+                                identity: AuthenticatedIdentity = Depends(get_current_identity),
+                                session: Session = Depends(get_db)):
+    from app.services.review_jobs import enqueue_review
+    drill = require_drill(session, drill_id, identity.username)
+    if drill.status != 'ended':
+        raise HTTPException(409, '演练结束后可生成专业结论。')
+    response.headers['Cache-Control'] = 'private, no-store'
+    result = enqueue_review(session, drill)
+    session.commit()
+    return result
 
 
 def single_report_basis(session, drill, username):
