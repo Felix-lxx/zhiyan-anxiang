@@ -75,7 +75,7 @@ export interface AgentCaseTask { id:string;kind?:string;label:string;state:strin
 export interface AgentRun {
   responsibilities?:ResponsibilityView
   impact?:AgentImpact
-  revision_context?:{from_revision:number;baseline:'approved'|'draft';at_seconds:number;impact:AgentImpact;previous_objective:string;previous_forbidden_exits:string[];new_objective?:string;new_forbidden_exits?:string[];candidates:Array<{candidate_id:string;changed_count:number;residents:Array<{resident_id:string;label:string;old_exit:string;new_exit:string;exit_changed:boolean;route_changed:boolean}>}>}|null
+  revision_context?:{automatic?:boolean;from_revision:number;baseline:'approved'|'draft';at_seconds:number;impact:AgentImpact;previous_objective:string;previous_forbidden_exits:string[];new_objective?:string;new_forbidden_exits?:string[];candidates:Array<{candidate_id:string;changed_count:number;residents:Array<{resident_id:string;label:string;old_exit:string;new_exit:string;exit_changed:boolean;route_changed:boolean}>}>}|null
   planning?:AgentPlanningReport|null
   knowledge?: import('./knowledge').KnowledgeResult | null
   drill_status?:string
@@ -88,7 +88,7 @@ export interface AgentRun {
   created_at_us?:number
   approval_guard?:{can_approve:boolean;needs_replan:boolean;age_seconds:number;reason:string}|null
   id:string; goal:string; status:string; reason:string; revision:number;approved_revision:number|null;selected_candidate:string|null
-  scope:{resident_ids:string[];household_ids?:string[];priority_household_ids?:string[];building_id:string|null;building_name:string;priority_assist:boolean;robot_broadcast?:boolean;vehicle_suppression?:boolean;completion:string;floors?:number[];objective?:string;forbidden_exits?:string[]}
+  scope:{auto_replan?:boolean;resident_ids:string[];household_ids?:string[];priority_household_ids?:string[];building_id:string|null;building_name:string;priority_assist:boolean;robot_broadcast?:boolean;vehicle_suppression?:boolean;completion:string;floors?:number[];objective?:string;forbidden_exits?:string[]}
   candidates:AgentCandidate[];steps:AgentStep[];planner:string;planner_notice:string;at_seconds:number
   summary:{total:number;arrived:number;counted:number;assisted:number;exposed:number}
   history:Array<{id:string;kind:string;message:string;at_seconds:number}>

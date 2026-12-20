@@ -21,8 +21,9 @@ def freeze_community(world):
     for index, person in enumerate(people):
         building = buildings[person['building_id']]
         zone = person.get('start_zone_id', '')
-        side = ('东' if zone.endswith(':east') else '西') if world['parameters'].get('fire_source_type') == 'kitchen' else ('东' if person['y'] >= building['y'] else '西')
-        key = (person.get('start_zone_id') if world['parameters'].get('fire_source_type') == 'kitchen'
+        has_room = zone.startswith('indoor:')
+        side = ('东' if zone.endswith(':east') else '西') if has_room else ('东' if person['y'] >= building['y'] else '西')
+        key = (person.get('start_zone_id') if has_room
                else f"{building['id']}:{person['floor']}:{side}")
         dwelling = dwellings.get(zone)
         if dwelling:

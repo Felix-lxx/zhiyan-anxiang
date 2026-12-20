@@ -1,13 +1,10 @@
 """Read-only current-plan facts for chat; historical chat never reads live plans."""
-from sqlalchemy import select
-
-from app.models.agent import AgentRun
+from app.services.agent_index import recent_runs
 from app.services.agent_impact import impact_view
 
 LABELS = {'awaiting_approval': '待确认', 'executing': '执行中', 'waiting': '等待条件',
           'needs_review': '需要修订', 'awaiting_rollcall': '等待集合清点', 'completed': '已完成',
           'stopped': '已停止', 'taken_over': '已被接管', 'unfinished': '未完成'}
-ACTIVE = {'awaiting_approval', 'executing', 'waiting', 'needs_review', 'awaiting_rollcall'}
 
 
 def add_plan_context(session, data, context, owner, question):
@@ -15,8 +12,7 @@ def add_plan_context(session, data, context, owner, question):
         return ''
     if not any(word in question for word in ('计划', '修订', '重新比较', '改道', '封路', '执行')):
         return ''
-    runs = list(session.scalars(select(AgentRun).where(AgentRun.drill_session_id == data['id'], AgentRun.actor == owner)
-        .order_by((AgentRun.status == 'needs_review').desc(), AgentRun.status.in_(ACTIVE).desc(), AgentRun.created_at.desc()).limit(2)))
+    runs = recent_runs(session, data['id'], owner, for_chat=True)
     if not runs:
         return ''
     facts, explanations = [], []

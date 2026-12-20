@@ -5,7 +5,7 @@ import type { TrainingJourney } from './training'
 
 export interface DrillIndex { id:string; name:string; status:string; created_at:string; elapsed_seconds:number; resident_count:number|null; score:Score|null }
 
-export interface DrillEvent { id: string; sequence: number; event_type: string; actor: string; message: string; elapsed_seconds: number; payload?: { x?: number; y?: number; target?: string; road_edge_id?: string; blocked_edge_id?: string; blocked_edge_name?: string; route_points?: Array<{ x: number; y: number }>; route_edge_ids?: string[]; severity?: string; impact?: { congested_before: number; congested_after: number; smoke_exposed_before: number; smoke_exposed_after: number; selected_count: number } } }
+export interface DrillEvent { id: string; sequence: number; event_type: string; actor: string; message: string; elapsed_seconds: number; payload?: { hazard_id?: string; x?: number; y?: number; target?: string; road_edge_id?: string; blocked_edge_id?: string; blocked_edge_name?: string; route_points?: Array<{ x: number; y: number }>; route_edge_ids?: string[]; severity?: string; impact?: { congested_before: number; congested_after: number; smoke_exposed_before: number; smoke_exposed_after: number; selected_count: number } } }
 
 export type DrillTask = ExerciseTask
 

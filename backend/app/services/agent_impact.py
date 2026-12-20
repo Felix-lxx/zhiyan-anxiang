@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.models.operations import DrillCommand, DrillEvent
 from app.services.water_resources import affected_release_steps
 
-WATCHED = {'inject.channel_blocked', 'road.reopened', 'inject.resident_missing',
+WATCHED = {'inject.channel_blocked', 'road.reopened', 'inject.resident_missing', 'fire.ignited',
            'inject.hydrant_failure',
            'indoor.door_changed', 'robot.replanned', 'robot.target_assigned',
            'robot.task_cancelled', 'robot.broadcast_completed', 'resident.command'}
@@ -82,7 +82,10 @@ def impact_view(session, run, data):
         members = {pid for pid in remaining if edge_id and edge_id in routes[pid]}
         steps = {step['id'] for step in run.steps if step.get('status') != 'completed' and edge_id and (
             edge_id in step.get('route_edge_ids', []) or edge_id == step.get('arguments', {}).get('door_id'))}
-        if kind == 'inject.hydrant_failure':
+        if kind == 'fire.ignited':
+            members.update(remaining)
+            robot_changed = robot_included
+        elif kind == 'inject.hydrant_failure':
             supply_steps = affected_release_steps(run.steps, payload.get('hydrant_id'))
             steps.update(step['id'] for step in supply_steps)
             members.update(pid for step in supply_steps for pid in step.get('resident_ids', []) if pid in remaining)

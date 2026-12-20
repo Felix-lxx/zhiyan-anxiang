@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 import {defaultPopulationProfile,populationIssue,type PopulationProfile,type ResidentPlacement} from '../domain/population'
-const props=defineProps<{modelValue:PopulationProfile|null;total:number;disabled?:boolean;overlapCount?:number;
+const props=defineProps<{modelValue:PopulationProfile|null;total:number;disabled?:boolean;overlapCount?:number;optionalRoom?:boolean;
   buildings?:Array<{id:string;name:string;floors?:number;rooms?:Array<{id:string;label:string}>}>}>()
 const emit=defineEmits<{'update:modelValue':[value:PopulationProfile|null]}>()
 const profile=computed(()=>props.modelValue??defaultPopulationProfile(props.total))
@@ -24,12 +24,12 @@ function replaceMember(index:number,changes:Partial<ResidentPlacement>){
 }
 function changeBuilding(index:number,id:string){
   const building=buildingFor(id)
-  replaceMember(index,{building_id:id,floor:1,room_key:building?.rooms?.[0]?.id??null})
+  replaceMember(index,{building_id:id,floor:1,room_key:props.optionalRoom?null:building?.rooms?.[0]?.id??null})
 }
 function addMember(){
   const building=props.buildings?.[0]
   if(!building)return
-  setMembers([...members.value,{building_id:building.id, floor:1, room_key:building.rooms?.[0]?.id??null, age:70,
+  setMembers([...members.value,{building_id:building.id, floor:1, room_key:props.optionalRoom?null:building.rooms?.[0]?.id??null, age:70,
     lives_alone:false,mobility:false,direct_contact:false,sleeping:false}])
 }
 </script>
@@ -53,7 +53,8 @@ function addMember(){
         </select></label>
         <label>楼层<input type="number" min="1" :max="buildingFor(member.building_id)?.floors??20" :value="member.floor"
           @change="replaceMember(index,{floor:($event.target as HTMLInputElement).valueAsNumber})"/></label>
-        <label v-if="buildingFor(member.building_id)?.rooms?.length">房间<select :value="member.room_key" @change="replaceMember(index,{room_key:($event.target as HTMLSelectElement).value})">
+        <label v-if="buildingFor(member.building_id)?.rooms?.length">房间<select :value="member.room_key??''" @change="replaceMember(index,{room_key:($event.target as HTMLSelectElement).value||null})">
+          <option v-if="optionalRoom" value="">按楼层分配</option>
           <option v-for="room in buildingFor(member.building_id)?.rooms" :key="room.id" :value="room.id">{{room.label}}</option>
         </select></label>
         <label>年龄<input type="number" min="1" max="120" :value="member.age"

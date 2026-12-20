@@ -11,7 +11,7 @@ from app.services.knowledge_applicability import situation
 from app.services.evacuation_evidence import candidate_evidence
 
 
-def replan(session, drill, run, data, request, identity):
+def replan(session, drill, run, data, request, identity, *, automatic=False):
     from app.services.agent_workflow import build_candidates, note, relevant_changes
     from app.services.agent_resources import completed_broadcast
     takeover = next((reason for state, reason in relevant_changes(session, run, run.observed_sequence, data)
@@ -43,6 +43,7 @@ def replan(session, drill, run, data, request, identity):
     # The original confirmation stays in revision evidence; it must not override
     # the new remaining population, objective or exit restrictions shown now.
     scope.pop('goal_contract', None)
+    scope.pop('refresh_pending', None)
     if request.objective is not None:
         scope['objective'] = request.objective
     if request.forbidden_exits is not None:
@@ -55,7 +56,7 @@ def replan(session, drill, run, data, request, identity):
         scope['robot_broadcast_evidence'] = broadcast
     candidates = build_candidates(session, drill, data, scope, run)
     changes = revision_difference(run, data, candidates, impact_view(session, run, data))
-    changes.update(new_objective=scope.get('objective', 'balanced'), new_forbidden_exits=scope.get('forbidden_exits', []))
+    changes.update(automatic=automatic, new_objective=scope.get('objective', 'balanced'), new_forbidden_exits=scope.get('forbidden_exits', []))
     scene = session.get(Scene, drill.scene_id)
     params = data['simulation'].get('world', {}).get('parameters', {})
     terms = run.goal + (' 道路封锁 改道 任务接续' if changes['impact']['changes_count'] else ' 目标约束 执行核验')
@@ -84,5 +85,8 @@ def replan(session, drill, run, data, request, identity):
     run.planner = 'local'
     run.planner_notice = '按当前现场重算剩余行动；原命令与位置继续保留。'
     run.status, run.reason, run.observed_sequence = 'awaiting_approval', '未到场部分已重新预演，请确认新版本。', data['latest_event_sequence']
-    note(session, run, 'replanned', run.reason, data['elapsed_seconds'])
+    if automatic:
+        run.reason = '现场已变化，本地算法已重新比较剩余行动。请核对新版本后再批准。'
+        run.planner_notice = '本次自动重算只使用本地算法。已受理的行动继续保留。'
+    note(session, run, 'auto_replanned' if automatic else 'replanned', run.reason, data['elapsed_seconds'])
     session.commit()

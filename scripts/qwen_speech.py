@@ -1,11 +1,9 @@
 """Run one local Qwen speech model in its own Python environment."""
 import argparse
 import asyncio
-from io import BytesIO
 import os
 from pathlib import Path
 from threading import Lock
-import wave
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
@@ -40,6 +38,8 @@ def service(args):
     os.environ['TRANSFORMERS_OFFLINE'] = '1'
     torch.set_num_threads(args.threads)
     torch.set_num_interop_threads(1)
+    from qwen_device import resolve
+    args.device = resolve(torch, args.device)
     dtype = torch.bfloat16 if args.device == 'cuda' else torch.float32
     options = {'device_map': args.device, 'dtype': dtype, 'attn_implementation': 'sdpa', 'local_files_only': True}
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -83,20 +83,13 @@ def service(args):
         if args.speaker.lower() not in {name.lower() for name in model.get_supported_speakers()}:
             raise ValueError('Unknown Qwen speaker')
 
-        def synthesize(text):
-            audio, rate = model.generate_custom_voice(text=text, language='Chinese', speaker=args.speaker,
-                max_new_tokens=1024, do_sample=False, subtalker_do_sample=False)
-            samples = (np.clip(audio[0], -1, 1) * 32767).astype('<i2')
-            if not len(samples):
-                raise ValueError('Empty synthesis')
-            output = BytesIO()
-            with wave.open(output, 'wb') as wav:
-                wav.setparams((1, 2, rate, 0, 'NONE', 'not compressed'))
-                wav.writeframes(samples.tobytes())
-            return output.getvalue()
+        from qwen_stream import QwenVoice
+        from fastapi.responses import StreamingResponse
+        voice = QwenVoice(model, args.speaker, TTS_REVISION)
+        if not args.no_prewarm:
+            voice.prewarm()
 
-        @app.post('/synthesize')
-        async def synthesis(request: Request):
+        async def phrase(request: Request):
             if request.headers.get('content-type') != 'text/plain; charset=utf-8':
                 raise HTTPException(415, '请提交 UTF-8 文字。')
             try:
@@ -105,12 +98,23 @@ def service(args):
                 raise HTTPException(422, '文字编码无效。') from exc
             if not 1 <= len(text) <= 180:
                 raise HTTPException(422, '每次播报支持 1–180 个字符。')
-            return Response(await infer(synthesize, text), media_type='audio/wav')
+            return text
+
+        @app.post('/synthesize')
+        async def synthesis(request: Request):
+            return Response(await voice.wav(await phrase(request)), media_type='audio/wav',
+                            headers={'Cache-Control': 'no-store'})
+
+        @app.post('/synthesize/stream')
+        async def streamed(request: Request):
+            return StreamingResponse(voice.stream(await phrase(request)), media_type='application/x-ndjson',
+                                     headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
 
     @app.get('/health')
     def health():
         return {'ready': True, 'model': ASR_MODEL if args.kind == 'asr' else TTS_MODEL,
-                'revision': ASR_REVISION if args.kind == 'asr' else TTS_REVISION, 'device': args.device}
+                'revision': ASR_REVISION if args.kind == 'asr' else TTS_REVISION, 'device': args.device,
+                **(voice.status() if args.kind == 'tts' else {})}
 
     return app
 
@@ -120,9 +124,10 @@ if __name__ == '__main__':
     parser.add_argument('kind', choices=['asr', 'tts'])
     parser.add_argument('--model-dir', type=Path, required=True)
     parser.add_argument('--port', type=int, required=True)
-    parser.add_argument('--device', choices=['cpu', 'cuda'], default='cpu')
+    parser.add_argument('--device', choices=['auto', 'cpu', 'cuda'], default='cpu')
     parser.add_argument('--threads', type=int, choices=range(1, 17), default=4)
     parser.add_argument('--speaker', default='Vivian')
+    parser.add_argument('--no-prewarm', action='store_true')
     configuration = parser.parse_args()
     if not (configuration.model_dir / 'model.safetensors').is_file():
         parser.error('Local model weights are missing')

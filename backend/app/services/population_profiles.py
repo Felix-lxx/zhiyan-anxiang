@@ -24,9 +24,10 @@ def validate_placements(session, map_version, parameters):
         if not building or item['floor'] > int(building.properties.get('floors', 6)):
             raise ValueError('指定成员的楼栋或楼层不在当前底图。')
         if parameters.get('fire_source_type') != 'kitchen':
-            if item.get('room_key'):
-                raise ValueError('指定户门需要有户型的室内案例。')
-            continue
+            if not item.get('room_key'):
+                continue
+            if parameters.get('fire_source_type') != 'outdoor_point':
+                raise ValueError('指定户门需要有户型的室内或巡检案例。')
         prop = building.properties
         layout = kitchen_rooms({
             'id': building.id, 'x': building.geometry['x'], 'y': building.geometry['y'],
@@ -35,7 +36,7 @@ def validate_placements(session, map_version, parameters):
         }, max(.4, float(prop.get('stair_width', parameters.get('stair_width', 1.2)))))
         key = item.get('room_key')
         if key not in layout:
-            raise ValueError('室内指定成员必须选择本栋该楼层的有效房间。')
+            raise ValueError('指定成员必须选择本栋该楼层的有效房间。')
         address = (building.id, item['floor'], key)
         reserved[address] += 1
         if reserved[address] > layout[key]['capacity']:

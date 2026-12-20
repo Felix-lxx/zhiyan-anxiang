@@ -25,6 +25,7 @@ const emit = defineEmits<{ household:[id:string];preview:[people:AgentAssignment
 const api = createApiClient(props.apiBaseUrl, () => props.accessToken)
 const localModel = ref(false)
 const decisionModelAvailable = computed(() => localModel.value || props.modelAvailable)
+const autoReplan = ref(true)
 const goal = ref('将目标居民分流疏散，重点人员安排护送'), building = ref(''), assist = ref(true), useModel = ref(false)
 const robotBroadcast = ref(false)
 const roads=ref<NonNullable<AgentLiveState['roads']>>([]), forbiddenEdges=ref<string[]>([])
@@ -166,7 +167,7 @@ async function create() {
   requestId ||= globalThis.crypto?.randomUUID?.() ?? `goal-${Date.now()}-${Math.random().toString(36).slice(2)}`
   try {
     const householdScope={...(householdIds.value.length?{household_ids:householdIds.value}:{}),...(priorityHouseholds.value.length?{priority_household_ids:priorityHouseholds.value}:{})}
-    const body={request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],...householdScope,priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,include_case_tasks:true,use_model:useModel.value&&decisionModelAvailable.value,semantic_retrieval:semanticRetrieval.value&&!!props.embeddingAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value,forbidden_edge_ids:forbiddenEdges.value}
+    const body={request_id:requestId,goal:goal.value,building_id:building.value||null,resident_ids:!building.value&&props.focusId?.startsWith('resident-')?[props.focusId]:[],...householdScope,priority_assist:assist.value,robot_broadcast:robotBroadcast.value,pause_for_review:true,auto_replan:autoReplan.value,include_case_tasks:true,use_model:useModel.value&&decisionModelAvailable.value,semantic_retrieval:semanticRetrieval.value&&!!props.embeddingAvailable,floors,objective:objective.value,forbidden_exits:forbiddenExits.value,forbidden_edge_ids:forbiddenEdges.value}
     if(!goalReview.value){
       const review=await api.post<GoalReview>(`/drills/${scope}/agent/goal-review`,body,{signal:AbortSignal.timeout(65000)})
       if(version===generation&&!disposed){
@@ -208,7 +209,7 @@ function showRoute(value:AgentCandidate){
   }
   emit('preview',sample)
 }
-watch([goal,building,assist,useModel,robotBroadcast,floorInput,objective,forbiddenExits,forbiddenEdges,semanticRetrieval,householdIds,priorityHouseholds,()=>props.focusId],()=>{requestId='';goalReview.value=null},{deep:true,flush:'sync'})
+watch([goal,building,assist,useModel,autoReplan,robotBroadcast,floorInput,objective,forbiddenExits,forbiddenEdges,semanticRetrieval,householdIds,priorityHouseholds,()=>props.focusId],()=>{requestId='';goalReview.value=null},{deep:true,flush:'sync'})
 watch(()=>props.drillId,()=>{householdIds.value=[];priorityHouseholds.value=[]})
 watch(building,()=>{const allowed=new Set(householdOptions.value.map(h=>h.id));householdIds.value=householdIds.value.filter(id=>allowed.has(id));priorityHouseholds.value=priorityHouseholds.value.filter(id=>allowed.has(id))})
 watch([()=>run.value?.id,()=>run.value?.revision],()=>{
@@ -264,7 +265,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
       </section>
       <label v-if="runs.length>1" class="agent-workspace__plan-select">当前计划<select v-model="selectedRunId" :disabled="busy"><option v-for="item in runs" :key="item.id" :value="item.id">{{labels[item.status]||item.status}} · {{item.scope.building_name}} · {{item.goal}}</option></select></label>
       <form v-if="canCreate&&!loading&&drillStatus!=='ended'" class="agent-workspace__form" @submit.prevent="create">
-        <SpeechInput v-if="active" :key="drillId" :api-base-url="apiBaseUrl" :access-token="accessToken" :disabled="busy" destination="目标框" @activity="value=>voiceBusy=value" @transcript="text=>goal=goal.trim() ? goal.trimEnd()+'\n'+text : text" />
+        <SpeechInput :drill-id="drillId" v-if="active" :key="drillId" :api-base-url="apiBaseUrl" :access-token="accessToken" :disabled="busy" destination="目标框" @activity="value=>voiceBusy=value" @transcript="text=>goal=goal.trim() ? goal.trimEnd()+'\n'+text : text" />
         <label>演练目标<textarea v-model="goal" rows="3" maxlength="2000" :disabled="busy" placeholder="例如：将三号楼居民分流疏散，并护送重点人员" /></label>
         <label>目标范围<select v-model="building" aria-label="目标范围" :disabled="busy"><option value="">{{focusId?.startsWith('resident-')?'当前选中居民':'全部待撤离居民（或按目标解析建筑）'}}</option><option v-for="item in buildings" :key="item.id" :value="item.id">{{item.name}}</option></select></label>
         <details class="agent-workspace__constraints"><summary>目标约束与优化取向</summary>
@@ -289,6 +290,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <label class="agent-workspace__check"><input type="checkbox" v-model="robotBroadcast" :disabled="busy" />机器人到楼门广播</label>
           <p class="agent-workspace__meta">选择单栋时直达该楼门；选择全部居民时按涉及楼栋拆成顺序任务。居民撤离并行，机器人每次真实到位后才广播。</p>
         </div>
+        <label class="agent-workspace__check"><input type="checkbox" v-model="autoReplan" :disabled="busy" />起火或路线受阻时，在本地重新计算方案</label>
         <label v-if="decisionModelAvailable" class="agent-workspace__check"><input type="checkbox" v-model="useModel" :disabled="busy" />{{localModel?'使用本地千问解析目标并归纳已校验方案':'授权模型读取目标、精简现场、知识片段与工具结果并推荐方案'}}</label>
         <label v-if="embeddingAvailable" class="agent-workspace__check"><input type="checkbox" v-model="semanticRetrieval" :disabled="busy"/>授权语义检索本次目标与已发布资料</label>
         <p class="agent-workspace__meta">先核对范围和动作，再暂停现场比较方案。</p>
@@ -296,6 +298,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <p v-if="goalReview.model_notice">{{goalReview.model_notice}}</p>
           <p v-if="goalReview.scope.priority_household_ids?.length">已核对优先住户：{{goalReview.scope.priority_household_ids.map(householdLabel).join('、')}}。实际执行仍需满足通知与岗位条件。</p>
           <h4>确认本次训练目标</h4>
+          <p v-if="autoReplan">现场有重要变化时，保留已受理的行动。重算结果需要重新批准。</p>
           <p>{{goalReview.summary.building_name}} · {{goalReview.summary.total}} 人，其中 {{goalReview.summary.priority}} 人需要重点保障</p>
           <dl><dt>优化取向</dt><dd>{{goalReview.summary.objective_label}}</dd><dt>楼层</dt><dd>{{goalReview.scope.floors.length?goalReview.scope.floors.join('、')+'层':'目标范围内全部楼层'}}</dd><dt>禁用出口</dt><dd>{{goalReview.scope.forbidden_exits.map(item=>item==='north'?'北侧出口':'南侧出口').join('、')||'无额外限制'}}</dd><dt>动作范围</dt><dd>居民撤离{{goalReview.scope.priority_assist?'、重点护送':''}}{{goalReview.scope.robot_broadcast?'、机器人到位广播':''}}{{goalReview.contract.vehicle_suppression?'、供水压制后放行':''}}；{{goalReview.contract.task_ids.length}} 项案例任务保留人工报告与核验</dd></dl>
           <section v-if="goalReview.scope.road_constraints?.length">
@@ -313,6 +316,10 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
       <p v-if="error" class="agent-workspace__error" role="alert">{{error}}</p>
       <article v-if="run" class="agent-workspace__run">
         <header><strong>{{labels[run.status]||run.status}}</strong><span>计划版本 {{run.revision}} · {{clock(run.at_seconds)}}</span></header>
+        <p v-if="run.revision_context?.automatic && run.status === 'awaiting_approval'" class="agent-workspace__notice" role="status">
+          第 {{run.revision_context.at_seconds}} 秒自动重算 · 版本 {{run.revision}} 待确认
+          <template v-if="run.revision_context.impact.changes.length"> · {{run.revision_context.impact.changes.slice(-1)[0]?.message}}</template>
+        </p>
         <p class="agent-workspace__goal"><span v-if="run.revision_context" class="agent-workspace__meta">原始目标 · </span>{{run.goal}}</p><p>{{run.reason}}</p>
         <AgentRevisionView :run="run" :candidate-id="candidate?.id" @focus="id=>emit('residentFocus',id)" @robot="emit('robot')" @replay="seconds=>emit('replay',seconds)"/>
         <p class="agent-workspace__meta">{{run.scope.building_name}} · {{run.summary.total}} 人 · {{run.planner_notice}}</p>
@@ -425,7 +432,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <p v-if="!run.candidates.length">{{run.scope.completion}}</p>
         </section>
         <section v-else-if="detail==='execution'" aria-label="目标执行步骤">
-          <SpeechPlayback :text="executionSpeech" :active="active&&!busy" :api-base-url="apiBaseUrl" :access-token="accessToken" label="朗读当前执行摘要"/>
+          <SpeechPlayback :drill-id="drillId" :text="executionSpeech" :active="active&&!busy" :api-base-url="apiBaseUrl" :access-token="accessToken" label="朗读当前执行摘要"/>
           <section v-if="run.resources" class="agent-workspace__ownership" aria-label="资源归属"><h4>本计划资源</h4><p class="agent-workspace__meta">已登记 {{run.resources.resident_count}} 名居民；资源归属写入数据库，刷新或重启不会重复派遣。</p><ul v-if="run.resources.items.length"><li v-for="resource in run.resources.items" :key="resource.key"><strong>{{resource.name}}</strong><span>{{({owned:'本计划占用',occupied:'其他计划占用',released:'已释放'} as Record<string,string>)[resource.state]}}<template v-if="resource.revision"> · 版本 {{resource.revision}}</template></span><button v-if="['robot','vehicle'].includes(resource.kind)||run.execution?.staff.some(staff=>resource.key==='staff:'+staff.id&&staff.resident_id)" type="button" @click="focusResource(resource.key)">定位现场</button></li></ul><p v-else class="agent-workspace__meta">当前没有独占资源；护送、机器人与车辆资源在批准时校验登记。</p></section>
           <p v-if="run.decision" class="agent-workspace__meta">执行依据：{{run.decision.title}} · 批准版本 {{run.decision.revision}} · {{clock(run.decision.approved_at)}} 确认。完整分流依据保留在“依据”中。</p>
           <button v-if="run.outcomes?.length" type="button" class="agent-workspace__disclosure" @click="openOutcomeEvidence">{{run.outcomes[0]?.result?'查看预测与实际结果差异':`查看 ${clock(run.outcomes[0]!.due_seconds)} 结果核对计划`}}<AppIcon name="arrowRight" :size="18" /></button>

@@ -1,10 +1,21 @@
 from collections.abc import Generator
+import os
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
+
+from app.core.config import Settings
+
+# A developer's .env can point at a live database and enable a local LLM.
+# Apply the same explicit environment as CI before the application's first import.
+Settings.model_config['env_file'] = None
+if os.getenv('RUN_MYSQL_QA') != '1':
+    os.environ.setdefault('DATABASE_URL', 'sqlite+pysqlite:///:memory:')
+os.environ.update(ASSISTANT_PROVIDER='offline', DECISION_INTENT_URL='', KNOWLEDGE_EMBEDDING_URL='',
+                  SPEECH_PROVIDER='disabled', TTS_PROVIDER='disabled')
 
 from app.core.database import Base, get_db
 from app.main import app

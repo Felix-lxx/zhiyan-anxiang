@@ -21,14 +21,15 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
     obstacles = building_obstacles(world)
     roads["obstacles"] = obstacles
     active_building = home.get("id")
-    kitchen = world['parameters'].get('fire_source_type') == 'kitchen' or world['parameters'].get('patrol_indoor_layout')
+    kitchen = world['parameters'].get('fire_source_type') == 'kitchen'
+    has_layout = kitchen or world['parameters'].get('patrol_indoor_layout')
     dwellings = []
     stairwells = {}
-    if kitchen:
+    if has_layout:
         ground = kitchen_ground_height(home, max(.4, float(home.get("properties", {}).get("stair_width", width))))
         world['spatial_units'] = {'horizontal_meters_per_unit': 1, 'height_mode': 'meters', 'floor_height_meters': 3.2, 'ground_floor_height_meters': ground}
-        world['model_notice'] = '厨房示例户型，平面每单位按1米、高程按米冻结；非实测建筑，烟气为分区训练规则。'
-    def floor_height(floor): return round((floor-1)*3.2+ground, 4) if kitchen else floor*1.92
+        world['model_notice'] = '住宅示例户型，平面和高程按米冻结。仅用于教学模拟，须结合实测图纸人工复核。'
+    def floor_height(floor): return round((floor-1)*3.2+ground, 4) if has_layout else floor*1.92
 
     def node(key, label, px, py, height=0, kind="outdoor", floor=0):
         value = dict(id=key, name=label, x=px, y=py, height=height, kind=kind, floor=floor, is_exit=False, building_id=active_building)
@@ -50,11 +51,13 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
         floors = max(1, building.get("floors", 1))
         stair_width = max(.4, float(building.get("properties", {}).get("stair_width", width)))
         room_geometry = None
-        if kitchen:
+        if has_layout:
             try:
                 room_geometry = kitchen_rooms(building, stair_width)
             except ValueError:
-                if active_building == home.get('id'):
+                if (kitchen and active_building == home.get('id')) or any(
+                    p.get('requested_room') and p.get('building_id') == active_building for p in world['residents']
+                ):
                     raise
                 # Other buildings can retain their ordinary residential topology.
         core = kitchen_stairwell(building, stair_width) if room_geometry else None
@@ -140,14 +143,17 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
                         link(room_id, portal, 'room', .9)
                     link(portal, hall, 'corridor', CORRIDOR_CLEAR_WIDTH)
         room_occupants = {}
-        for index, person in enumerate(p for p in world["residents"] if p.get("building_id") == active_building):
+        building_people = [p for p in world["residents"] if p.get("building_id") == active_building]
+        # Reserve named rooms before allocating remaining residential capacity.
+        building_people.sort(key=lambda p: (not p.get('requested_room'), 'requested_room' not in p))
+        for index, person in enumerate(building_people):
             floor = max(1, min(floors, person["floor"]))
             if room_geometry:
                 first_side = world['parameters'].get('fire_room', 'east')
                 preferred = first_side if building.get('properties', {}).get('room_layout') or (index//floors)%2 == 0 else ('west' if first_side == 'east' else 'east')
                 order = sorted(room_geometry, key=lambda key: key != preferred)
                 room = person.get('requested_room')
-                levels = [floor] if room else [floor, *[f for f in range(1, floors+1) if f != floor]]
+                levels = [floor] if 'requested_room' in person else [floor, *[f for f in range(1, floors+1) if f != floor]]
                 available = [(level, key) for level in levels
                              for key in ([room] if room else order)
                              if room_occupants.get(f'indoor:{active_building}:{level}:{key}', 0) < room_geometry[key]['capacity']]
@@ -203,7 +209,7 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
         edge.setdefault("kind", "outdoor")
         edge.update(start={k: lookup[edge["start_node_id"]][k] for k in ("x", "y", "height")}, end={k: lookup[edge["end_node_id"]][k] for k in ("x", "y", "height")})
     world["spatial_network"] = {"nodes": nodes, "edges": edges, "destinations": destinations, "berths": berths, "building_id": home.get("id"), "building_ids": [b.get("id") for b in buildings], "stair_width": width}
-    if kitchen:
+    if has_layout:
         if stairwells:
             world['spatial_network']['stairwells'] = stairwells
         world['spatial_network']['indoor_layout_version'] = 3

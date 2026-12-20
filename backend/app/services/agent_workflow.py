@@ -31,6 +31,8 @@ from app.services import agent_notifications
 from app.services.release_conditions import check_release, preceding_releases
 from app.services.water_resources import effective_spray, affected_release_steps
 from app.services.agent_draft import check_draft
+from app.services.command_lock import timed_command
+from app.services.agent_monitor import pending_proposals, queue_refresh, refresh_proposal
 
 ACTIVE = {"awaiting_approval", "executing", "waiting", "needs_review"}
 OPERATING = {"executing", "waiting"}
@@ -430,6 +432,8 @@ def relevant_changes(session, run, after, data=None):
         elif event.event_type == "command.accepted" and event.payload.get("kind") == "residents.assign":
             if ids.intersection(event.payload.get("arguments", {}).get("resident_ids", [])) and event.payload.get("command_id") not in own:
                 found.append(("taken_over", "目标居民收到人工或其他计划的新指令，自动执行已让出控制。"))
+        elif event.event_type == 'fire.ignited':
+            found.append(('needs_review', f'第 {event.elapsed_seconds} 秒发生新的起火事件，需按当前烟气与通行条件重新比较。'))
         elif event.event_type == "robot.alarm_confirmed" and run.scope.get("robot_broadcast") and not any(c.get("can_apply") for c in run.candidates):
             found.append(("needs_review", "自动火情巡检已完成，请按当前机器人位置重新比较并确认楼门广播任务。"))
         elif robot_owned and event.id not in own_events and event.event_type == "robot.replanned":
@@ -505,6 +509,7 @@ def run_payload(session, run, data):
             "at_seconds": data["elapsed_seconds"]}
 
 
+@timed_command
 def approve(session, drill, run, candidate_id, revision, identity):
     operations = ops()
     session.execute(select(DrillSession.id).where(DrillSession.id == drill.id).with_for_update())
@@ -515,20 +520,24 @@ def approve(session, drill, run, candidate_id, revision, identity):
     if drill.status not in {'running', 'paused'}: raise HTTPException(409, "请先开始演练，再确认执行。")
     candidate = next((p for p in run.candidates if p["id"] == candidate_id), None)
     if not candidate or not candidate["can_apply"]: raise HTTPException(409, "该方案当前不可执行。")
+    at = operations.effective_elapsed(drill)
+    operations.settle_patrol_at(session, drill, at)
+    approval_data = operations.snapshot(session, drill)
+    changes = relevant_changes(session, run, run.observed_sequence, approval_data)
+    if changes or candidate.get("navigation_geometry_version") != 1 or at - candidate["forecast_at"] > 45:
+        run.status = "needs_review"
+        run.reason = changes[0][1] if changes else "现场或方案时效已变化，尚未执行。请重新预演。"
+        if changes:
+            queue_refresh(run)
+        note(session, run, "invalidated", run.reason, at)
+        session.commit()
+        raise HTTPException(409, run.reason)
     if any(g.get("action") == "priority_assist" for g in candidate["groups"]):
-        fresh = operations.snapshot(session, drill)
-        if not staff_capacity(fresh["simulation"].get("world") or {}):
+        if not staff_capacity(approval_data["simulation"].get("world") or {}):
             raise HTTPException(409, "本场没有可用值守员，不能批准重点护送。")
     if run.scope.get("robot_broadcast"):
-        fresh = operations.snapshot(session, drill)
-        support, _ = robot_support(operations, session, drill, fresh, run.scope, run)
+        support, _ = robot_support(operations, session, drill, approval_data, run.scope, run)
         if not support["can_apply"]: raise HTTPException(409, support["notice"])
-    at = operations.effective_elapsed(drill)
-    if candidate.get("navigation_geometry_version") != 1 or at - candidate["forecast_at"] > 45 or relevant_changes(session, run, run.observed_sequence):
-        run.status, run.reason = "needs_review", "现场或方案时效已变化，尚未执行。请重新预演。"
-        note(session, run, "invalidated", run.reason, at); session.commit()
-        raise HTTPException(409, run.reason)
-    approval_data = operations.snapshot(session, drill)
     draft_check = check_draft(candidate, approval_data, run.scope)
     if not draft_check['valid']:
         run.status, run.reason = 'needs_review', '任务草案未通过批准前复核，请按当前现场重新比较。'
@@ -593,11 +602,14 @@ def advance_run(session, run, identity):
         session.commit(); session.refresh(run)
 
 
+@timed_command
 def _advance_run(session, run, identity, controlled):
     operations = ops()
     if run.status not in OPERATING: return
     drill = operations.require_drill(session, run.drill_session_id, identity.username)
     session.execute(select(DrillSession.id).where(DrillSession.id == drill.id).with_for_update())
+    if drill.status == 'running':
+        operations.settle_patrol_at(session, drill, operations.effective_elapsed(drill))
     data = operations.snapshot(session, drill)
     at = data["elapsed_seconds"]
     if drill.status == "paused": return
@@ -609,7 +621,10 @@ def _advance_run(session, run, identity, controlled):
     if changes:
         status, reason = next((c for c in changes if c[0] == "taken_over"), changes[0])
         run.status, run.reason = status, reason
-        if status == 'taken_over': agent_claims.release(session, run.id)
+        if status == 'taken_over':
+            agent_claims.release(session, run.id)
+        else:
+            queue_refresh(run)
         note(session, run, status, reason, at); session.commit(); return
     try:
         validate_graph(run.steps)
@@ -924,13 +939,15 @@ async def serve():
     import logging
     from app.core.database import SessionLocal
     @ops().serialized_command
-    def tick_one(run_id):
+    def tick_one(run_id, refresh):
         with SessionLocal() as session:
             run = session.get(AgentRun, run_id)
             if not run: return
             # Domain command execution rechecks ownership; no user access token is stored.
             identity = SimpleNamespace(username=run.actor)
             advance_run(session, run, identity)
+            if refresh or (run.status == 'needs_review' and run.scope.get('refresh_pending')):
+                refresh_proposal(session, run_id)
             reconcile_rollcall(session, run, identity)
             settle_checks(session, run, ops())
     while True:
@@ -939,8 +956,9 @@ async def serve():
                 pending = select(AgentDecisionCheck.run_id).where(AgentDecisionCheck.status == "pending")
                 ids = list(session.scalars(select(AgentRun.id).where(or_(
                     AgentRun.status.in_([*OPERATING, "awaiting_rollcall"]), AgentRun.id.in_(pending)))))
-            for run_id in ids:
-                try: await asyncio.to_thread(tick_one, run_id)
+                refresh_ids = set(session.scalars(pending_proposals()))
+            for run_id in dict.fromkeys([*ids, *refresh_ids]):
+                try: await asyncio.to_thread(tick_one, run_id, run_id in refresh_ids)
                 except Exception: logging.getLogger(__name__).exception("目标计划 %s 推进失败，将从命令台账恢复", run_id)
         except Exception: logging.getLogger(__name__).exception("目标计划调度失败")
         await asyncio.sleep(2)

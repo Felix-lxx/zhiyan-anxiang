@@ -101,6 +101,15 @@ export class ApiClient {
   async postPdf(path: string, body: unknown, signal?: AbortSignal) {
     return this.reportBlob(path, 'pdf', body, signal)
   }
+  speechStream(text: string, signal: AbortSignal, drillId?: string, sequence?: number) {
+    const query = new URLSearchParams()
+    if (drillId) query.set('drill_id', drillId)
+    if (drillId && sequence != null) query.set('sequence', String(sequence))
+    return this.response('/speech/synthesize/stream' + (query.size ? '?' + query : ''), {
+      method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8', Accept: 'application/x-ndjson' },
+      body: text, signal,
+    })
+  }
   async speechAudio(text: string, signal: AbortSignal) {
     const response = await this.response('/speech/synthesize', {
       method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8', Accept: 'audio/wav' },

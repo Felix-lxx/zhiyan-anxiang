@@ -1,9 +1,7 @@
 """Freeze scoped plan and observed movement evidence before the report is exported."""
 from copy import deepcopy
 
-from sqlalchemy import select
-
-from app.models.agent import AgentRun
+from app.services.agent_index import chronological_runs
 
 
 def candidate_evidence(candidate):
@@ -62,7 +60,7 @@ def freeze_evacuation(session, drill, simulation, events):
             'rollcall': rollcall if person['counted'] else None,
         })
     plans = []
-    for run in session.scalars(select(AgentRun).where(AgentRun.drill_session_id == drill.id).order_by(AgentRun.created_at, AgentRun.id)):
+    for run in chronological_runs(session, drill.id):
         if run.scope.get('resident_ids') and not resident_ids.intersection(run.scope['resident_ids']):
             continue
         revisions = [{'revision': item['revision'], 'candidates': deepcopy(item['comparison'])}

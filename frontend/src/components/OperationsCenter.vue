@@ -4,6 +4,8 @@ import type { DrillIndex, DrillEvent, DrillTask, Resident, Simulation, Robot, Dr
 import { createApiClient, type ReportFormat } from '../api/client'
 import ReportExport from './ReportExport.vue'
 import { playback } from '../audio/playback'
+import { eligibleAlert } from '../audio/speechStream'
+import alertPhrases from '../audio/alertPhrases.json'
 import { connectLive, isNewerState } from '../api/live'
 import type { TaskActionKind } from '../domain/task'
 import type { AgentLiveState } from '../domain/agent'
@@ -633,10 +635,22 @@ function playCue(event: DrillEvent): void {
   latestCue.value = event.message; if (!soundEnabled.value || !audioContext) return
   const oscillator = audioContext.createOscillator(), gain = audioContext.createGain(); oscillator.type = event.event_type.startsWith('inject.') ? 'sawtooth' : 'sine'; oscillator.frequency.value = event.event_type.startsWith('inject.') ? 620 : 420; gain.gain.setValueAtTime(.0001, audioContext.currentTime); gain.gain.exponentialRampToValueAtTime(.08, audioContext.currentTime + .03); gain.gain.exponentialRampToValueAtTime(.0001, audioContext.currentTime + .48); oscillator.connect(gain).connect(audioContext.destination); oscillator.start(); oscillator.stop(audioContext.currentTime + .5)
   if (event.event_type.startsWith('inject.') || ['hazard.detected','fire.ignited'].includes(event.event_type)) {
-    playback.enqueue({ owner: cueOwner, text: event.message, api, priority: true })
+    const drillId = current.value?.id
+    const valid = () => !!current.value && current.value.id === drillId && soundEnabled.value
+      && eligibleAlert(event, current.value, !!replay.value)
+    const phrase = alertPhrases[event.event_type as keyof typeof alertPhrases] || event.message
+    playback.enqueue({ owner: cueOwner, text: phrase, api, priority: true, drillId, sequence: event.sequence, valid })
   }
 }
 
+watch([() => current.value?.elapsed_seconds, () => current.value?.status, () => current.value?.events[0]?.sequence, () => !!replay.value], () => playback.prune())
+const cueStatus = computed(() => {
+  const state = playback.state.value
+  if (state.failedOwner === cueOwner) return '语音未完成，请查看文字告警。'
+  if (state.owner !== cueOwner) return ''
+  if (state.source === 'device') return '千问不可用，正在使用设备语音。'
+  return state.caption ? '正在播报　' + state.caption : '正在准备语音…'
+})
 watch(selectedSceneId, () => { form.value.name=''; drillGeneration++; drillRequest?.abort(); drillLoading.value=false; desiredDrillId = ''; current.value = null; stopLive?.(); void loadDrills() })
 watch(() => current.value?.id, () => {
   commandNotice.value = ''; clearTimeout(commandNoticeTimer)
@@ -649,16 +663,18 @@ watch(() => props.accessToken, token => { if (token && current.value && current.
 watch(() => current.value?.events[0]?.sequence, () => {
   const fresh = (current.value?.events ?? []).filter(event => !spokenEvents.has(event.sequence))
   for (const event of fresh) spokenEvents.add(event.sequence)
-  if (replay.value || !fresh.length) return
-  const alerts = fresh.filter(event => event.event_type.startsWith('inject.') || ['hazard.detected','fire.ignited'].includes(event.event_type))
-  for (const event of alerts.length ? alerts.reverse() : fresh.slice(0, 1)) playCue(event)
+  const drill = current.value
+  if (replay.value || !fresh.length || !drill || drill.status !== 'running') return
+  const visible = fresh.filter(e => e.event_type !== 'patrol.sampled' && eligibleAlert(e, drill, false))
+  const alerts = visible.filter(event => event.event_type.startsWith('inject.') || ['hazard.detected','fire.ignited'].includes(event.event_type))
+  for (const event of alerts.length ? alerts.reverse() : visible.slice(0, 1)) playCue(event)
 })
 watch(highContrast, value => localStorage.setItem('zhiyan_high_contrast', value ? '1' : '0'))
 watch(replayPlaying, playing => { if (replayTimer) window.clearInterval(replayTimer); replayTimer = playing ? window.setInterval(() => { if (replayLoading.value) return; if (replayAt.value >= (current.value?.elapsed_seconds ?? 0)) { replayPlaying.value = false; return }; void seekReplay(replayAt.value + 1) }, 1000) : null })
 watch(showParallel, (visible) => { if (parallelTimer) window.clearInterval(parallelTimer); parallelTimer = visible ? window.setInterval(() => void refreshBranchWorlds(), 3000) : null })
 onMounted(() => { void loadScenes(); document.addEventListener('keydown', onEscape) })
 onBeforeUnmount(() => { sceneGeneration++; indexGeneration++; drillGeneration++; sceneRequest?.abort(); indexRequest?.abort(); drillRequest?.abort(); document.removeEventListener('keydown', onEscape); if (replayTimer) window.clearInterval(replayTimer); replayRequest++ })
-onBeforeUnmount(() => { playback.clear(); desiredDrillId = ''; stopLive?.(); clearSpatialPreview(); clearTimeout(commandNoticeTimer); if (directorTimer) window.clearInterval(directorTimer); if (parallelTimer) window.clearInterval(parallelTimer); void audioContext?.close() })
+onBeforeUnmount(() => { playback.close(); desiredDrillId = ''; stopLive?.(); clearSpatialPreview(); clearTimeout(commandNoticeTimer); if (directorTimer) window.clearInterval(directorTimer); if (parallelTimer) window.clearInterval(parallelTimer); void audioContext?.close() })
 </script>
 
 <template>
@@ -691,7 +707,7 @@ onBeforeUnmount(() => { playback.clear(); desiredDrillId = ''; stopLive?.(); cle
           <button class="locate-unresolved" type="button" :disabled="!unresolved.length&&!uncountedArrivals.length" @click="uncountedArrivals.length?openRollcall():arena?.focusResident(unresolved.find(p => p.status === 'missing')?.id ?? unresolved[0]!.id)"><AppIcon name="target" /><span>{{uncountedArrivals.length?`${uncountedArrivals.length} 人待清点 · 立即核验`:unresolved.length?'定位未撤离 '+unresolved.length+' 人':'全部完成清点'}}</span></button>
         </aside>
         <DirectorDock :patrol="Boolean(displayed.simulation.patrol)" :active="assistantOpen ? 'assistant' : drawer" :task-count="activeTaskCount" :verification-count="verificationTasks.length" :urgent-count="urgentTaskCount" :event-count="displayed.events.length" :score="(current.score ?? current.score_preview).total_score" :score-final="Boolean(current.score)" @open="openDock" />
-        <div class="director-intelligence" role="status"><strong>{{ replay ? '历史过程只读；拖动底部时间轴查看当时的道路、人员和任务' : current.status === 'ended' ? '本场已结束。查看评分证据，或从底部回放关键过程。' : latestCue }}</strong></div>
+        <div class="director-intelligence" role="status"><strong>{{ replay ? '历史过程只读；拖动底部时间轴查看当时的道路、人员和任务' : current.status === 'ended' ? '本场已结束。查看评分证据，或从底部回放关键过程。' : latestCue }}</strong><small v-if="cueStatus && !replay">{{ cueStatus }}</small></div>
         <KeepAlive :key="current.id" :max="7">
         <UiDrawer v-if="drawer !== 'none'" :key="drawer" :section="drawer" v-slot="{ section: drawer }" class="director-drawer" :initial-focus="drawer==='vehicles'?'#vehicle-dispatch-heading':undefined" :title="drawerTitle" :subtitle="replay ? '历史时刻 ' + displayClock : '与当前场次实时联动'" @close="closeFloatingPanels">
           <UiToast v-if="error" :message="error" tone="danger" @dismiss="error=''"/>

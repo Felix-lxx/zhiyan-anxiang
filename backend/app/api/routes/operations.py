@@ -421,15 +421,20 @@ def settle_patrol(session, drill, world, events, elapsed):
     return recorded
 
 
-def settle_clock(session, drill):
-    """Cut the running interval under the drill row lock, including paused recovery."""
-    session.refresh(drill, with_for_update=True)
-    cut = effective_elapsed(drill)
+def settle_patrol_at(session, drill, cut):
+    """Record due patrol evidence without stopping the clock. Caller owns the drill lock."""
     world = frozen_world(session, drill)
     if world and world.get('patrol'):
         history = list(session.scalars(select(DrillEvent).where(
             DrillEvent.drill_session_id == drill.id).order_by(DrillEvent.sequence)))
         settle_patrol(session, drill, world, history, cut)
+
+
+def settle_clock(session, drill):
+    """Cut the running interval under the drill row lock, including paused recovery."""
+    session.refresh(drill, with_for_update=True)
+    cut = effective_elapsed(drill)
+    settle_patrol_at(session, drill, cut)
     drill.elapsed_seconds = cut
     drill.started_at = None
     return cut
@@ -610,7 +615,7 @@ def calculate_score_data(session: Session, drill: DrillSession, events: list[Dri
         history = events if events is not None else list(session.scalars(select(DrillEvent).where(DrillEvent.drill_session_id == drill.id).order_by(DrillEvent.sequence)))
         sim = simulation or simulation_state(drill, history, session=session)
         if world.get('ignition_mode') == 'patrol_timeout' and sim['fire']['intensity'] == 0 and not any(e.event_type=='fire.ignited' for e in history):
-            from app.services.scoring import score_patrol
+            from app.services.patrol_score import score_patrol
             return score_patrol(history, sim['patrol'])
         from app.services.scoring import score_frozen_world
         return score_frozen_world(world, history, sim)
@@ -668,7 +673,13 @@ def score_drill(session: Session, drill: DrillSession) -> DrillScore:
         from app.services.response_evidence import freeze_response
 
         completed_task_ids = {event.payload.get("task_id") for event in events if event.event_type == "task.completed"}
-        total_tasks = session.scalar(select(func.count(DecisionTask.id)).where(DecisionTask.scene_version_id == drill.scene_version_id)) or 0
+        frozen_tasks = (simulation.get('world') or {}).get('tasks')
+        if frozen_tasks is not None:
+            task_ids = {t['id'] for t in frozen_tasks}
+            completed_task_ids.intersection_update(task_ids)
+            total_tasks = len(task_ids)
+        else:
+            total_tasks = session.scalar(select(func.count(DecisionTask.id)).where(DecisionTask.scene_version_id == drill.scene_version_id)) or 0
         ended_event.payload = {
             **ended_event.payload,
             "final_summary": simulation["summary"],

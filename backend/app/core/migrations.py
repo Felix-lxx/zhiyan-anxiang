@@ -39,6 +39,10 @@ def run_schema_migrations(engine: Engine) -> None:
             "version VARCHAR(64) PRIMARY KEY, applied_at TIMESTAMP NOT NULL)"
         ))
         applied = {row[0] for row in connection.execute(text("SELECT version FROM schema_migrations"))}
+        if '20261218_speech_records' not in applied and inspect(connection).has_table('drill_sessions'):
+            from app.models.operations import SpeechRecord
+            SpeechRecord.__table__.create(bind=connection, checkfirst=True)
+            mark_applied(connection, '20261218_speech_records')
         if '20261213_knowledge_index' not in applied and inspect(connection).has_table('knowledge_chunks'):
             columns = {c['name'] for c in inspect(connection).get_columns('knowledge_chunks')}
             if 'token_count' not in columns:

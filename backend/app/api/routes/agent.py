@@ -59,6 +59,8 @@ def request_fingerprint(payload):
         values.pop('goal_review_fingerprint', None)
     if values.get('reviewed_interpretation') is None:
         values.pop('reviewed_interpretation', None)
+    if not values.get('auto_replan'):
+        values.pop('auto_replan', None)
     if not values.get('semantic_retrieval'):
         values.pop('semantic_retrieval', None)
     for field in ('household_ids', 'priority_household_ids', 'forbidden_edge_ids'):
@@ -84,7 +86,8 @@ def owned_run(session, drill_id, run_id, identity):
 def list_runs(drill_id: str, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     drill = operations.require_drill(session, drill_id, identity.username)
     data = operations.snapshot(session, drill)
-    runs = session.scalars(select(AgentRun).where(AgentRun.drill_session_id == drill_id, AgentRun.actor == identity.username).order_by(AgentRun.status.in_([*ACTIVE, 'awaiting_rollcall']).desc(), AgentRun.created_at.desc()).limit(8)).all()
+    from app.services.agent_index import recent_runs
+    runs = recent_runs(session, drill_id, identity.username)
     return {"buildings": buildings_for(data), "roads":road_options(data), "runs": [run_payload(session, r, data) for r in runs],
             "drill_status": drill.status, "responsibilities": responsibility_view(data),
             "local_model_configured": bool(get_settings().decision_intent_url)}
@@ -273,7 +276,8 @@ def _create_after_interpretation(session, drill_id, payload, interpretation, pla
             raise HTTPException(409, '目标对象或约束已变化，请重新核对目标后生成方案。')
         payload = normalized_request(payload)
     scope = resolve_scope(data, payload, interpretation)
-    scope.update(pause_for_review=payload.pause_for_review, include_case_tasks=payload.include_case_tasks)
+    scope.update(pause_for_review=payload.pause_for_review, include_case_tasks=payload.include_case_tasks,
+                 auto_replan=payload.auto_replan)
     scope['semantic_retrieval'] = payload.semantic_retrieval
     if confirmed:
         scope['goal_contract'] = confirmed['contract']

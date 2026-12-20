@@ -5,7 +5,7 @@ import { PcmRecorder } from '../audio/recorder'
 import AppIcon from './AppIcon.vue'
 import { playback } from '../audio/playback'
 
-const props = defineProps<{ apiBaseUrl: string; accessToken: string; disabled?: boolean; destination?: string; tone?:'light'|'dark' }>()
+const props = defineProps<{ apiBaseUrl: string; accessToken: string; drillId?: string; disabled?: boolean; destination?: string; tone?:'light'|'dark' }>()
 const emit = defineEmits<{ transcript: [text: string]; activity:[active:boolean] }>()
 const api = createApiClient(props.apiBaseUrl, () => props.accessToken)
 const configured = ref(false), loading = ref(true), seconds = ref(0), error = ref('')
@@ -66,7 +66,7 @@ async function finish() {
     const audio = await capture.finish()
     if (current !== generation) return
     const abort = new AbortController(); request = abort
-    const result = await api.post<{ text: string }>('/speech/transcribe', audio, { signal: abort.signal })
+    const result = await api.post<{ text: string }>('/speech/transcribe' + (props.drillId ? '?drill_id=' + encodeURIComponent(props.drillId) : ''), audio, { signal: abort.signal })
     if (current === generation) { lastTranscript.value=result.text; emit('transcript', result.text); state.value = 'idle' }
   } catch (cause) {
     if (current === generation) { error.value = cause instanceof Error ? cause.message : '听写失败，请重试。'; state.value = 'idle' }

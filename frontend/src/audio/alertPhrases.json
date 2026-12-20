@@ -1,0 +1,7 @@
+{
+  "hazard.detected": "巡检车发现隐患，请核验。",
+  "fire.ignited": "发现火情，请查看现场。",
+  "inject.channel_blocked": "道路封禁，请检查路线。",
+  "inject.hydrant_failure": "消防栓故障，请检查水源。",
+  "inject.resident_missing": "有居民失联，请核对人员。"
+}

@@ -31,8 +31,9 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
         patrol = freeze_patrol(config, site)
         for key in ('ground_point','hazard_object_id','hazard_floor','hazard_room','additional_hazards','hazard_type','latent_s'):
             parameters.pop(key,None)
-        if config.hazard_type=='kitchen':
-            parameters['patrol_indoor_layout']=True
+        members = (parameters.get('population_profile') or {}).get('placed_members', [])
+        if config.hazard_type == 'kitchen' or any(member.get('room_key') for member in members):
+            parameters['patrol_indoor_layout'] = True
         parameters['fire_source'] = {'schema_version': 1, 'source_type': 'outdoor_point',
                                      'location': {'kind': 'ground', 'community_version_id': version.community_version_id}}
         source_object = None
@@ -122,7 +123,7 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
             for index,hazard in enumerate(patrol['hazards'][1:],2):
                 tasks.append({**tasks[0], 'id':str(uuid4()), 'hazard_id':hazard['id'],
                               'title':f'核查隐患 {index} 及处置结果'})
-        if parameters.get('patrol_indoor_layout'):
+        if config.hazard_type == 'kitchen':
             from app.services.indoor_fire import attach_indoor_environment
             from app.services.kitchen_equipment import attach_kitchen_equipment
             obj = session.get(MapObject,config.hazard_object_id)
@@ -174,16 +175,12 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
 
 def projected_tasks(world: dict, events: list, elapsed: int, simulation: dict, robot: dict | None) -> list[dict]:
     from app.services.task_staff import acceptance_blockers
-    from app.services.task_workflow import requires_action_report
-    alarm_at = next((e.elapsed_seconds for e in events if e.event_type == "robot.alarm_confirmed"), None)
-    hazard_at = next((e.elapsed_seconds for e in events if e.event_type in {'hazard.detected', 'fire.ignited'}), None)
+    from app.services.task_workflow import requires_action_report, task_start_times
+    starts = task_start_times(world['tasks'], events)
     result = []
     for source in world["tasks"]:
         hid = source.get('hazard_id')
-        if hid:
-            hazard_at = next((e.elapsed_seconds for e in events if e.event_type in {'hazard.detected','fire.ignited'}
-                              and e.payload.get('hazard_id','hazard-1')==hid),None)
-        confirmed = hazard_at if source.get('trigger') == 'hazard_check' else alarm_at
+        confirmed = starts[source['id']]
         if source.get('trigger') == 'hazard_check' and confirmed is not None:
             survey = simulation.get('patrol') or {}
             location = next((h['target_xy_m'] for h in survey.get('hazards',[]) if h['id']==hid),survey.get('target_xy_m'))

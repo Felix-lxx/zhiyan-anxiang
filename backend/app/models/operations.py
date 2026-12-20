@@ -163,3 +163,23 @@ class DrillScore(Base):
     details: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     recommendations: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(UTC), nullable=False)
+
+
+class SpeechRecord(Base):
+    """Audit timing and attribution without archiving microphone or private prompt audio."""
+    __tablename__ = 'speech_records'
+    __table_args__ = (Index('ix_drill_speech_time', 'drill_session_id', 'created_at'),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    drill_session_id: Mapped[str] = mapped_column(ForeignKey('drill_sessions.id', ondelete='CASCADE'), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(UTC))
+    elapsed_seconds: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(8))
+    provider: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(20))
+    text_sha256: Mapped[str | None] = mapped_column(String(64))
+    characters: Mapped[int] = mapped_column(Integer, default=0)
+    audio_ms: Mapped[int] = mapped_column(Integer, default=0)
+    first_frame_ms: Mapped[int | None] = mapped_column(Integer)
+    total_ms: Mapped[int] = mapped_column(Integer)
+    source_sequence: Mapped[int | None] = mapped_column(Integer)

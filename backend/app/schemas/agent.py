@@ -14,6 +14,7 @@ class GoalCreate(BaseModel):
     reviewed_interpretation: GoalInterpretation | None = None
     semantic_retrieval: bool = False
     pause_for_review: bool = False
+    auto_replan: bool = False
     include_case_tasks: bool = False
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")

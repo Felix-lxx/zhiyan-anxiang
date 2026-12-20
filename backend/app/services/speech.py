@@ -196,3 +196,66 @@ async def transcribe(settings: Settings, pcm: bytes) -> str:
         raise SpeechError('语音听写超时，请检查网络后重试。') from None
     except Exception:
         raise SpeechError('无法连接讯飞听写，请检查服务权限、密钥和后端网络。') from None
+
+
+class PCMFrames:
+    """Validate the producer stream before sending any audio bytes to the browser."""
+    def __init__(self):
+        self.rate = self.samples = 0
+        self.done = False
+
+    def accept(self, packet):
+        invalid = SpeechError('千问语音流不完整，请查看文字。')
+        if self.done or not isinstance(packet, dict):
+            raise invalid
+        if packet.get('error') == 'busy':
+            raise SpeechError('千问正在处理其他语音，请稍后重试。', 429)
+        if packet.get('done') is True:
+            if not self.samples or packet.get('samples') != self.samples:
+                raise invalid
+            self.done = True
+            return {'done': True, 'samples': self.samples, 'cached': packet.get('cached') is True}
+        pcm, rate = packet.get('pcm'), packet.get('rate')
+        if not isinstance(pcm, str) or len(pcm) > 49152 or type(rate) is not int or not 16000 <= rate <= 48000:
+            raise invalid
+        try:
+            size = len(base64.b64decode(pcm, validate=True))
+        except ValueError:
+            raise invalid from None
+        if not size or size % 2 or (self.rate and self.rate != rate) or self.samples * 2 + size > 4_000_000:
+            raise invalid
+        self.rate, self.samples = rate, self.samples + size // 2
+        return {'pcm': pcm, 'rate': rate}
+
+
+async def stream_pcm(settings: Settings, text: str):
+    timeout = settings.speech_local_timeout_seconds
+    frames = PCMFrames()
+    try:
+        async with asyncio.timeout(timeout), httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout, connect=2), trust_env=False, follow_redirects=False) as client:
+            async with client.stream('POST', loopback_url(settings.speech_tts_url) + '/synthesize/stream',
+                                     content=text.encode('utf-8'),
+                                     headers={'Content-Type': 'text/plain; charset=utf-8'}) as response:
+                if response.status_code == 429:
+                    raise SpeechError('千问语音服务正忙。', 429)
+                response.raise_for_status()
+                if response.headers.get('content-type', '').split(';')[0] != 'application/x-ndjson':
+                    raise ValueError()
+                pending = bytearray()
+                async for chunk in response.aiter_bytes():
+                    pending.extend(chunk)
+                    while (end := pending.find(b'\n')) >= 0:
+                        if end > 50000:
+                            raise ValueError()
+                        packet = json.loads(bytes(pending[:end]))
+                        del pending[:end+1]
+                        yield frames.accept(packet)
+                    if len(pending) > 50000:
+                        raise ValueError()
+                if pending or not frames.done:
+                    raise SpeechError('千问语音连接提前结束。')
+    except TimeoutError:
+        raise SpeechError('千问语音流超时，请继续使用文字。', 504) from None
+    except (httpx.HTTPError, ValueError, RecursionError):
+        raise SpeechError('千问语音流暂不可用，请继续使用文字。') from None

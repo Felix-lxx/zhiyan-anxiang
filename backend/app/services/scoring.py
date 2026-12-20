@@ -8,32 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 from app.services.score_evidence import attach_result_evidence
-
-
-def score_patrol(history, patrol):
-    milestones = {event.event_type: event for event in history}
-    detected = milestones.get('hazard.detected')
-    resolved = milestones.get('hazard.resolved')
-    last = milestones.get('patrol.sampled')
-    applicable = patrol['state'] not in {'ready', 'undetermined'}
-
-    def item(name, value, maximum, evidence, event):
-        return {'name': name, 'score': value, 'max_score': maximum, 'evidence': evidence,
-                'event_ids': [event.id] if event else [], **({'at_seconds': event.elapsed_seconds} if event else {})}
-
-    coverage = f"已扫 {patrol['covered_m2']} / {patrol['eligible_m2']} 平方米" if last else '等待首次采样'
-    details = [item('限时发现隐患', 55 if detected else 0, 55 if applicable else 0,
-                    f"第 {detected.elapsed_seconds} 秒确认" if detected else '暂无确认记录', detected),
-               item('人工核验回执', 30 if resolved else 0, 30 if detected else 0,
-                    '已提交核验结果' if resolved else '等待核验结果', resolved),
-               item('巡检证据完整性', 15 if last else 0, 15 if applicable else 0, coverage, last),
-               item('疏散与灭火处置', 0, 0, '场内尚无火情处置记录', None)]
-    maximum = sum(entry['max_score'] for entry in details)
-    score = round(sum(entry['score'] for entry in details)/maximum*100) if maximum else 0
-    recommendations = (['按已确认位置提交核查回执，保留责任岗位和处置结果。'] if detected and not resolved else
-                       ['选择有明显遮挡的对照点并复训，保留同一路线和时限。'] if resolved else
-                       ['回放采样覆盖，核对是否有可达的观察位和连续有效读数。'])
-    return {'total_score': score, 'details': details, 'recommendations': recommendations}
+from app.services.patrol_score import apply_patrol_response
+from app.services.task_workflow import task_start_times
 
 
 def score_frozen_world(world: dict[str, Any], history: list[Any], simulation: dict[str, Any]) -> dict[str, Any]:
@@ -47,21 +23,20 @@ def score_frozen_world(world: dict[str, Any], history: list[Any], simulation: di
         None,
     )
     tasks = world.get("tasks", [])
-    timely = sum(
-        task["id"] in completed
-        and alarm is not None
-        and completed[task["id"]].elapsed_seconds - alarm.elapsed_seconds <= task["deadline_seconds"]
-        for task in tasks
-    )
-    late_tasks = []
-    if alarm is not None:
-        for task in tasks:
-            done = completed.get(task['id'])
-            deadline = alarm.elapsed_seconds + task['deadline_seconds']
-            if done is not None and done.elapsed_seconds > deadline:
-                late_tasks.append({'task_id': task['id'], 'title': task.get('title', task['id']),
-                                   'deadline_seconds': deadline, 'completed_seconds': done.elapsed_seconds,
-                                   'late_seconds': done.elapsed_seconds - deadline, 'event_id': done.id})
+    starts = task_start_times(tasks, history)
+    timely, late_tasks = 0, []
+    for task in tasks:
+        done = completed.get(task['id'])
+        start = starts[task['id']]
+        if done is None or start is None:
+            continue
+        deadline = start + task['deadline_seconds']
+        if start <= done.elapsed_seconds <= deadline:
+            timely += 1
+        elif done.elapsed_seconds > deadline:
+            late_tasks.append({'task_id': task['id'], 'title': task.get('title', task['id']),
+                               'deadline_seconds': deadline, 'completed_seconds': done.elapsed_seconds,
+                               'late_seconds': done.elapsed_seconds - deadline, 'event_id': done.id})
     vulnerable = [person for person in residents if person["vulnerable"]]
     arrivals = [
         person.get("assembly_arrived_at_seconds", person.get("evacuated_at_seconds"))
@@ -124,6 +99,10 @@ def score_frozen_world(world: dict[str, Any], history: list[Any], simulation: di
         }
         for name, value, maximum, kind, explanation in criteria
     ]
+    if world.get('ignition_mode') == 'patrol_timeout' and simulation.get('patrol'):
+        details[4]['evidence'] = '起火告警后 30 秒内核对责任岗位回执。'
+        apply_patrol_response(details[4], simulation['patrol'], history,
+                              5 if acknowledgement and acknowledgement.elapsed_seconds - alarm.elapsed_seconds <= 30 else 0)
     attach_result_evidence(details, history, simulation)
     if late_tasks:
         task_detail = details[2]

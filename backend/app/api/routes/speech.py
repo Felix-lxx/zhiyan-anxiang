@@ -1,5 +1,8 @@
 """Authenticated, bounded audio intake. Audio is never written to disk."""
 import asyncio
+import json
+from time import monotonic
+from fastapi.responses import StreamingResponse
 from contextlib import suppress
 from threading import Lock
 
@@ -7,7 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.api.routes.auth import AuthenticatedIdentity, get_current_identity
 from app.core.config import get_settings
-from app.services.speech import MAX_AUDIO_BYTES, SpeechError, speech_status, synthesize, transcribe
+from app.services.speech import MAX_AUDIO_BYTES, SpeechError, speech_status, synthesize, transcribe, stream_pcm
+from app.services import speech_audit
 
 router = APIRouter(tags=['speech'])
 _guard = Lock()
@@ -57,7 +61,7 @@ async def until_disconnect(request: Request, operation):
 
 
 @router.post('/speech/transcribe')
-async def recognize(request: Request, identity: AuthenticatedIdentity = Depends(get_current_identity)):
+async def recognize(request: Request, identity: AuthenticatedIdentity = Depends(get_current_identity), drill_id: str | None = None):
     settings = get_settings()
     if not speech_status(settings)['configured']:
         raise HTTPException(503, '语音听写尚未配置，请联系管理员。')
@@ -71,10 +75,17 @@ async def recognize(request: Request, identity: AuthenticatedIdentity = Depends(
         pcm = await read_audio_request(request, MAX_AUDIO_BYTES, '录音超过 30 秒，请缩短后重试。')
         if len(pcm) < 8000 or len(pcm) % 2:
             raise HTTPException(422, '录音太短或格式不正确，请重新录音。')
+        receipt = await asyncio.to_thread(speech_audit.begin, drill_id, identity.username, 'asr', settings.speech_provider)
+        text, status = '', 'cancelled'
         try:
             text = await until_disconnect(request, transcribe(settings, pcm))
+            status = 'completed'
         except SpeechError as exc:
+            status = 'failed'
             raise HTTPException(exc.status_code, str(exc)) from None
+        finally:
+            if receipt:
+                await asyncio.to_thread(speech_audit.finish, receipt, status, text, round(len(pcm)/32))
         return {'text': text, 'provider': settings.speech_provider, 'duration_seconds': round(len(pcm) / 32000, 2)}
     finally:
         with _guard:
@@ -110,3 +121,57 @@ async def speak(request: Request, identity: AuthenticatedIdentity = Depends(get_
     finally:
         with _guard:
             _speaking.discard(identity.username)
+
+
+@router.get('/drills/{drill_id}/speech-records')
+def records(drill_id: str, response: Response, identity: AuthenticatedIdentity = Depends(get_current_identity)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return speech_audit.history(drill_id, identity.username)
+
+
+@router.post('/speech/synthesize/stream')
+async def stream(request: Request, identity: AuthenticatedIdentity = Depends(get_current_identity),
+                 drill_id: str | None = None, sequence: int | None = None):
+    settings = get_settings()
+    if not speech_status(settings)['tts_configured']:
+        raise HTTPException(503, '千问语音播报尚未配置。')
+    if request.headers.get('content-type', '').split(';')[0].strip() != 'text/plain':
+        raise HTTPException(415, '请提交 UTF-8 文字。')
+    try:
+        text = (await read_audio_request(request, 720, '播报文字过长。')).decode('utf-8').strip()
+    except UnicodeDecodeError:
+        raise HTTPException(422, '文字编码无效。') from None
+    if not 1 <= len(text) <= 180:
+        raise HTTPException(422, '每次播报支持 1–180 个字符。')
+    receipt = await asyncio.to_thread(speech_audit.begin, drill_id, identity.username, 'tts',
+                                      settings.tts_provider, sequence)
+    with _guard:
+        if identity.username in _speaking or len(_speaking) >= 3:
+            raise HTTPException(429, '语音播报正在处理，请稍后重试。')
+        _speaking.add(identity.username)
+
+    async def deliver():
+        started = monotonic()
+        state, first_ms, audio_ms = 'cancelled', None, 0
+        try:
+            async for packet in stream_pcm(settings, text):
+                if packet.get('pcm'):
+                    if first_ms is None:
+                        first_ms = round((monotonic() - started) * 1000)
+                    rate = packet['rate']
+                elif packet.get('done'):
+                    audio_ms = round(packet['samples'] * 1000 / rate)
+                    state = 'completed'
+                yield (json.dumps(packet, separators=(',', ':')) + '\n').encode('ascii')
+        except SpeechError as exc:
+            state = 'failed'
+            yield (json.dumps({'error': str(exc), 'code': exc.status_code}) + '\n').encode('ascii')
+        finally:
+            with _guard:
+                _speaking.discard(identity.username)
+            if receipt:
+                await asyncio.shield(asyncio.to_thread(speech_audit.finish, receipt, state, text, audio_ms, first_ms))
+
+    return StreamingResponse(deliver(), media_type='application/x-ndjson',
+                             headers={'Cache-Control': 'private, no-store, no-transform',
+                                      'X-Accel-Buffering': 'no', 'Content-Encoding': 'identity'})

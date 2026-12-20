@@ -1,6 +1,7 @@
 """Opt-in score v5: auditable coverage, worst wait and explicit evidence gaps."""
 import math
-from app.services.task_workflow import requires_action_report
+from app.services.task_workflow import requires_action_report, task_start_times
+from app.services.patrol_score import apply_patrol_response
 
 
 def apply_policy(report, world, history, simulation):
@@ -10,6 +11,7 @@ def apply_policy(report, world, history, simulation):
     alarm = next((e for e in history if e.event_type == 'robot.alarm_confirmed'), None)
     task_row = rows['按时核验处置']
     verified, timely, gaps = [], [], []
+    starts = task_start_times(tasks, history)
     for task in tasks:
         events = [e for e in history if e.payload.get('task_id') == task['id']]
         release = max((getattr(e, 'sequence', 0) for e in events if e.event_type == 'task.released'), default=-1)
@@ -32,7 +34,8 @@ def apply_policy(report, world, history, simulation):
                         and arrived.elapsed_seconds <= e.elapsed_seconds <= done.elapsed_seconds for e in events)
         if valid:
             verified.append(task['id'])
-            if alarm and 0 <= done.elapsed_seconds - alarm.elapsed_seconds <= task['deadline_seconds']:
+            start = starts[task['id']]
+            if start is not None and 0 <= done.elapsed_seconds - start <= task['deadline_seconds']:
                 timely.append(task['id'])
         else:
             gaps.append({'task_id': task['id'], 'reason':
@@ -48,6 +51,8 @@ def apply_policy(report, world, history, simulation):
     covered = len(responses.intersection(required))
     rows['感知与响应'].update(score=(5 if alarm else 0) + round(5*covered/max(1, len(required))),
                               evidence=f'演练时钟确认后30秒内，责任角色响应 {covered}/{len(required)}；重复回执不增加覆盖。')
+    if world.get('ignition_mode') == 'patrol_timeout' and simulation.get('patrol'):
+        apply_patrol_response(rows['感知与响应'], simulation['patrol'], history, round(5*covered/max(1, len(required))))
     waits = sorted(max(0., float(person.get('queue_seconds', 0))) for person in people)
     longest = max(waits, default=0.)
     p95 = waits[max(0, math.ceil(len(waits)*.95)-1)] if waits else 0.

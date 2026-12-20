@@ -11,3 +11,22 @@ def freeze_workflow(world):
 
 def requires_action_report(world, task):
     return world.get('task_workflow_version', 1) >= 2 and task.get('kind') in {'gas_off', 'power_off'}
+
+
+def task_start_times(tasks, history):
+    """A hazard check has its own trigger, even if a different fire starts first."""
+    alarm = first_hazard = None
+    by_hazard = {}
+    for event in history:
+        if event.event_type == 'robot.alarm_confirmed' and alarm is None:
+            alarm = event.elapsed_seconds
+        if event.event_type in {'hazard.detected', 'fire.ignited'}:
+            if first_hazard is None:
+                first_hazard = event.elapsed_seconds
+            by_hazard.setdefault(event.payload.get('hazard_id', 'hazard-1'), event.elapsed_seconds)
+    result = {}
+    for task in tasks:
+        hid = task.get('hazard_id')
+        result[task['id']] = ((by_hazard.get(hid) if hid else first_hazard)
+                              if task.get('trigger') == 'hazard_check' else alarm)
+    return result

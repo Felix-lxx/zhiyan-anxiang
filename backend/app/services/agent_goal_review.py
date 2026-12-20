@@ -44,6 +44,8 @@ def review_goal(data, request, interpretation):
                 'completion': scope['completion']}
     contract.update(forbidden_edge_ids=scope['forbidden_edge_ids'], reported_smoke_exits=scope['reported_smoke_exits'],
                     road_assumption=scope['road_assumption'])
+    if normalized.auto_replan:
+        contract['auto_replan'] = True
     contract.update(household_ids=scope['household_ids'], priority_household_ids=scope['priority_household_ids'])
     # A confirmation fingerprint is not an authorization credential. All scope,
     # access and command checks still run again when a plan is created/approved.
