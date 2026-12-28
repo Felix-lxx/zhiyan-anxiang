@@ -14,7 +14,7 @@ const steps = [
   },
   {
     title: '选择案例并进入演练',
-    description: '在「演练首页」选择充电棚或住宅厨房火灾。核对起火点、人数和出口后，点击「进入演练」。',
+    description: '在首页选择充电棚、住宅厨房或自定义巡检。进入演练，核对简报后点「开始演练」。',
     image: '/assets/guide-drill.webp',
     alt: '夜间住宅楼旁的充电棚内，一辆电动自行车起火冒烟',
     caption: '夜间充电棚火灾',
@@ -23,7 +23,7 @@ const steps = [
   },
   {
     title: '在三维现场下达指令',
-    description: '点选居民、道路或机器人，查看路线和风险。确认疏散、封路或调度指令后，查看任务回执。',
+    description: '核对火点和人员，安排调度与接应。查看到场回执，逐人清点并提交任务证据。',
     image: '/assets/guide-dispatch.webp',
     alt: '社区工作人员在门岗前引导居民离开，巡检机器人跟随队伍',
     caption: '居民疏散与机器人调度',
@@ -32,7 +32,7 @@ const steps = [
   },
   {
     title: '回放并比较结果',
-    description: '在「复盘记录」中找到场次，点击「查看复盘」。沿时间轴回看指令，核对拥堵、烟气暴露和集合清点结果。',
+    description: '在「复盘记录」中回看失分事件，核对撤离、清点、任务与火情。再练一轮，比较两次结果。',
     image: '/assets/guide-review.webp',
     alt: '社区工作人员在屏幕上对照两条通往不同出口的疏散路线',
     caption: '两条疏散路线对比',
@@ -49,7 +49,7 @@ const current = computed(() => steps[selected.value] ?? steps[0])
   <section class="home-view home-guide-page" aria-labelledby="guide-view-title">
     <header class="guide-heading">
       <h1 id="guide-view-title" tabindex="-1">使用说明</h1>
-      <p>从社区建模到复盘，四步完成一次消防演练。</p>
+      <p>从场景准备到复训对比</p>
     </header>
     <div class="guide-layout">
       <ol class="guide-steps">

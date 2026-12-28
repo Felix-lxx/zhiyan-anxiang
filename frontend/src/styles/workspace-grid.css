@@ -1,0 +1,141 @@
+/* One desktop grid. Full-bleed maps and drawers have no gutter at the join.
+   Text workspaces use a gutter and the same column boundaries. */
+:root {
+  --workspace-grid: repeat(12, minmax(0, 1fr));
+  --workspace-gap: clamp(14px, 1.1vw, 24px);
+  --workspace-edge: clamp(16px, 1.5vw, 32px);
+  --workspace-nav: 2;
+  --workspace-side: 4;
+  --workspace-main: calc(12 - var(--workspace-side));
+  --workspace-side-width: calc(100% * var(--workspace-side) / 12);
+  --workspace-bar: clamp(64px, 7.3vh, 76px);
+}
+@media(min-width:1520px) {
+  :root { --workspace-side: 3; }
+}
+@media(min-width:2400px) {
+  :root { --workspace-side: 2; --workspace-nav: 1; }
+}
+
+/* Entry, project library and the shared navigation used by the account, docs,
+   history and community views. Nested sections use the same twelve tracks. */
+@media(min-width:901px) {
+  html #main-content.atlas-login, html #main-content.atlas-home,
+  html .atlas-home :is(.atlas-case, .training-home, .home-case-switch, .atlas-history__filters),
+  html .map-editor .map-workbench {
+    display:grid;
+    grid-template-columns:var(--workspace-grid);
+    column-gap:var(--workspace-gap);
+  }
+  html #main-content.atlas-login, html #main-content.atlas-home { column-gap:0; }
+  html main.atlas-login>.atlas-login__scene { grid-column:span 7; min-width:0; }
+  html main.atlas-login>.atlas-login__auth { grid-column:span 5; min-width:0; }
+  html main.atlas-home { --atlas-header:var(--workspace-bar); --atlas-gutter:var(--workspace-edge); }
+  html main.atlas-home>.atlas-sidebar { grid-column:span var(--workspace-nav); width:auto; min-width:0; }
+  html main.atlas-home>.atlas-home__body { grid-column:calc(var(--workspace-nav) + 1)/-1; }
+  html .atlas-home :is(.atlas-case__visual,.training-home__current) { grid-column:1 / span 7; }
+  html .atlas-home :is(.atlas-case__details,.training-home__next) { grid-column:8 / -1; min-width:0; }
+  html .atlas-home :is(.home-case-switch>button,.atlas-history__filters>label) { grid-column:span 4; min-width:0; }
+  html .map-editor .map-workbench>.map-stage { grid-column:1 / span var(--workspace-main); grid-row:1; min-width:0; }
+  html .map-editor .map-workbench>.map-inspector { grid-column:calc(var(--workspace-main) + 1)/-1; grid-row:1; min-width:0; }
+}
+@media(min-width:1520px) {
+  html main.atlas-login>.atlas-login__scene { grid-column:span 8; }
+  html main.atlas-login>.atlas-login__auth { grid-column:span 4; }
+}
+@media(min-width:901px) and (max-width:1100px) {
+  html .atlas-home :is(.atlas-case__visual,.atlas-case__details) { grid-column:1/-1; }
+  html .atlas-home .home-case-switch>button { padding:10px; gap:8px; }
+}
+
+/* The library, guide and reference pages share the project header and gutters. */
+@media(min-width:901px) {
+  html .atlas-home :is(.atlas-library .home-content,.knowledge-center) {
+    max-width:none;
+    padding:18px var(--atlas-gutter) 24px;
+  }
+  html .atlas-home :is(.home-view-heading,.guide-heading,.knowledge-center__heading) {
+    display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;
+    min-height:46px;padding-bottom:14px;margin-bottom:20px;
+    border-bottom:1px solid var(--atlas-line);
+  }
+  html .atlas-home :is(.home-view-heading,.guide-heading,.knowledge-center__heading) h1 {
+    margin:0;font:700 clamp(26px,2.6vw,42px)/1.3 var(--atlas-display);
+  }
+  html .atlas-home :is(.knowledge-center__filters,.knowledge-center__grid,.home-library__tools,.home-create-form) {
+    display:grid;grid-template-columns:var(--workspace-grid);column-gap:var(--workspace-gap);
+  }
+  html .atlas-home .knowledge-center__filters { margin:0 0 18px;padding:0 0 18px;border-top:0; }
+  html .atlas-home .knowledge-center__filters>label,
+  html .atlas-home .home-create-form>.entry-field { grid-column:span 6;min-width:0; }
+  html .atlas-home .home-create-form :is(.entry-field.home-create-form__wide,.home-create-form__actions,.message) { grid-column:1/-1; }
+  html .atlas-home .knowledge-center__catalog { grid-column:span 4; }
+  html .atlas-home .knowledge-center__detail { grid-column:span 8; }
+  html .atlas-home .home-library__tools .home-search { grid-column:span 9; }
+  html .atlas-home .home-library__tools .home-filter { grid-column:span 3; }
+  html .atlas-home .home-filter select { width:100%; }
+}
+@media(min-width:1101px) {
+  html .atlas-home .guide-layout { grid-template-columns:var(--workspace-grid); gap:var(--workspace-gap); }
+  html .atlas-home .guide-steps { grid-column:span 5; }
+  html .atlas-home .guide-gallery { grid-column:span 7; }
+}
+@media(min-width:901px) and (max-height:860px) {
+  html .atlas-home :is(.atlas-library .home-content,.knowledge-center) { padding-top:12px; }
+  html .atlas-home :is(.home-view-heading,.guide-heading,.knowledge-center__heading) { padding-bottom:9px;margin-bottom:16px; }
+}
+@media(min-width:901px) and (max-width:1120px) {
+  html .atlas-home .knowledge-center__catalog { grid-column:span 5; }
+  html .atlas-home .knowledge-center__detail { grid-column:span 7; }
+}
+
+/* Preparation, observation, command and replay. A narrow screen keeps
+   controls at their original touch sizes and moves the side panels below. */
+@media(min-width:1181px) {
+  html main.atlas-preparation>.atlas-preparation__workspace,
+  html .operations-center:not(.assistant-open) .atlas-replay__grid {
+    display:grid;
+    grid-template-columns:var(--workspace-grid);
+    grid-template-rows:minmax(0,1fr);
+    gap:var(--workspace-gap);
+  }
+  html main.atlas-preparation>.atlas-preparation__workspace { margin-inline:var(--workspace-edge); }
+  html main.atlas-preparation .atlas-preparation__steps { grid-column:span var(--workspace-nav); }
+  html main.atlas-preparation .atlas-preparation__canvas {
+    grid-column:span calc(var(--workspace-main) - var(--workspace-nav));
+  }
+  html main.atlas-preparation .atlas-preparation__inspector { grid-column:span var(--workspace-side); }
+  html .operations-center:not(.assistant-open) .atlas-replay__events { grid-column:span 3; }
+  html .operations-center:not(.assistant-open) .atlas-replay__world { grid-column:span calc(var(--workspace-main) - 3); }
+  html .operations-center:not(.assistant-open) .atlas-replay__evidence { grid-column:span var(--workspace-side); overflow:auto; }
+}
+@media(min-width:1101px) {
+  html main.operations-center--immersive:has(>.director-stage) {
+    display:grid;
+    grid-template-columns:var(--workspace-grid);
+    grid-template-rows:100dvh;
+  }
+  html main.operations-center--immersive>.director-stage { grid-column:1/-1; grid-row:1; min-width:0; }
+  html main.operations-center--immersive:is(.drawer-open,.assistant-open)>.director-stage {
+    grid-column:1/span var(--workspace-main); width:100%;
+  }
+  html main.operations-center--immersive .director-stage>.director-drawer { width:var(--assistant-pane-width); }
+  html main.operations-center--immersive { --assistant-pane-width:var(--workspace-side-width); --director-topbar:var(--workspace-bar); }
+}
+@media(min-width:901px) {
+  html main.atlas-participant {
+    display:grid;
+    grid-template-columns:var(--workspace-grid);
+    align-content:start;
+    max-width:none;
+    padding-inline:0;
+  }
+  html main.atlas-participant>* { grid-column:4 / 10; min-width:0; }
+  html main.atlas-participant>.participant-header { grid-column:1/-1; padding-inline:var(--workspace-edge); }
+}
+@media(min-width:901px) and (max-width:1300px) {
+  html main.atlas-participant>* { grid-column:3/11; }
+}
+@media(min-width:1900px) {
+  html main.atlas-participant>* { grid-column:5/9; }
+}

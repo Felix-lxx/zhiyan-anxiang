@@ -13,11 +13,19 @@ const emit = defineEmits<{ resume: []; prepare: []; review: [] }>()
 const api = createApiClient(props.apiBaseUrl, () => props.accessToken)
 const journey = ref<TrainingJourney | null>(null)
 const reading = ref(false), error = ref(''), retry = ref(0)
+function duration(seconds:number) {
+  const days = Math.floor(seconds / 86400)
+  const h = Math.floor(seconds / 3600) % 24
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2,'0')
+  const ss = String(seconds % 60).padStart(2,'0')
+  const hours = days ? days + ' 天 ' + String(h).padStart(2,'0') + ':' : h ? h + ':' : ''
+  return hours + mm + ':' + ss
+}
 const reviewHasDeductions = computed(() => {
   const score=props.review?.score
   return Boolean(score&&(score.total_score<100||score.details?.some(item=>item.max_score!==undefined&&item.score<item.max_score)))
 })
-watch(() => [props.unfinished?.id, retry.value] as const, async ([id], _, onCleanup) => {
+watch([() => props.unfinished?.id, () => retry.value], async ([id], _, onCleanup) => {
   journey.value = null; error.value = ''; reading.value = false
   if (!id) return
   const controller = new AbortController()
@@ -34,43 +42,88 @@ watch(() => [props.unfinished?.id, retry.value] as const, async ([id], _, onClea
 </script>
 
 <template>
-  <section class="training-home" aria-label="训练工作安排">
+  <section class="training-home" :class="{ 'has-session': unfinished, 'has-briefing': journey && unfinished }" aria-label="训练工作安排">
     <div class="training-home__current">
-      <h2>{{ unfinished ? '继续当前训练' : '准备一次训练' }}</h2>
-      <template v-if="unfinished">
-        <h3>{{ unfinished.name }}</h3><p class="training-home__status">{{unfinished.status==='ready'?'尚未开始':unfinished.status==='paused'?'时钟已暂停':'正在运行'}} · {{unfinished.resident_count??journey?.briefing.population??'—'}} 名参演居民</p>
-        <p v-if="reading" role="status">正在读取上次停留的阶段…</p>
-        <template v-else-if="journey"><strong>{{ journey.title }}</strong><p>{{ journey.summary }}</p><small>进度读取至 {{ Math.floor(journey.as_of_seconds / 60) }} 分 {{ journey.as_of_seconds % 60 }} 秒；进入后恢复实时同步。</small></template>
-        <p v-else>{{ unfinished.status === 'ready' ? '配置已冻结，尚未启动。进入后核对本次训练简报。' : '恢复现场并查看未完成的处置、人员与指令。' }}</p>
-        <p v-if="error" class="training-home__error" role="status">进度读取失败；仍可进入场次重新读取。<button type="button" @click="retry++">重试进度</button></p>
-        <button class="training-home__primary" type="button" :disabled="busy || loading" @click="emit('resume')">{{ unfinished.status === 'ready' ? '核对简报并进入' : '进入现场 · 查看当前任务' }}<AppIcon name="arrowRight" /></button>
-      </template>
-      <template v-else><p>{{ loading ? '正在读取训练记录…' : '选择案例、核对火点和人员。进入后先查看目标与结束条件，再开始演练。' }}</p><button class="training-home__primary" type="button" :disabled="busy || loading" @click="emit('prepare')">准备新训练<AppIcon name="arrowRight" /></button></template>
+      <div>
+        <h2>{{ unfinished?.name || (loading ? '读取场次…' : '选择演练场景') }}</h2>
+        <p v-if="unfinished" class="training-home__status">
+          {{unfinished.status==='ready'?'候场':unfinished.status==='paused'?'已暂停':'进行中'}}
+          · {{unfinished.resident_count??journey?.briefing.population??'—'}} 人
+          <template v-if="reading"> · 读取进度…</template>
+          <template v-else-if="journey"> · <time :datetime="'PT'+journey.as_of_seconds+'S'"><span class="ui-visually-hidden">进度读取至</span>{{duration(journey.as_of_seconds)}}</time></template>
+        </p>
+        <p v-if="error" class="training-home__error" role="status">未读取到进度 <button type="button" @click="retry++">重试</button></p>
+      </div>
+      <div v-if="journey && unfinished" class="training-home__target">
+        <strong>{{journey.title}}</strong><p v-if="journey.summary">{{journey.summary}}</p>
+      </div>
     </div>
     <div class="training-home__next">
-      <button v-if="unfinished" class="training-home__secondary" type="button" :disabled="busy || loading" @click="emit('prepare')"><AppIcon name="tasks" /><span><strong>准备新训练</strong><small>配置火点、人员与责任任务</small></span><AppIcon name="arrowRight" /></button>
-      <button class="training-home__secondary" type="button" :disabled="busy || loading || !review" @click="emit('review')"><AppIcon name="history" /><span><strong>{{ review ? reviewHasDeductions?'核对上次训练失分':'查看上次训练结果' : '完成训练后查看改进线索' }}</strong><small v-if="review">{{review.name}}{{review.score?' · '+review.score.total_score+' 分':''}}</small><small>{{ review?.score?.recommendations[0] || (review ? '核对结果、失分证据与关键决定' : '复盘记录将保留决策和核验证据') }}</small></span><AppIcon name="arrowRight" /></button>
+      <button v-if="unfinished" class="training-home__primary" type="button" :disabled="busy || loading"
+        :aria-label="unfinished.status==='ready'?'核对简报并进入':'进入现场 · 查看当前任务'" :title="journey?.summary" @click="emit('resume')">
+        {{unfinished.status==='ready'?'核对简报':'继续训练'}}<AppIcon name="arrowRight"/>
+      </button>
+      <button v-else class="training-home__primary" type="button" :disabled="busy || loading" @click="emit('prepare')">准备新训练<AppIcon name="arrowRight" /></button>
+      <button v-if="unfinished" type="button" :disabled="busy || loading" @click="emit('prepare')"><AppIcon name="tasks"/>准备新训练</button>
+      <button type="button" :disabled="busy || loading || !review" :title="review ? review.name + (reviewHasDeductions?' · 查看失分项':'') : '还没有完成的演练'" @click="emit('review')">
+        <AppIcon name="history"/>上次复盘<strong v-if="review?.score">{{review.score.total_score}} 分</strong>
+      </button>
     </div>
   </section>
 </template>
 
 <style scoped>
-.training-home { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr); gap:32px; margin:24px 0 32px; padding:26px 0; border-block:1px solid var(--border-default); }
-.training-home__current { min-width:0; }
-.training-home h2 { font-size:24px; margin:0 0 18px; line-height:1.35; }
-.training-home h3 { font-size:18px; margin:0 0 12px; overflow-wrap:anywhere; }
-.training-home p { font-size:16px; line-height:1.7; margin:8px 0 12px; }
-.training-home small { display:block; color:var(--text-secondary); font-size:14px; line-height:1.6; }
-.training-home button { font:inherit; min-height:44px; cursor:pointer; }
-.training-home button:disabled { cursor:default; opacity:.6; }
-.training-home button:focus-visible { outline:2px solid var(--action-primary); outline-offset:4px; }
-.training-home__primary { display:inline-flex; align-items:center; gap:16px; margin-top:20px; padding:12px 18px; background:var(--action-primary); color:white; border:0; border-radius:8px; text-align:left; }
-.training-home__next { align-self:center; min-width:0; }
-.training-home__secondary { display:flex; width:100%; text-align:left; align-items:center; gap:14px; padding:20px 0; background:none; color:var(--text-primary); border:0; border-bottom:1px solid var(--border-default); }
-.training-home__secondary span { flex:1; min-width:0; overflow-wrap:anywhere; }
-.training-home__secondary strong { display:block; margin-bottom:6px; font-size:18px; }
-.training-home svg { flex-shrink:0; }
-.training-home__error { color:var(--status-danger); }
-.training-home__error button { margin-left:8px; border:0; background:none; color:inherit; text-decoration:underline; }
-@media(max-width:900px) { .training-home { grid-template-columns:1fr; gap:12px; } .training-home__primary { width:100%; justify-content:space-between; } }
+.training-home{
+  display:grid;align-items:center;gap:var(--workspace-gap);margin:0 0 18px;
+  padding:16px 0 18px;border-bottom:1px solid var(--border-default)
+}
+.training-home__current,.training-home__next{display:grid;gap:var(--workspace-gap);align-items:center;min-width:0}
+.training-home.has-briefing .training-home__current{grid-template-columns:repeat(2,minmax(0,1fr))}
+.training-home__current>div{min-width:0;text-wrap:pretty}
+.training-home h2{font-size:20px;line-height:1.45;margin:0;overflow-wrap:anywhere;text-wrap:balance}
+.training-home p{font-size:16px;line-height:1.55;margin:4px 0 0;color:var(--text-secondary)}
+.training-home__target{padding-inline-start:var(--workspace-gap);border-inline-start:1px solid var(--border-default);font-size:18px;overflow-wrap:anywhere}
+.training-home__target strong{line-height:1.5}
+.training-home__status time{white-space:nowrap;font-variant-numeric:tabular-nums}
+.training-home button{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 12px;min-height:46px;
+  background:transparent;border:1px solid var(--border-default);color:var(--text-primary);
+  border-radius:6px;font:inherit;cursor:pointer;white-space:nowrap
+}
+.training-home button:disabled{opacity:.6;cursor:default}
+.training-home button:not(:disabled):hover{border-color:var(--action-primary);background:var(--color-brand-100)}
+.training-home .training-home__primary{background:var(--action-primary);color:white;border-color:transparent}
+.training-home .training-home__primary:not(:disabled):hover{background:var(--color-brand-900,#103832)}
+.training-home__next{grid-template-columns:repeat(2,1fr);gap:clamp(8px,.8vw,16px)}
+.training-home.has-session .training-home__next{grid-template-columns:1fr 1fr 1.2fr}
+.training-home__next strong{color:var(--action-primary);font-variant-numeric:tabular-nums}
+.training-home p.training-home__error{color:var(--status-danger)}
+.training-home__error button{margin-left:8px;border:none;text-decoration:underline}
+@media(min-width:1101px) and (max-height:860px){
+  .training-home{padding:12px 0 14px;margin-bottom:14px}
+}
+@media(min-width:901px) and (max-width:1279px){
+  .atlas-home .training-home .training-home__current,.atlas-home .training-home .training-home__next{grid-column:1/-1}
+  .atlas-home .training-home:not(.has-briefing) .training-home__current{grid-column:1/6}
+  .atlas-home .training-home:not(.has-briefing) .training-home__next{grid-column:6/-1}
+}
+@media(max-width:1440px){
+  .training-home button{padding-inline:8px;gap:6px}
+  .training-home__next button:last-child:has(strong) svg{display:none}
+}
+@media(max-width:900px){
+  .training-home{gap:12px}
+  .training-home h2{font-size:18px}
+}
+@media(max-width:690px){
+  .training-home.has-briefing .training-home__current{grid-template-columns:minmax(0,1fr);gap:10px}
+  .training-home__target{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;border:0;padding:0}
+  .training-home__target>p{margin:0}
+  .training-home.has-session .training-home__next{grid-template-columns:1fr 1.15fr}
+  .training-home.has-session .training-home__primary{grid-column:1/-1}
+}
+@media(max-width:375px){
+  .training-home__next button:not(.training-home__primary) svg{display:none}
+  .training-home__next button{padding-inline:4px}
+}
 </style>

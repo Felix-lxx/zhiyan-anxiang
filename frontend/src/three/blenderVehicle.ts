@@ -45,7 +45,9 @@ export class BlenderVehicle {
       if (envelope) this.body.scale.setScalar(Math.min(envelope[0] / size.x, envelope[1] / size.z))
       model.position.set(-center.x, -box.min.y, -center.z)
       this.body.rotation.y = -Math.PI / 2
-      this.pump.position.set(2.15, .9, 1.22)
+      // Side pump panel between the axles, in the centred GLB's local units.
+      this.pump.position.set(-.54, 1.35, 1.34)
+      this.pump.name='truck-pump-inlet'
       this.body.add(this.pump)
     }
     this.radius = (truck ? .516 : .392) * this.body.scale.x

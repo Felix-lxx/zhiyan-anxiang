@@ -60,3 +60,19 @@ def test_default_community_and_activity_are_owner_scoped(client):
     assert own['recent'][0]['score'] is None  # no invented score for an unfinished drill
     other = client.get('/api/v1/account/activity', headers=headers('another')).json()
     assert other['drill_count'] == 0 and other['recent'] == []
+
+
+def test_personal_overview_can_match_the_filtered_archive_without_losing_records(client):
+    from app.api.routes import operations
+    from app.models.operations import DrillSession
+    client.post('/api/v1/communities/demo-ready', headers=headers()).raise_for_status()
+    activity = '/api/v1/account/activity'
+    original = client.get(activity, headers=headers()).json()
+    run_id = original['recent'][0]['id']
+    with operations.SessionLocal() as session:
+        session.get(DrillSession, run_id).name = '实训验收 · 复测'
+        session.commit()
+    display = client.get(activity + '?include_test=false', headers=headers()).json()
+    assert display['drill_count'] == original['drill_count'] - 1
+    assert all(row['id'] != run_id for row in display['recent'])
+    assert client.get(activity, headers=headers()).json()['recent'][0]['id'] == run_id

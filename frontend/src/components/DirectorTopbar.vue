@@ -37,10 +37,10 @@ const emit = defineEmits<{
     </div>
     <div class="director-actions">
       <UiButton class="director-actions__coach" variant="secondary" :aria-label="props.coachOpen ? '收起当前任务' : '当前训练任务'" :aria-pressed="props.coachOpen" @click="emit('toggleCoach')"><AppIcon name="compass" /><span>{{ props.coachOpen ? '收起任务' : '当前任务' }}</span></UiButton>
-      <UiButton v-if="props.drillStatus === 'ready'" class="director-actions__primary" variant="primary" :disabled="props.busy" aria-label="开始推演" @click="emit('action', 'start')"><AppIcon name="play" /><span>开始推演</span></UiButton>
+      <UiButton v-if="props.drillStatus === 'ready'" class="director-actions__primary" variant="primary" :disabled="props.busy" aria-label="开始演练" @click="emit('action', 'start')"><AppIcon name="play" /><span>开始演练</span></UiButton>
       <UiButton v-if="props.drillStatus === 'running'" :disabled="props.busy" aria-label="暂停演练" @click="emit('action', 'pause')"><AppIcon name="pause" /><span>暂停</span></UiButton>
       <UiButton v-if="props.drillStatus === 'paused'" :disabled="props.busy" aria-label="继续演练" @click="emit('action', 'resume')"><AppIcon name="play" /><span>继续</span></UiButton>
-      <UiButton v-if="['running','paused'].includes(props.drillStatus)" class="director-actions__end" variant="danger" :disabled="props.busy" aria-label="结束并评分" @click="emit('action', 'end')"><AppIcon name="stop" /><span>结束评分</span></UiButton>
+      <UiButton v-if="['running','paused'].includes(props.drillStatus)" class="director-actions__end" variant="danger" :disabled="props.busy" aria-label="结束并评分" @click="emit('action', 'end')"><AppIcon name="stop" /><span>结束演练</span></UiButton>
       <UiButton v-if="props.drillStatus === 'ended'" class="director-actions__primary" variant="primary" :disabled="props.busy" aria-label="创建新一轮演练" @click="emit('create')"><AppIcon name="refresh" /><span>新开一轮</span></UiButton>
     </div>
   </header>

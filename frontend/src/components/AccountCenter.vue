@@ -24,7 +24,7 @@ const statusNames: Record<string, string> = { ready: '待开始', running: '进�
 function date(value: string | null) { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '尚未保存个人设置' }
 async function loadActivity() {
   activityError.value = ''
-  try { activity.value = await api.get<AccountActivity>('/account/activity') }
+  try { activity.value = await api.get<AccountActivity>('/account/activity?include_test=false') }
   catch (cause) { activityError.value = cause instanceof Error ? cause.message : '记录读取失败，请重试。' }
 }
 async function loadSessions() {

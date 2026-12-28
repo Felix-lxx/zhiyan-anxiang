@@ -65,10 +65,14 @@ def assign_residents(runtime, session, drill, payload, identity):
     node = (min(exits, key=lambda n:n['y']) if payload.exit == 'north' else max(exits, key=lambda n:n['y'])) if exits else None
     target = (node['x'], node['y']) if node else (12., 12.) if payload.exit == 'north' else (84., 88.)
     spatial = runtime.resident_preview(session, drill, payload, events) if world and world.get('schema_version', 2) >= 3 else None
+    preview = {p['id']: p for p in spatial['residents']} if spatial else {}
     for person in before['residents']:
         if person['id'] in payload.resident_ids and person['status'] != 'evacuated':
             if spatial:
-                points = next(p['route_points'] if p['route_reachable'] else [] for p in spatial['residents'] if p['id'] == person['id'])
+                route = preview[person['id']]
+                if not route['route_reachable'] and route.get('fire_avoidance') in {'waiting','retreating'}:
+                    raise CommandRejected(409, f"{person['label']} 通往{exit_name}的路线受明火阻断，请改选出口或待火势受控后重试。")
+                points = route['route_points'] if route['route_reachable'] else []
             else:
                 _, points, _, _, _ = plan_route(before['road_network'], (person['x'], person['y']), target, runtime.elapsed(drill))
             if len(points) < 2:

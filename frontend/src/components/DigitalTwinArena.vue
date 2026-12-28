@@ -22,13 +22,14 @@ import { ActorAssets, type ActorAssetStatus } from '../three/actorAssets'
 import { ActorMotion } from '../three/actorMotion'
 import { helperIdentity, helperPresentation, meetingRoute, presentHelpers, type HelperState } from '../three/helperPresentation'
 import { closeSky, detailVisibility } from '../three/sceneDetail'
-import { responseCamera, type ResponseView } from '../three/responseCamera'
+import { responseCamera, sprayCamera, type ResponseView } from '../three/responseCamera'
 import ResponseViewSelect from './ResponseViewSelect.vue'
 import { VehicleVisuals } from '../three/vehicleVisuals'
 import { RescueVisuals, type RescueResident } from '../three/rescueVisuals'
-import type { Vehicle, SpatialPreview } from '../domain/drill'
+import type { Vehicle, SpatialPreview, RescueAction } from '../domain/drill'
 import { IncidentClock, VisualClock } from '../three/visualClock'
 import { FireEffects } from '../three/fireEffects'
+import { placeSceneLabels } from '../three/sceneLabels'
 import { createStairFlight, stairSurface, stairHeight, type StairSurface } from '../three/stairFlight'
 import { createStairEnclosure, stairwellPlan, type KitchenStairwell } from '../three/kitchenStairwell'
 import { batchStaticParts } from '../three/staticMeshBatch'
@@ -56,7 +57,11 @@ import { PatrolMotion } from '../three/patrolMotion'
 import { PatrolCoverage } from '../three/patrolCoverage'
 import type { PointM, SurveyProjection } from '../domain/patrol'
 
-interface Resident extends RescueResident { height?: number; building_id?: string; floor?: number; current_floor?: number; indoor_stage?: string; current_edge_id?: string | null; id: string; label: string; vulnerable: boolean; status: string; x: number; y: number; progress: number; exit?: 'north' | 'south'; behavior?: string; smoke_exposure?: number; congestion?: number; queue_seconds?: number; last_location?: string; assisted?: boolean; search_responsible?: string; speed_factor?: number; route_points?: Array<{ x: number; y: number; height?: number }>; route_edge_ids?: string[]; route_reachable?: boolean; estimated_seconds?: number }
+interface WalkingPath {
+  walk_path?: Array<{x:number; y:number; height?:number}>
+  fire_avoidance?: 'waiting' | 'retreating' | 'escaping'
+}
+interface Resident extends RescueResident, WalkingPath { height?: number; building_id?: string; floor?: number; current_floor?: number; indoor_stage?: string; current_edge_id?: string | null; id: string; label: string; vulnerable: boolean; status: string; x: number; y: number; progress: number; exit?: 'north' | 'south'; behavior?: string; smoke_exposure?: number; congestion?: number; queue_seconds?: number; last_location?: string; assisted?: boolean; search_responsible?: string; speed_factor?: number; route_points?: Array<{ x: number; y: number; height?: number }>; route_edge_ids?: string[]; route_reachable?: boolean; estimated_seconds?: number }
 interface SpatialEdgeState { id: string; name?:string; start_node_id?:string; end_node_id?:string; kind: string; start: { x: number; y: number; height: number }; end: { x: number; y: number; height: number }; width_meters: number; density_percent?: number; live_occupancy?: number; waiting_count?: number; capacity_persons?: number }
 interface Resident { traits?:string[];walking_speed?:number;preparation_seconds?:number;household_label?:string;profile_label?:string;notification_state?:'unnotified'|'sent'|'confirmed'; motion_trace?: Array<{ x:number; y:number; height:number; at_seconds:number }> }
 interface RoadEdgeState { geometry_blocked?: boolean; blocked_reason?: string; reserved_by_vehicle?: string | null; id: string; name: string; start: { x: number; y: number }; end: { x: number; y: number }; width_meters: number; status: 'open' | 'restricted' | 'blocked'; blocked_by_event: boolean; risk_score: number; smoke_risk?: number; density_percent?: number; live_occupancy?: number; waiting_count?: number; capacity_persons?: number; flow_capacity_per_second?: number }
@@ -69,7 +74,7 @@ interface Simulation {
   spatial_network?: { nodes: Array<{id:string;name:string;x:number;y:number;height:number;kind:string;floor:number;is_exit?:boolean;building_id?:string;width?:number;depth?:number;door_aperture_width?:number}>; edges: SpatialEdgeState[]; stairwells?:Record<string,KitchenStairwell> }
   world?: { ignition_mode?:string; map_incidents?:Incident[]; residential_units?:{dwellings:DwellingDoorways[]};schema_version?: number; spatial_units?:{height_mode?:string;ground_floor_height_meters?:number}; parameters?: { start_time?: string; wind_direction?: string; fire_floor?:number }; fire_source?: { location: { object_id: string }; device_id?: string; ignition_position?: { x: number; y: number; height: number } }; objects: Array<{ id: string; name: string; type: string; x: number; y: number; width: number; depth: number; floors: number; entry: { x: number; y: number } }>; fire_origin: { x: number; y: number; height?:number } } | null
   helpers?: HelperState[]
-  fire: { intensity: number; smoke_radius: number; temperature: number; sources?:FireSample[] }
+  fire: { intensity: number; smoke_radius: number; temperature: number; sources?:FireSample[]; pedestrian_limits?: Array<{x:number; y:number; height:number; radius:number}> }
   environment: { power_interrupted?:boolean; indoor?:IndoorState; primary_hydrant_id?:string|null; hydrants?:Array<{id:string;name:string;state:string}>; south_lane: string; east_hydrant: string; visibility: number; blockages?: Array<{ x: number; y: number; target: string; road_edge_id?: string }> }
   sensors: { temperature: number; smoke_ppm: number; alarm: boolean }
   residents: Resident[]
@@ -95,7 +100,7 @@ const props = defineProps<{
   patrolEvidence?:SurveyProjection|null
   placementPoints?:PointM[]
   buildingSignals?:BuildingReleaseSignal[]
-  routePreview?: Array<{id:string;exit?:'north'|'south';route_kind?:'robot';route_points?: Array<{x:number;y:number;height?:number}>}>
+  routePreview?: Array<WalkingPath & {id:string;exit?:'north'|'south';route_kind?:'robot';route_points?: Array<{x:number;y:number;height?:number}>}>
   robotRoutePreview?: Array<{ x: number; y: number; height?: number }>
   operationPreview?: OperationPreview | null
   operationBusy?: boolean
@@ -141,6 +146,8 @@ const emit = defineEmits<{
 }>()
 
 const host = ref<HTMLDivElement | null>(null)
+const signLayer = ref<HTMLDivElement | null>(null)
+const signElements = new Map<THREE.Sprite,HTMLSpanElement>()
 const viewMode = ref<'director' | 'robot' | 'resident' | 'rescue'>('director')
 const selected = ref<SelectedObject | null>(null)
 const isDraggingEvent = ref(false)
@@ -808,6 +815,7 @@ function resize(): void {
   renderer.getSize(bufferSize)
   if (bufferSize.x !== clientWidth || bufferSize.y !== clientHeight || ratio !== renderer.getPixelRatio())
     renderer.setDrawingBufferSize(clientWidth, clientHeight, ratio)
+  bufferSize.set(clientWidth,clientHeight)
   projectionDirty=true
   camera.aspect = clientWidth / clientHeight
   camera.updateProjectionMatrix()
@@ -954,28 +962,17 @@ function buildFrozenCommunity(): void {
       register(marker.group, { title: object.name, type: '集合点', detail: '到达安全出口后，由参演人员逐人核验', x: object.entry.x, y: object.entry.y })
     }
     if (['building', 'exit', 'charging_shed'].includes(object.type) || (object.type === 'assembly_point' && !assemblyNodes.value.length)) {
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.min(408, Math.max(144, 42 * Array.from(object.name).length + 48))
-      canvas.height = 76
-      const ctx = canvas.getContext('2d')!
-      ctx.fillStyle = '#082720f5'
-      ctx.strokeStyle = '#a7dbca'
-      ctx.lineWidth = 3
-      ctx.beginPath()
-      ctx.roundRect(2, 2, canvas.width - 4, 72, 18)
-      ctx.fill()
-      ctx.stroke()
-      ctx.fillStyle = '#f4f9f3'
-      ctx.font = '600 42px "Microsoft YaHei", sans-serif'
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(object.name, canvas.width / 2, 39, canvas.width - 34)
-      const labelMap = new THREE.CanvasTexture(canvas)
-      labelMap.colorSpace = THREE.SRGBColorSpace
-      const label = new THREE.Sprite(new THREE.SpriteMaterial({map:labelMap,depthTest:true,depthWrite:false,transparent:true,toneMapped:false}))
+      // Use native text at the viewport's resolution, independent of the
+      // adaptive WebGL buffer. The invisible sprite remains the hit target.
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({visible:false}))
+      const element = document.createElement('span')
+      element.textContent = object.name
+      element.hidden = true
+      signLayer.value?.appendChild(element)
+      signElements.set(label,element)
       label.userData.buildingLabel = object.id
-      label.userData.isMapLabel=true
-      label.userData.aspect = canvas.width / canvas.height
+      label.userData.labelPriority = object.type==='charging_shed' ? 2 : object.type==='building' ? 0 : 1
+      label.userData.aspect = Math.min(492,Math.max(144,42*Array.from(object.name).length+44))/76
       const exit=object.type==='exit'?exitModels.find(item=>item.group.userData.exitObjectId===object.id):undefined
       if (home) label.position.set(home.x-50,home.height+1.65,home.y-50)
       else label.position.set(exit?.group.position.x??x,object.type==='exit'?6.35:4,exit?.group.position.z??z)
@@ -1158,13 +1155,13 @@ function focusIndoorFloor(floor:number,buildingId?:string):void {
   targetLookAt.y+=1.4
   const indoor=props.simulation?.environment.indoor
   const rooms=indoor?.building_id===id ? indoor.zones.filter(zone=>zone.floor===floor&&zone.kind==='room') : []
-  if (rooms.length && !props.roomSelection && !props.compact) {
+  if (rooms.length && !props.roomSelection) {
     const core=props.simulation?.spatial_network?.stairwells?.[building.id]
     const frame=core?kitchenFloorFrame([stairwellPlan(core).floor],camera.aspect,core.front-core.back-core.landing_depth)
       :kitchenFloorFrame(rooms,camera.aspect)
     targetLookAt.copy(worldPoint(frame.x,frame.y,rooms[0]!.height))
     const shortScreen=THREE.MathUtils.clamp((700-renderer.domElement.clientHeight)/150,0,1)
-    targetLookAt.y+=core?1.95+shortScreen:2.13
+    targetLookAt.y+=props.compact ? 1.25 : core?1.95+shortScreen:2.13
     targetCameraPosition.copy(targetLookAt).add(frame.offset)
   } else targetCameraPosition.copy(targetLookAt).add(indoorCameraOffset(building.width,building.depth,camera.aspect))
   for(const child of indoorGeometry.children){
@@ -1252,7 +1249,14 @@ function inspectResponse(value:string) {
   }
   if(vehicle?.kind==='firetruck')mode='truck'
   normalLens()
-  const frame=responseCamera(mode,root,camera.aspect)
+  const service=vehicle?.service
+  const impact=service?.action==='spray' && service.remaining_seconds>0 ? sprayImpact(service) : undefined
+  const muzzle=impact ? vehicleVisuals?.serviceAnchors(id,impact)?.muzzle : undefined
+  const frame=impact && muzzle
+    ? sprayCamera(root,muzzle,impact,camera.aspect,Array.from(residences.values(),b=>
+        new THREE.Box3().setFromCenterAndSize(
+          new THREE.Vector3(b.x-50,b.height/2,b.y-50),new THREE.Vector3(b.width,b.height,b.depth))))
+    : responseCamera(mode,root,camera.aspect)
   camera.fov=frame.fov;camera.updateProjectionMatrix()
   targetLookAt.copy(frame.target);targetCameraPosition.copy(frame.position)
   // Avoid flying the camera through closed buildings when jumping between entrances.
@@ -1418,6 +1422,24 @@ function sourcePosition(id:string|undefined,fallback:THREE.Vector3){
   if(incident.kind==='tree_fire')fallback.y+=3.5
   return fallback
 }
+// Use the same fire anchor for the effect and the water impact. Keep the
+// assigned source even if another fire becomes more intense during this action.
+function sprayImpact(action:RescueAction) {
+  const sim=props.simulation, target=action.target
+  if (!sim || !target) return
+  const sources=sim.fire.sources??[]
+  const source=action.hazard_id ? sources.find(f=>f.hazard_id===action.hazard_id)
+    : sources.find(f=>Math.hypot(f.origin[0]-target.x,f.origin[1]-target.y)<.05)
+  const fixed=sim.world?.fire_source?.ignition_position
+  const origin=source && mapEffects ? worldPoint(...source.origin)
+    : fixed && !mapEffects ? worldPoint(fixed.x,fixed.y,fixed.height)
+    : worldPoint(target.x,target.y,target.height)
+  const hazardId=source?.hazard_id??action.hazard_id
+  const center=hazardId && !indoorView.value ? mapEffects?.fireCenter(hazardId) : undefined
+  const impact=center??sourcePosition(hazardId,origin)
+  impact.y+=.18
+  return impact
+}
 function mapHome(){
   if(!controls)return
   if(indoorView.value)toggleIndoor(true)
@@ -1559,14 +1581,31 @@ function animate(time = 0): void {
     paint.depthTest=distanceToFocus<30
     pin.position.y=1.65*detail.markerScale
   }
-  for(const child of scene.children)if(child instanceof THREE.Sprite && child.userData.buildingLabel) {
-    const distance=child.position.distanceTo(camera.position)
-    // Keep names legible in CSS pixels even when software rendering reduces the buffer.
-    const depth = -child.position.clone().applyMatrix4(camera.matrixWorldInverse).z
-    const unitsPerPixel = 2 * depth / (camera.projectionMatrix.elements[5]! * Math.max(1, bufferSize.y))
-    const height = Math.min(4.8, Math.max(.42, unitsPerPixel * (props.compact ? 22 : 26)))
-    child.scale.set(height * child.userData.aspect, height, 1)
-    child.visible=(!props.mapEditing||!child.userData.isMapLabel)&&viewMode.value!=='resident' && distance>12 && detail.labels && !props.buildingSignals?.some(signal=>signal.id===child.userData.buildingLabel)
+  const signs: THREE.Sprite[] = []
+  const showLabels = !props.mapEditing && !indoorView.value && viewMode.value!=='resident' && detail.labels
+  for (const child of signElements.keys()) {
+    child.visible = false
+    if (showLabels && child.position.distanceToSquared(camera.position)>144 &&
+      !props.buildingSignals?.some(signal => signal.id===child.userData.buildingLabel)) signs.push(child)
+  }
+  if (signs.length) {
+    const flames: THREE.Vector3[] = []
+    if (fireEffects?.group.visible && primary?.intensity) flames.push(fireEffects.group.position)
+    for (const source of props.simulation?.fire.sources ?? []) {
+      if (source.intensity<=0) continue
+      const center=mapEffects?.fireCenter(source.hazard_id)
+      if (center) flames.push(center)
+    }
+    for (const effect of extraFires) if (effect.group.visible) flames.push(effect.group.position)
+    placeSceneLabels(camera,bufferSize,signs,flames,Boolean(props.compact))
+  }
+  for (const [sign,element] of signElements) {
+    if (element.hidden===sign.visible) element.hidden = !sign.visible
+    if (!sign.visible) continue
+    const {left,top,width} = sign.userData
+    const transform = 'translate('+left+'px,'+top+'px)'
+    if (element.style.transform!==transform) element.style.transform = transform
+    if (element.style.width!==width+'px') element.style.width = width+'px'
   }
   buildingReleaseVisuals.step(camera,!indoorView.value&&viewMode.value!=='resident'&&!props.compact)
   if(indoorFireVisuals?.group.visible)indoorFireVisuals.step(effectTime,camera,qualityFactor,roomInspection.value,delta,activelyAnimating&&!reducedMotion&&props.effectsEnabled!==false)
@@ -1776,7 +1815,7 @@ function updateEntities(): void {
     if (!vehicleVisuals) { vehicleVisuals = new VehicleVisuals(object => interactiveMeshes.push(object), () => { vehicleModelFailures.value=vehicleVisuals?.failedCount??0;vehicleModelLoading.value=vehicleVisuals?.loadingCount??0;renderDirty=true }, requestDetail); scene.add(vehicleVisuals.layer) }
     vehicleVisuals.update(props.simulation.vehicles ?? [], props.elapsedSeconds, props.status === 'running')
     vehicleVisuals.layer.visible=!indoorView.value
-    if (!rescueVisuals) { rescueVisuals = new RescueVisuals(object => interactiveMeshes.push(object), id => vehicleVisuals?.serviceAnchors(id)); scene.add(rescueVisuals.layer) }
+    if (!rescueVisuals) { rescueVisuals = new RescueVisuals(object => interactiveMeshes.push(object), (id,target) => vehicleVisuals?.serviceAnchors(id,target), sprayImpact); scene.add(rescueVisuals.layer) }
     rescueVisuals.update(props.simulation.vehicles ?? [], props.simulation.residents, props.elapsedSeconds, props.status === 'running')
     rescueVisuals.layer.visible=!indoorView.value
     if (selected.value?.vehicleId) {
@@ -1803,6 +1842,9 @@ function updateEntities(): void {
     disposeLayer(residentTrailLayer)
   }
   lastEntitySeconds = props.elapsedSeconds
+  const flameLimits = (props.simulation?.fire.pedestrian_limits ?? []).map(limit => ({
+    position: worldPoint(limit.x, limit.y, limit.height), radius: limit.radius
+  }))
   const closedDoors = (props.simulation?.environment.indoor?.doors ?? [])
     .filter(door => door.state === 'closed' && door.portal)
     .map(door => ({position:worldPoint(door.portal!.x,door.portal!.y,door.portal!.height),
@@ -1855,9 +1897,9 @@ function updateEntities(): void {
     const staffRing=(mesh.userData.ring as THREE.Mesh|undefined)?.material as THREE.MeshBasicMaterial|undefined
     if(staffRing){staffRing.color.setHex(presentation.color);staffRing.opacity=helper.state==='completed'?.4:.8}
     const next=worldPoint(helper.x, helper.y, helper.height ?? 0)
-    const route = (helper.route_points ?? []).map(point => worldPoint(point.x, point.y, point.height))
+    const route = (helper.walk_path ?? helper.route_points ?? []).map(point => worldPoint(point.x, point.y, point.height))
     actorMotion.accept(mesh, next, route, props.elapsedSeconds, props.status === 'running', performance.now(),
-      (helper.motion_trace ?? []).map(p => worldPoint(p.x, p.y, p.height)), closedDoors)
+      (helper.motion_trace ?? []).map(p => worldPoint(p.x, p.y, p.height)), closedDoors, flameLimits)
     mesh.userData.behaviorState = helper.state
     mesh.userData.crowded = (helper.congestion ?? 0) > 55
     mesh.userData.targetPosition=next;mesh.visible = indoorActorVisible(helper)
@@ -1905,8 +1947,8 @@ function updateEntities(): void {
       mesh.userData.senior=customView.value&&resident.traits?.includes('elder')
       mesh.userData.vulnerable=resident.vulnerable
       const nextPosition=worldPoint(resident.x, resident.y, resident.height ?? 0)
-      actorMotion.accept(mesh, nextPosition, (resident.route_points ?? []).map(p => worldPoint(p.x, p.y, p.height)), props.elapsedSeconds, props.status === 'running', performance.now(),
-        (resident.motion_trace ?? []).map(p => worldPoint(p.x, p.y, p.height)), closedDoors)
+      actorMotion.accept(mesh, nextPosition, (resident.walk_path ?? resident.route_points ?? []).map(p => worldPoint(p.x, p.y, p.height)), props.elapsedSeconds, props.status === 'running', performance.now(),
+        (resident.motion_trace ?? []).map(p => worldPoint(p.x, p.y, p.height)), closedDoors, flameLimits)
       mesh.userData.targetPosition=nextPosition; mesh.visible = indoorView.value || !resident.indoor_stage || resident.indoor_stage === 'outdoor'
       const ringMaterial = (mesh.userData.ring as THREE.Mesh | undefined)?.material as THREE.MeshBasicMaterial | undefined
       const danger = (resident.smoke_exposure ?? 0) > 5
@@ -1999,13 +2041,14 @@ function rebuildResidentRoutes(): void {
   if (!residentRouteLayer) return
   const ids = [...new Set([...(props.routePreview ?? []).map(p => p.id), ...selectedResidents.value, ...(selected.value?.residentId ? [selected.value.residentId] : [])])]
   const routes = ids.map(id => props.routePreview?.find(p => p.id === id) ?? props.simulation?.residents.find(p => p.id === id))
-  const signature = JSON.stringify([Boolean(props.routePreview?.length), routes.map(p => [p?.id, p?.exit, p && 'route_kind' in p ? p.route_kind : null, p?.route_points])])
+  const signature = JSON.stringify([Boolean(props.routePreview?.length), routes.map(p => [p?.id, p?.exit, p && 'route_kind' in p ? p.route_kind : null, p?.walk_path ?? p?.route_points])])
   if (signature === residentRouteSignature) return
   residentRouteSignature = signature
   disposeLayer(residentRouteLayer)
   for (const resident of routes) {
-    if (!resident?.route_points || resident.route_points.length < 2) continue
-    const points = resident.route_points.map((point) => {const p=worldPoint(point.x, point.y, point.height??0);p.y+=.12;return p})
+    const path = resident?.walk_path ?? resident?.route_points
+    if (!resident || !path || path.length < 2) continue
+    const points = path.map((point) => {const p=worldPoint(point.x, point.y, point.height??0);p.y+=.12;return p})
     const robotPreview = 'route_kind' in resident && resident.route_kind === 'robot'
     residentRouteLayer.add(createRouteGuide(points,props.routePreview?.length ? robotPreview ? 0xd1b0ff : resident.exit === 'north' ? 0x85ddff : 0xffd789 : 0x8fe8da,robotPreview))
   }
@@ -2341,6 +2384,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   mapProjection.clear()
+  signElements.clear()
   mapEffects?.dispose()
   blackedOut.clear()
   clearTimeout(noticeTimer)
@@ -2391,6 +2435,9 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
 </script>
 
 <style scoped>
+.scene-signs{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;user-select:none}
+.scene-signs :deep(span){position:absolute;top:0;left:0;box-sizing:border-box;height:26px;line-height:24px;overflow:hidden;text-align:center;white-space:nowrap;border:1px solid #9acabd;border-radius:6px;background:#0a2d26f2;box-shadow:0 1px 4px #001d1959;color:#f6fcf8;font-size:14px;font-weight:600;letter-spacing:0}
+.twin-stage--compact .scene-signs :deep(span){height:22px;line-height:20px;font-size:13px}
 .compact-scene-views{position:absolute;top:10px;right:12px;z-index:6;box-shadow:0 2px 8px #041b164d}
 
 .robot-execution { margin-block: 16px; padding-block: 14px; border-block: 1px solid var(--border-default); font-size: 14px; line-height: 1.6; }
@@ -2428,6 +2475,7 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
 <template>
   <section class="twin-stage" :class="{ 'twin-stage--map-editing':mapEditing, 'twin-stage--compact': compact, 'twin-stage--indoor': indoorView, 'twin-stage--object-open': inspectorOpen, 'twin-stage--resident-view': viewMode === 'resident' }" :data-status="status" :data-models="modelResourceStatus" :data-clearance-fallback="incompatibleGates.size">
     <div class="twin-stage__viewport" ref="host" role="application" aria-label="安巷社区三维消防演练沙盘。方向键旋转，加减键缩放，Home 返回鸟瞰；按 Tab 使用对象导航与操作工具。" tabindex="0" @keydown="onSceneKeydown" @dragover.prevent @drop="dropEvent">
+      <div ref="signLayer" aria-hidden="true" class="scene-signs"></div>
       <span v-if="firstFrame && !renderError" class="scene-starting" role="status">正在绘制三维沙盘…</span>
       <span v-else-if="loadingExterior && !indoorView && !renderError" class="scene-textures" role="status">正在加载楼栋和绿化贴图…</span>
       <div v-if="viewMode==='robot'&&survey&&currentPatrolCar" class="patrol-follow" aria-label="跟车巡检">
@@ -2450,17 +2498,17 @@ watch(() => [props.routePreview, props.robotRoutePreview], () => updateEntities(
         <button class="scene-utilities-toggle" type="button" aria-label="现场工具" :aria-expanded="sceneToolsExpanded" :aria-controls="sceneToolsId" @click="sceneToolsExpanded=!sceneToolsExpanded"><AppIcon name="eye" :size="18" />{{sceneToolsExpanded?'收起工具':'现场工具'}}<AppIcon name="chevron" :size="16" /></button>
         <div :id="sceneToolsId" class="scene-utilities-content">
         <ResponseViewSelect v-if="simulation?.vehicles?.length||gateChoices.length" :vehicles="simulation?.vehicles" :patrol-ids="survey?.vehicles?.map(v=>v.robot_id)" :gates="gateChoices" @pick="inspectResponse"/>
-        <a class="scene-tour" href="/tour" target="_blank" rel="noopener" title="在新标签页打开小区三维漫游"><AppIcon name="compass" :size="18" />小区三维漫游</a>
+        <a class="scene-tour" href="/tour" target="_blank" rel="noopener" title="在新标签页打开小区三维漫游" aria-label="小区三维漫游"><AppIcon name="compass" :size="18" />三维漫游</a>
         <label v-if="displayToolsOpen" class="scene-quality">画面品质<select v-model="quality" aria-label="三维画质"><option value="high">精细</option><option value="medium">均衡</option><option value="low">流畅</option></select><small role="status" :title="actorAssetLabel">{{ modelResourceStatus === 'loading' ? '模型加载中' : modelResourceStatus === 'fallback' ? '轻量模型' : status === 'running' && fps ? fps + ' fps' : '静止省电' }}</small></label>
-        <button type="button" :disabled="!indoorBuildings.length" :title="indoorBuildings.length ? '显示楼内通道、楼梯与居民位置' : '当前场次没有可观察的室内通道，请检查场景配置或新建连续空间演练'" :aria-pressed="indoorView" @click="showIndoor"><AppIcon name="building" :size="18" />{{ indoorView ? '恢复建筑外观' : '查看楼内透视' }}</button>
-        <button v-if="simulation?.environment.indoor" type="button" @click="emit('inspectIndoor')"><AppIcon name="fire" :size="18"/>楼内烟气与门控</button>
+        <button type="button" :disabled="!indoorBuildings.length" :title="indoorBuildings.length ? '显示楼内通道、楼梯与居民位置' : '当前场次没有可观察的室内通道，请检查场景配置或新建连续空间演练'" :aria-pressed="indoorView" :aria-label="indoorView?'恢复建筑外观':'查看楼内透视'" @click="showIndoor"><AppIcon name="building" :size="18" />{{ indoorView ? '建筑外观' : '楼内透视' }}</button>
+        <button v-if="simulation?.environment.indoor" type="button" aria-label="楼内烟气与门控" @click="emit('inspectIndoor')"><AppIcon name="fire" :size="18"/>烟气与门控</button>
         <button v-if="simulation?.environment.indoor && indoorView" type="button" :aria-pressed="roomInspection" @click="roomInspection ? focusIndoorFloor(visibleIndoorFloor??1,visibleIndoorBuilding) : focusKitchen()"><AppIcon name="eye" :size="18"/>{{roomInspection ? '楼层全景' : '厨房近景'}}</button>
         <div v-if="indoorView && indoorBuildings.length" class="scene-floor-controls">
           <select aria-label="观察楼栋" :value="visibleIndoorBuilding" @change="focusIndoorFloor(visibleIndoorFloor??1,($event.target as HTMLSelectElement).value)"><option v-for="building in indoorBuildings" :key="building.id" :value="building.id">{{building.name}}</option></select>
           <select aria-label="透视楼层" :value="visibleIndoorFloor" @change="focusIndoorFloor(Number(($event.target as HTMLSelectElement).value),visibleIndoorBuilding)"><option v-for="floor in indoorFloors" :key="floor" :value="floor">{{floor}} 层</option></select>
         </div>
-        <button type="button" :disabled="!simulation?.vehicles?.length" @click="emit('dispatchVehicle', simulation?.vehicles?.[0]?.id ?? '')"><AppIcon name="route" :size="18" />车辆调度</button>
-        <button type="button" :aria-expanded="displayToolsOpen" @click="displayToolsOpen=!displayToolsOpen"><AppIcon name="eye" :size="18"/>画面设置</button>
+        <button type="button" :disabled="!simulation?.vehicles?.length" @click="emit('dispatchVehicle', simulation?.vehicles?.[0]?.id ?? '')"><AppIcon name="truck" :size="18" />车辆调度</button>
+        <button type="button" :aria-expanded="displayToolsOpen" @click="displayToolsOpen=!displayToolsOpen"><AppIcon name="settings" :size="18"/>画面设置</button>
         </div>
       </div>
       <nav v-if="!compact" class="twin-views" aria-label="沙盘视角">

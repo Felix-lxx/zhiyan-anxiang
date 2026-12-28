@@ -51,6 +51,13 @@ def command_feedback(events, simulation, robot, elapsed, drill_status):
                 elif approaching:
                     remaining = None  # Resident walking ETA excludes the helper's approach and queues.
                     reason = f"已到 {completed}/{len(selected)} 人；{approaching[0].get('responsible','护送员')}：{approaching[0].get('behavior','正前往目标会合')}。会合后共同撤离。"
+                stopped = next((p for p in selected if p.get('fire_avoidance') == 'waiting'
+                                and p['status'] != 'evacuated' and p['id'] not in later_ids), None)
+                if stopped:
+                    status, remaining = 'blocked', None
+                    reason = f"{stopped['label']} 前方有明火，已停步。请核对其他出口或先处置火点。"
+                elif obstructed and obstructed.get('fire_avoidance') == 'waiting':
+                    reason = f"{obstructed.get('staff_name') or '接应员'} 将在明火外等待，请核对接应路线。"
             if kind == "search.assign" and status == "blocked":
                 helper = next((h for h in simulation.get("helpers", []) if h["resident_id"] == payload["resident_id"]), None)
                 if helper and helper["state"] == "approaching" and helper.get('route_reachable') is not False:
@@ -93,6 +100,7 @@ def command_feedback(events, simulation, robot, elapsed, drill_status):
         elif drill_status == "paused" and status in {"executing", "queued"}:
             status, reason = "paused", "演练已暂停，保持当前位置；继续后恢复执行。"
         output.append({"id": data["command_id"], "kind": kind, "label": event.message, "actor": event.actor,
+                       **({"vehicle_id": payload.get("vehicle_id")} if kind == "vehicle.command" else {}),
                        "origin": data.get("origin"),
                        "accepted_at": event.elapsed_seconds, "status": status, "progress": round(progress, 3),
                        "reason": reason, "remaining_seconds": remaining, "resident_ids": resident_ids,

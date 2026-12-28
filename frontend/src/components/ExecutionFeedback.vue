@@ -3,11 +3,13 @@ import ScoreBasis from './ScoreBasis.vue'
 import { computed, ref } from 'vue'
 import type { CommandReceipt, Score } from '../domain/drill'
 import AppIcon from './AppIcon.vue'
+import { navigation } from '../domain/trainingStatus'
+import type { TrainingAction } from '../domain/training'
 
-const props = defineProps<{ commands: CommandReceipt[]; score: Score; paused: boolean }>()
-const emit = defineEmits<{ focus: [id: string]; evidence: [seconds: number]; ask: [command: CommandReceipt] }>()
+const props = defineProps<{ commands: CommandReceipt[]; score: Score; paused: boolean; ended?:boolean; hasMap?:boolean }>()
+const emit = defineEmits<{ focus: [id: string]; evidence: [seconds: number]; ask: [command: CommandReceipt]; action:[action:TrainingAction] }>()
 const showAll = ref(false)
-const filter = ref<'active' | 'all'>('active')
+const filter = ref<'active' | 'all'>(props.ended?'all':'active')
 const activeStatuses = new Set<CommandReceipt['status']>(['submitted', 'accepted', 'executing', 'queued', 'blocked', 'paused'])
 const labels: Record<CommandReceipt['status'], string> = { submitted: '正在提交', accepted: '已受理', completed: '已完成', executing: '执行中', queued: '排队等待', blocked: '执行受阻', paused: '已暂停', superseded: '已被新指令替代', cancelled: '已取消', unfinished: '结束时未完成', failed: '未执行' }
 const activeCount = computed(() => props.commands.filter(command => activeStatuses.has(command.status)).length)
@@ -23,21 +25,27 @@ const time = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2
 
 <template>
   <section class="execution-feedback" aria-label="指令执行进度">
-    <header><h3>指令执行进度</h3><span>{{ paused ? '演练暂停' : '随现场同步' }}</span></header>
+    <header><h3>指令执行进度</h3><span>{{ ended ? '结果已冻结' : paused ? '演练暂停' : '随现场同步' }}</span></header>
     <nav v-if="commands.length" class="execution-feedback__filters" aria-label="筛选演练指令">
       <button type="button" :aria-pressed="filter === 'active'" @click="filter = 'active'; showAll = false">运行中指令 {{ activeCount }}</button>
       <button type="button" :aria-pressed="filter === 'all'" @click="filter = 'all'; showAll = false">指令记录 {{ commands.length }}</button>
       <span v-if="blockedCount" role="status">{{ blockedCount }} 条受阻，优先处理</span>
     </nav>
     <p v-if="!commands.length" class="execution-feedback__empty">选择居民、道路或机器人并确认操作后，这里会显示实际执行进度、等待原因和结果证据。</p>
-    <p v-else-if="!visible.length" class="execution-feedback__empty">当前没有待执行指令。切换“全部记录”查看执行结果与证据。</p>
+    <p v-else-if="!visible.length" class="execution-feedback__empty">当前没有待执行指令。切换“指令记录”查看结果与证据。</p>
     <ol>
       <li v-for="command in visible" :key="command.id" :data-status="command.status">
         <div class="execution-feedback__status"><time>{{ time(command.accepted_at) }}</time><strong>{{ labels[command.status] }}</strong><span v-if="command.remaining_seconds && command.remaining_seconds < 9999">行程估计 {{ Math.ceil(command.remaining_seconds) }} 秒</span><span v-if="command.score_before !== null && command.score_after_acceptance !== null && command.score_after_acceptance !== command.score_before">预计评分 {{ command.score_after_acceptance > command.score_before ? '+' : '' }}{{ command.score_after_acceptance - command.score_before }}</span></div>
         <h4>{{ command.label }}</h4><p>{{ command.reason }}</p>
+        <div v-if="!ended && (command.vehicle_id || ['blocked','failed'].includes(command.status))" class="execution-feedback__actions">
+          <button v-if="command.vehicle_id" type="button" @click="emit('action',navigation('vehicles','查看车辆',command.vehicle_id))"><AppIcon name="truck" :size="16"/>查看车辆与处置</button>
+          <button v-else-if="command.kind==='robot.command'" type="button" @click="emit('action',navigation('robot','核对机器人队列'))">核对机器人队列</button>
+          <button v-else-if="command.resident_ids.length" type="button" @click="emit('action',navigation('plan','重新安排分流'))">重新安排分流</button>
+          <button v-if="hasMap && command.status==='blocked'" type="button" @click="emit('action',navigation('map','核对封路'))">核对封路</button>
+        </div>
         <p v-if="command.origin" class="execution-feedback__origin"><AppIcon :name="command.origin.kind==='agent'?'brain':'users'" :size="16"/><span>{{command.origin.kind==='agent'?`智能体计划 · 批准版本 ${command.origin.revision}`:'人工下令'}} · {{command.actor}}</span></p>
         <details class="execution-feedback__receipt"><summary>查看执行回执</summary><dl><div><dt>指令编号</dt><dd>{{command.id}}</dd></div><div><dt>受理时刻</dt><dd>{{time(command.accepted_at)}}</dd></div><div v-if="command.origin?.plan_id"><dt>关联计划</dt><dd>{{command.origin.plan_id}}</dd></div><div v-if="command.origin?.step_id"><dt>计划步骤</dt><dd>{{command.origin.step_id}}</dd></div><div v-if="command.failure_code"><dt>未执行原因码</dt><dd>{{command.failure_code}}</dd></div></dl></details>
-        <progress v-if="command.kind === 'residents.assign' || command.kind === 'robot.command' || command.kind === 'search.assign'" :value="command.progress" max="1" :aria-label="command.label + '执行进度'"></progress>
+        <progress v-if="['residents.assign','robot.command','search.assign','vehicle.command'].includes(command.kind)" :value="command.progress" max="1" :aria-label="command.label + '执行进度'"></progress>
         <div class="execution-feedback__actions"><span v-if="command.selected_count">到达 {{ command.completed_count }}/{{ command.selected_count }} 人</span><span v-else>{{ command.event_ids.length }} 条关联证据</span><button type="button" @click="emit('ask', command)"><AppIcon name="brain" :size="15" />分析原因</button><button v-if="command.resident_ids[0]" type="button" @click="emit('focus', command.resident_ids[0])"><AppIcon name="target" :size="15" />定位人员</button><button v-if="command.event_ids.length" type="button" @click="emit('evidence', command.accepted_at)">{{ command.status === 'failed' ? '查看失败记录' : '回看决定' }}<AppIcon name="arrowRight" :size="15" /></button></div>
       </li>
     </ol>

@@ -153,7 +153,13 @@ class EnvironmentTimeline:
                 if event['elapsed_seconds']>elapsed:
                     continue
                 curve = self.secondary[index-1] if index else self
-                state = curve._base_at(elapsed)[0] if index else fire
+                if index:
+                    state, local = curve._base_at(elapsed)
+                    # Each source has its own curve. A truck may be supplying
+                    # a secondary fire while the first source receives no water.
+                    environment['water_suppression'] |= local['water_suppression']
+                else:
+                    state = fire
                 footprint = (curve._footprint(elapsed, event, state['intensity'])
                              if event['payload'].get('reason') == 'map' else {})
                 sources.append({**state, **footprint,'hazard_id':event['payload']['hazard_id'],'origin':event['payload']['origin'],

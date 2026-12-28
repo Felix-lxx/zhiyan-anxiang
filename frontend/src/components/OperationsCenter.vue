@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { eventJournal } from '../domain/eventJournal'
 import ScoreBasis from './ScoreBasis.vue'
-import type { DrillIndex, DrillEvent, DrillTask, Resident, Simulation, Robot, Drill, BranchComparison, SpatialIntent, SpatialPreview, CommandReceipt } from '../domain/drill'
+import type { DrillIndex, DrillEvent, DrillTask, Resident, Simulation, Robot, Vehicle, Drill, BranchComparison, SpatialIntent, SpatialPreview, CommandReceipt } from '../domain/drill'
 import { createApiClient, type ReportFormat } from '../api/client'
 import ReportExport from './ReportExport.vue'
 import ProfessionalReview from './ProfessionalReview.vue'
@@ -31,6 +31,9 @@ import AppIcon from './AppIcon.vue'
 import TaskWorkflow from './TaskWorkflow.vue'
 import GuidedExercise from './GuidedExercise.vue'
 import TrainingJourneyPanel from './TrainingJourneyPanel.vue'
+import TrainingOutcome from './TrainingOutcome.vue'
+import TrainingChecks from './TrainingChecks.vue'
+import { navigation, surveyBeforeIgnition } from '../domain/trainingStatus'
 import CommunityOperations from './CommunityOperations.vue'
 import type {HouseholdNotice} from '../domain/community'
 import type { TrainingAction } from '../domain/training'
@@ -114,11 +117,22 @@ async function returnFromHousehold(){
 }
 
 const focusedTaskId = ref<string>()
+const taskDrafts = ref<Record<string, string>>({})
+const lastAction = ref<TrainingAction>()
+function rememberTaskDraft(id:string, text:string) {
+  if (text) taskDrafts.value[id] = text
+  else delete taskDrafts.value[id]
+}
 async function inspectTask(id:string) {
-  if(!displayed.value?.tasks.some(task=>task.id===id))return
+  if(!displayed.value?.tasks.some(task=>task.id===id)){
+    error.value='当前场次没有这项任务，请在处置任务中核对最新记录。'
+    return
+  }
   closeFloatingPanels(); focusedTaskId.value=id; drawer.value='missions'
   await nextTick()
-  document.getElementById('focused-task-'+id)?.focus({preventScroll:true})
+  const card = document.getElementById('focused-task-'+id)
+  card?.closest('.drawer-list')?.scrollTo({top:0})
+  card?.focus({preventScroll:true})
 }
 function inspectDevice(deviceId:string) {
   const task=displayed.value?.tasks.find(item=>item.target_device_id===deviceId)
@@ -235,7 +249,7 @@ function applyCurrent(value: Drill) {
     stopLive?.(); stopLive = undefined; socketState.value = 'live'
   }
 }
-function updateFromLab(value: unknown) { applyCurrent(value as Drill); notifyCommand('指令已受理，可在执行进度查看人员行程、等待原因和关联证据'); clearSpatialPreview() }
+function updateFromLab(value: unknown) { applyCurrent(value as Drill); notifyCommand('指令已受理，行程见执行进度'); clearSpatialPreview() }
 function forkFromLab(value: unknown) { const drill=value as Drill; drills.value=[drill,...drills.value]; selectDrill(drill); latestCue.value='已创建历史分支。点击继续训练，再选择另一条路线。' }
 async function compareEditable() {
   if (!current.value || busy.value) return
@@ -251,7 +265,8 @@ async function compareEditable() {
 const latestCue = ref('等待导演指令'), socketState = ref<'connecting' | 'live' | 'stale'>('connecting')
 const commandNotice = ref('')
 let commandNoticeTimer: ReturnType<typeof setTimeout> | undefined
-function notifyCommand(message: string) {
+function notifyCommand(message: string, action?: TrainingAction) {
+  lastAction.value = action
   latestCue.value = message; commandNotice.value = message
   clearTimeout(commandNoticeTimer)
   commandNoticeTimer = setTimeout(() => { commandNotice.value = '' }, 7000)
@@ -284,6 +299,7 @@ const spatialPreview = previewRequest.data, spatialPreviewBusy = previewRequest.
 const replayAt = ref(0), replayPlaying = ref(false), replayLoading = ref(false)
 let replayTimer: number | null = null, replayRequest = 0
 const displayed = computed(() => current.value ? replay.value ? { ...current.value, ...replay.value, elapsed_seconds: replay.value.at_seconds } : current.value : null)
+const surveyInProgress = computed(() => surveyBeforeIgnition(displayed.value?.simulation.patrol))
 const unresolved = computed(() => displayed.value?.simulation.residents.filter(p => p.status !== 'evacuated') ?? [])
 const uncountedArrivals = computed(()=>displayed.value?.simulation.residents.filter(p=>p.status==='evacuated'&&!p.counted)??[])
 function openRollcall(){closeFloatingPanels();drawer.value='rollcall'}
@@ -301,12 +317,36 @@ const visibleTasks=computed(()=>focusedTaskId.value?orderedTasks.value.filter(ta
 const drawerTitle = computed(() => ({ none: '现场工具', patrol:'全区巡检', training: current.value?.status === 'ready' ? '训练简报' : '当前训练任务', missions: '处置任务', vehicles: '车辆调度', indoor:'楼内人员与烟气', events: '事件证据', branches: '比较另一种决策', report: '本场复盘', more: '更多现场工具', participant: '手机参演', settings: '场次与显示', rollcall: '集合清点' } satisfies Record<DirectorDrawerName, string>)[drawer.value])
 
 const endDescription = computed(() => {
-  const drill=current.value
-  if(!drill)return ''
-  const pending=drill.journey?.completion.blockers.length?drill.journey.completion.blockers.join('；')+'。':`待处置任务 ${activeTaskCount.value} 项。`
-  const fire=drill.simulation.fire.intensity>0?`当前仍有火情（指数 ${drill.simulation.fire.intensity}），本轮得分不表示灭火完成。`:''
-  return '结束后本场不能继续。'+pending+fire+'系统将按当前实际结果冻结评分与复盘证据。'
+  const drill = current.value
+  if (!drill) return ''
+  const incomplete = drill.journey?.completion.blockers.length || (!drill.journey && activeTaskCount.value)
+  const warning = incomplete ? '提前结束将保留未完成事项，按当前结果评分。' : '本场将按实际结果评分。'
+  return warning + '结束后无法继续本场，可回放或另开一轮。'
 })
+async function resolveBeforeEnd(action:TrainingAction) {
+  if (busy.value) return
+  endConfirmationOpen.value = false
+  await nextTick()
+  await trainingAction(action)
+}
+async function showExecution(kind:'execution'|'robot'='execution') {
+  closeFloatingPanels()
+  drawer.value = 'missions'
+  await nextTick()
+  const target = document.querySelector<HTMLElement>(kind==='robot'?'.robot-mission':'.execution-feedback')
+  if (target) {
+    target.tabIndex = -1
+    target.focus({preventScroll:true})
+    target.scrollIntoView({block:'start',behavior:'instant'})
+  }
+}
+function followReceipt() {
+  const action = lastAction.value
+  commandNotice.value = ''
+  if (action) void trainingAction(action)
+  else void showExecution()
+}
+const feedbackLabel = computed(() => lastAction.value?.label ?? '查看执行')
 const displayClock = computed(() => formatClock(displayed.value?.elapsed_seconds ?? 0))
 function formatClock(value: number): string { return `${String(Math.floor(value / 60)).padStart(2,'0')}:${String(value % 60).padStart(2,'0')}` }
 const onlineParticipantCount = computed(() => current.value?.participants.reduce((sum, item) => sum + (item.online_count ?? (item.connected ? 1 : 0)), 0) ?? 0)
@@ -378,17 +418,50 @@ async function loadDrills(): Promise<void> {
   catch (cause) { if(generation===indexGeneration)error.value=loadFailure(cause) }
   finally { window.clearTimeout(timeout); if(generation===indexGeneration)indexLoading.value=false }
 }
-async function createDrill(): Promise<void> { busy.value = true; try { const drill = await api.request<Drill>(`${props.apiBaseUrl}/scenes/${selectedSceneId.value}/drills`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({...form.value, name: form.value.name.trim() || `${scenes.value.find(scene=>scene.id===selectedSceneId.value)?.name ?? '社区消防'} · 新一轮演练`}) }); drills.value = [drill, ...drills.value]; selectDrill(drill) } catch (cause) { error.value = cause instanceof Error ? cause.message : '场次创建失败。' } finally { busy.value = false } }
+async function createDrill(retrain = false): Promise<void> {
+  if (busy.value || !selectedSceneId.value) return
+  const sceneId = selectedSceneId.value
+  const source = current.value
+  const name = scenes.value.find(scene=>scene.id===sceneId)?.name ?? '社区消防'
+  const parameters = retrain && source ? {
+    name: (name.slice(0,135) + ' · 复训 ' + (drills.value.length + 1)),
+    training_mode:source.journey?.briefing.mode ?? form.value.training_mode,
+    time_scale:source.time_scale, retrain_from_id:source.id,
+  } : {...form.value, name:form.value.name.trim() || name.slice(0,140)+' · 新一轮演练'}
+  busy.value = true
+  error.value = ''
+  try {
+    const drill = await api.post<Drill>('/scenes/'+sceneId+'/drills',parameters)
+    if (sceneId!==selectedSceneId.value) return
+    drills.value = [drill, ...drills.value]
+    directorMode.value='observe'
+    selectDrill(drill)
+    if (retrain && source) {
+      if (!drill.retraining) {
+        try { sessionStorage.setItem('training-baseline:'+drill.id,source.id) } catch { /* Older servers still have a manual picker. */ }
+      }
+      await nextTick()
+      notifyCommand('复训场次已创建，请核对本轮简报和配置。', navigation('overview','查看简报'))
+    }
+  } catch (cause) {
+    if (sceneId===selectedSceneId.value) error.value = cause instanceof Error ? cause.message : '场次创建失败。'
+  } finally { busy.value = false }
+}
 function selectDrill(drill: Drill): void {
   const requestedAt=route.query.drill===drill.id&&typeof route.query.history_at==='string'?Number(route.query.history_at):NaN
   const historyAt=Number.isFinite(requestedAt)?Math.max(0,Math.min(drill.elapsed_seconds,requestedAt)):drill.elapsed_seconds
   closeFloatingPanels(); assistantFocus.value = null; leaveReplay()
   current.value = drill; participantInvite.value = null; branchComparison.value = null
+  endConfirmationOpen.value = false
+  selectedVehicleId.value = ''
+  taskDrafts.value = {}
+  coachOpen.value = false
+  error.value = ''
   void router.replace({ query: { scene: selectedSceneId.value, drill: drill.id, ...(directorMode.value === 'replay' ? { mode: 'replay',history_at:String(historyAt) } : {}) } })
   if (drill.status === 'ended') { desiredDrillId = drill.id; stopLive?.(); stopLive = undefined; socketState.value = 'live' }
   else connectSocket(drill.id)
   if (directorMode.value === 'replay') void seekReplay(historyAt)
-  else if (mapEnabled.value&&mapSimulation.value?.world?.ignition_mode==='map')openMap()
+  else if (drill.status==='running'&&mapEnabled.value&&mapSimulation.value?.world?.ignition_mode==='map')openMap()
   else if (drill.journey) drawer.value = 'training'
 }
 async function loadParticipantInvite(): Promise<void> {
@@ -425,22 +498,40 @@ async function requestDrill(path: string, method: 'POST' | 'PATCH', body?: unkno
     const result = await sendCommand<Drill>(api, drillId, path, body, method, expectedSequence)
     if (current.value?.id !== drillId || desiredDrillId !== drillId) return false
     applyCurrent(result)
-    if (successMessage) notifyCommand(successMessage)
+    if (successMessage) {
+      const next = path === '/state' || path === '/participant-actions' || path.startsWith('/tasks/')
+        ? navigation('overview','当前任务') : undefined
+      notifyCommand(successMessage, next)
+    }
     return true
   }
   catch (cause) { if (current.value?.id === drillId && desiredDrillId === drillId) error.value = cause instanceof Error ? cause.message : '现场操作失败。'; return false }
   finally { busy.value = false }
 }
 async function act(action: 'start' | 'pause' | 'resume' | 'end'): Promise<void> {
-  if (action === 'end') { endConfirmationOpen.value = true; return }
+  if (action === 'end') {
+    if (busy.value || !current.value || !['running','paused'].includes(current.value.status)) return
+    error.value = ''
+    endConfirmationOpen.value = true
+    return
+  }
   const custom=mapSimulation.value?.world?.ignition_mode==='map'
   leaveReplay()
   const ok=await requestDrill('/state','PATCH',{action},action==='start' ?
-    (custom?'演练已开始，可以继续在现场布置':'演练时钟已启动，机器人开始自动巡检；现场状态将每秒更新') :
-    action==='pause'?'演练已暂停，居民与机器人保持当前位置':'演练已继续，居民与机器人按已下达指令继续执行')
+    (custom?'演练已开始，按布置触发事件':current.value?.simulation.environment.indoor
+      ?'演练已开始，留意烟感与通道':'巡检车已出发，正在采样') :
+    action==='pause'?'已暂停，现场计时已停止':'演练已继续')
   if(ok&&custom&&action==='start')openMap()
 }
-async function confirmEnd(): Promise<void> { leaveReplay(); if (await requestDrill('/state', 'PATCH', { action: 'end' })) { endConfirmationOpen.value = false; await openReplay() } }
+async function confirmEnd(): Promise<void> {
+  if (busy.value || !endConfirmationOpen.value) return
+  leaveReplay()
+  if (await requestDrill('/state', 'PATCH', { action: 'end' })) {
+    endConfirmationOpen.value = false
+    commandNotice.value = ''
+    await openReplay()
+  }
+}
 async function inject(event_type: 'channel_blocked' | 'hydrant_failure' | 'resident_missing', context: { x?: number; y?: number; target?: string; road_edge_id?: string; hydrant_id?:string } = {}): Promise<void> { await requestDrill('/inject', 'POST', { event_type, ...context }, '扰动已写入现场，路线、人员与评分证据正在同步更新') }
 async function robot(command: 'step' | 'broadcast' | 'replan'): Promise<void> { await requestDrill('/robot', 'POST', { command }, command === 'broadcast' ? '广播已执行，楼内居民开始准备并依次下楼' : command === 'replan' ? '机器人已按当前风险路网重新规划路线' : '机器人已推进到下一段路线') }
 async function cancelRobotTask(taskId: string): Promise<void> { await requestDrill('/robot', 'POST', { command: 'cancel', task_id: taskId }, '所选任务已取消，机器人位置与后续队列已同步更新') }
@@ -483,7 +574,18 @@ async function confirmSpatialAction(): Promise<void> {
   else if (intent.kind === 'vehicle') applied = await requestDrill('/vehicles', 'POST', { command: intent.command ?? 'dispatch', vehicle_id: intent.vehicleId, target_node_id: intent.targetNodeId, resident_id: intent.residentId, water_source_id:intent.waterSourceId }, undefined, preview.expected_sequence)
   else applied = await requestDrill('/residents', 'POST', { resident_ids: intent.residentIds, exit: intent.exit, action: intent.action }, undefined, preview.expected_sequence)
   if (applied) {
-    if (intent.kind === 'vehicle') { clearSpatialPreview(); openVehicleDispatch(intent.vehicleId); notifyCommand('车辆指令已受理；执行进度、等待原因及处置结果在任务面板同步更新。'); return }
+    if (intent.kind === 'vehicle') {
+      clearSpatialPreview()
+      await openVehicleDispatch(intent.vehicleId)
+      const vehicle = current.value?.simulation.vehicles?.find(v => v.id === intent.vehicleId)
+      // The toast records acceptance. Progress and ETA belong to the live panel.
+      const service = vehicle?.service
+      const target = service?.target_label || service?.resident_label || vehicle?.target_name
+      const accepted = [vehicle?.name, (service?.label || '调度') + '已受理', target].filter(Boolean).join(' · ')
+      notifyCommand(accepted,
+        navigation('execution', '查看回执'))
+      return
+    }
     notifyCommand(intent.kind === 'road' ? '道路封锁已写入证据，居民与机器人正在按新路网改道' : intent.kind === 'robot' ? '机器人任务已加入队列；执行进度会显示排队、移动或受阻原因' : '居民指令已生效，可查看准备、排队、移动和到达进度')
     clearSpatialPreview()
   } else if (error.value.includes('重新预览')) {
@@ -499,9 +601,29 @@ async function commandResidents(context: { residentIds: string[]; exit: 'north' 
   if ((current.value?.engine_version ?? 1) >= 3) { closeFloatingPanels(); coachOpen.value=true; await nextTick(); await trainingLab.value?.previewCommand(context); return }
   await requestDrill('/residents', 'POST', { resident_ids: context.residentIds, exit: context.exit, action: context.action })
 }
-async function taskAction(taskId: string, action: TaskActionKind, evidence: string): Promise<void> { const label = action==='report'?'动作报告已记录，现场已更新；核验仍待提交':action==='release'?'已撤回接收并释放岗位；原有证据保留':action === 'accept' ? '任务已接收，请到目标点后回执到位' : action === 'arrive' ? '到位回执已记录，请提交处置证据' : '处置证据已核验，现场影响和过程评分已更新'; await requestDrill(`/tasks/${taskId}/actions`, 'POST', { action, evidence }, label) }
+async function taskAction(taskId: string, action: TaskActionKind, evidence: string): Promise<void> {
+  if (!await requestDrill('/tasks/'+taskId+'/actions', 'POST', { action, evidence })) return
+  const task = current.value?.tasks.find(t => t.id === taskId)
+  if (!task) return
+  const seconds = task.operation?.remaining_seconds
+  const next = task.status === 'completed' ? navigation('overview','继续训练任务') : navigation('task','查看任务',taskId)
+  const updates:Record<TaskActionKind,string> = {
+    accept: '任务已接收，到达目标后回执。',
+    arrive: seconds ? '已记录到位，还需处置 '+seconds+' 秒。' : '已记录到位，请核对处置条件。',
+    release: '已撤回接收，原记录保留。',
+    report: '动作已报告，仍需核验结果。',
+    submit: task.completed_on_time === false ? '超时核验已留证，按时分不补计。' : '处置证据已核验。',
+  }
+  if (action==='submit' || action==='release' || action==='report') rememberTaskDraft(taskId,'')
+  notifyCommand(updates[action],next)
+}
 function taskAssignees(task: DrillTask) { return current.value?.participants.find(item => item.role === task.responsible_role)?.members?.filter(item => item.online) ?? [] }
 async function assignTask(taskId: string, participantId: string): Promise<void> { await requestDrill(`/tasks/${taskId}/assign`, 'POST', { participant_id: participantId }, '任务已同步给指定参演成员，等待其在手机端接收') }
+function atBroadcastTarget(task: DrillTask): boolean {
+  const position = current.value?.robot
+  const target = task.target_position
+  return !!(canBroadcast.value && position && target && Math.hypot(position.x-target.x,position.y-target.y) <= 3)
+}
 function locateTask(task: DrillTask): void { closeFloatingPanels(); arena.value?.focusTaskTarget(task) }
 async function dispatchTask(task: DrillTask): Promise<void> { if (task.target_position) await moveRobot({ ...task.target_position, target: task.title }) }
 async function reopenRoad(id: string): Promise<void> { await requestDrill(`/roads/${id}/reopen`, 'POST', undefined, '道路已恢复通行，人员与机器人从当前位置重新规划') }
@@ -525,7 +647,7 @@ async function seekReplay(at: number): Promise<void> {
 }
 function leaveReplay(): void { replayRequest++; replay.value = null; replayPlaying.value = false; replayLoading.value = false }
 function changeDrill(event: Event): void { const id=(event.target as HTMLSelectElement).value; if(drills.value.some(d=>d.id===id))void loadSelectedDrill(id) }
-function onEscape(event: KeyboardEvent): void { if (event.key !== 'Escape') return; if (detailPanelOpen.value || spatialPreview.value || spatialPreviewBusy.value) closeFloatingPanels(); else if (coachVisible.value) closeCoach() }
+function onEscape(event: KeyboardEvent): void { if (event.key !== 'Escape' || endConfirmationOpen.value) return; if (detailPanelOpen.value || spatialPreview.value || spatialPreviewBusy.value) closeFloatingPanels(); else if (coachVisible.value) closeCoach() }
 async function compareBranches(): Promise<void> {
   if (!current.value || busy.value) return; busy.value = true
   const drillId = current.value.id, generation = panelGeneration
@@ -566,6 +688,12 @@ async function submitCommunityNotice(payload:HouseholdNotice){
   await requestDrill('/participant-actions','POST',{role:'物业/网格员',...payload},message)
 }
 function locateCommunityResident(id:string){closeFloatingPanels();arena.value?.focusResident(id)}
+async function showVehicle(vehicle: Vehicle): Promise<void> {
+  closeFloatingPanels()
+  await nextTick()
+  if (vehicle.service?.action === 'spray') arena.value?.inspectResponse('vehicle:' + vehicle.id)
+  else arena.value?.focusPoint(vehicle.x, vehicle.y)
+}
 function closeFloatingPanels(): void { mapOpen.value=false;panelGeneration++; focusedTaskId.value=undefined; activePanel.value = 'none'; branchEvidence.value = null; clearSpatialPreview() }
 function toggleAssistant(): void { const next = !assistantOpen.value; closeFloatingPanels(); assistantOpen.value = next }
 function analyzeSelection(context:AssistantFocusContext){
@@ -575,6 +703,8 @@ function analyzeSelection(context:AssistantFocusContext){
 function openAssistant(context?: AssistantFocusContext | null): void { if (context !== undefined) assistantFocus.value = context; closeFloatingPanels(); assistantOpen.value = true }
 function openTraining(): void {
   closeFloatingPanels(); coachOpen.value = false
+  focusedHouseholdId.value=undefined; householdBack.value=undefined
+  void nextTick(() => document.querySelector('.director-training-body')?.scrollTo({top:0}))
   if (current.value?.journey && !replay.value) drawer.value = 'training'
   else coachOpen.value = true
 }
@@ -589,6 +719,11 @@ async function trainingAction(action: TrainingAction): Promise<void> {
   if (!current.value || replay.value || busy.value) return
   switch (action.kind) {
     case 'households': closeFloatingPanels();drawer.value='training';await nextTick();document.querySelector('.community-operations')?.scrollIntoView({block:'start'});break
+    case 'overview': openTraining(); break
+    case 'patrol': closeFloatingPanels(); drawer.value = 'patrol'; break
+    case 'execution': await showExecution(); break
+    case 'robot': await showExecution('robot'); break
+    case 'vehicles': await openVehicleDispatch(action.target_id ?? ''); break
     case 'map': openMap(); break
     case 'start': await act('start'); break
     case 'resume': await act('resume'); break
@@ -599,10 +734,19 @@ async function trainingAction(action: TrainingAction): Promise<void> {
     case 'indoor': inspectIndoor(); break
     case 'missions': closeFloatingPanels(); drawer.value = 'missions'; break
     case 'review': await openReplay(); break
-    case 'acknowledge':
-      if (current.value.status !== 'running') { notifyCommand('请先继续训练，再确认响应。'); return }
-      await requestDrill('/participant-actions', 'POST', {role:'应急指挥人员', action:'acknowledge', message:'总控已确认火情并组织响应'}, '响应确认已记录；继续安排疏散与责任任务。')
+    case 'acknowledge': {
+      if (current.value.status !== 'running') { notifyCommand('继续演练后可确认响应'); return }
+      const role = action.target_id || '应急指挥人员'
+      const pending = current.value.journey?.response?.pending
+      if (action.target_id && pending && !pending.includes(role)) {
+        notifyCommand(role+'已有响应回执')
+        return
+      }
+      await requestDrill('/participant-actions', 'POST', {
+        role, action:'acknowledge', message:'总控代办 · '+role+'确认现场警报'
+      }, role+'已确认警报')
       break
+    }
     case 'plan':
       openAssistant(null)
       await nextTick()
@@ -756,59 +900,80 @@ onBeforeUnmount(() => { playback.close(); desiredDrillId = ''; stopLive?.(); cle
       <div><button class="primary-button" type="button" @click="loadScenes">重新读取现场</button><button type="button" @click="emit('back')">返回项目</button></div>
     </section>
     <section v-else-if="publishedScenes.length === 0 && !current" class="operations-empty operations-empty--immersive"><h1>准备三维演练现场</h1><p>先创建已发布场景，或使用充电棚火灾主案例。</p><button class="primary-button" type="button" :disabled="isPreparingDemo" @click="prepareThreeDemo">{{ isPreparingDemo ? '正在构建…' : '准备主案例' }}</button><button type="button" @click="emit('back')">返回项目</button></section>
-    <section v-else-if="!current" class="operations-empty operations-empty--immersive"><span>导演台 · 场次准备</span><h1>新建演练场次</h1><p>先选择已发布场景，再冻结一份可运行的社区与人员配置；从项目页进入时会自动准备第一场。</p><div class="immersive-create"><label><span>运行场景</span><select v-model="selectedSceneId"><option v-for="scene in publishedScenes" :key="scene.id" :value="scene.id">{{ scene.name }}</option></select></label><label><span>场次名称</span><input v-model="form.name" maxlength="160" placeholder="例如：夜间充电棚火灾 · 第一轮" /></label><button class="primary-button" type="button" :disabled="busy" @click="createDrill">进入三维导演台</button></div></section>
+    <section v-else-if="!current" class="operations-empty operations-empty--immersive"><span>导演台 · 场次准备</span><h1>新建演练场次</h1><p>先选择已发布场景，再冻结一份可运行的社区与人员配置；从项目页进入时会自动准备第一场。</p><div class="immersive-create"><label><span>运行场景</span><select v-model="selectedSceneId"><option v-for="scene in publishedScenes" :key="scene.id" :value="scene.id">{{ scene.name }}</option></select></label><label><span>场次名称</span><input v-model="form.name" maxlength="160" placeholder="例如：夜间充电棚火灾 · 第一轮" /></label><button class="primary-button" type="button" :disabled="busy" @click="createDrill()">进入三维导演台</button></div></section>
     <template v-else-if="displayed">
-      <ReplayWorkspace v-if="directorMode==='replay'" ref="replayWorkspace" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill="current" :displayed="displayed" :at="replayAt" :playing="replayPlaying" :loading="replayLoading" :busy="busy" @back="exitReplay" @seek="seekReplay" @play="replayPlaying=!replayPlaying" @fork="forkReplay" @compare="compareBranches" :exporting="exportingReport" @export="downloadReport" @assistant="openReplayAssistant" @knowledge="id=>assistantNavigate({kind:'knowledge',document_id:id,label:'查看本场经验'})"/>
+      <ReplayWorkspace v-if="directorMode==='replay'" ref="replayWorkspace" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill="current" :displayed="displayed" :at="replayAt" :playing="replayPlaying" :loading="replayLoading" :busy="busy" @back="exitReplay" @seek="seekReplay" @retrain="createDrill(true)" @open-drill="loadSelectedDrill" :can-retrain="publishedScenes.some(scene=>scene.id===current?.scene_id)" @play="replayPlaying=!replayPlaying" @fork="forkReplay" @compare="compareBranches" :exporting="exportingReport" @export="downloadReport" @assistant="openReplayAssistant" @knowledge="id=>assistantNavigate({kind:'knowledge',document_id:id,label:'查看本场经验'})"/>
       <UiToast v-if="directorMode==='replay'&&error" class="atlas-replay-error" :message="error" tone="danger" @dismiss="error=''"/>
       <SceneAssistant @building-focus="focusReleasedBuilding" ref="assistant" :key="current.id" :open="assistantOpen" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill-id="current.id" :drill-name="current.name" :drill-status="current.status" :busy="busy" @state-action="act" :live-seconds="current.elapsed_seconds" :at-seconds="directorMode === 'replay' ? replayAt : replay?.at_seconds ?? null" :focus-context="assistantFocus" :agent-feed="agentFeed" :connection="socketState" @plan-preview="people=>routePreview=people" @close="closeAssistant" @navigate="assistantNavigate" />
-      <DirectorTopbar v-show="directorMode!=='replay'" :name="current.name" :subtitle="(current.engine_version ?? 1) >= 2 ? '场景配置已冻结 · 三维现场实时运行' : '历史场次 · 固定主案例模型'" :socket-state="socketState" :status-label="statusLabel" :display-clock="displayClock" :drill-status="current.status" :busy="busy" :coach-open="drawer==='training'||coachVisible" :replay="Boolean(replay)" @back="emit('back')" @toggle-coach="drawer==='training'?closeFloatingPanels():openTraining()" @action="act" @create="createDrill" />
+      <DirectorTopbar v-show="directorMode!=='replay'" :name="current.name" :subtitle="(current.engine_version ?? 1) >= 2 ? '场景配置已冻结 · 三维现场实时运行' : '历史场次 · 固定主案例模型'" :socket-state="socketState" :status-label="statusLabel" :display-clock="displayClock" :drill-status="current.status" :busy="busy" :coach-open="drawer==='training'||coachVisible" :replay="Boolean(replay)" @back="emit('back')" @toggle-coach="drawer==='training'?closeFloatingPanels():openTraining()" @action="act" @create="createDrill()" />
       <section v-show="directorMode!=='replay'" class="director-stage" :class="{'has-live-map':mapOpen}">
-        <nav class="atlas-director-modes" aria-label="导演台模式"><button :aria-pressed="directorMode==='observe'" @click="directorMode='observe';closeFloatingPanels()"><AppIcon name="eye"/>观察</button><button v-if="mapEnabled" class="director-map-button" @click="openMap"><AppIcon name="map"/>布置</button><button :aria-pressed="directorMode==='command'" @click="directorMode='command';closeFloatingPanels()"><AppIcon name="robot"/>指挥</button><button @click="openReplay"><AppIcon name="history"/>复盘</button></nav>
-        <GuidedExercise v-if="coachOpen" v-show="coachVisible" @close="closeCoach" :drill="displayed" :busy="busy" :replay="Boolean(replay)" @indoor="arena?.showIndoor()" @start="act('start')" @resume="act('resume')" @finish="act('end')" @retry="createDrill" @live="leaveReplay" @tasks="toggleDrawer('missions')" @compare="toggleDrawer('branches')" @dispatch="dispatchTask" @assign="assignTask" @locate="locateTask" @broadcast="robot('broadcast')" @assist="ids => commandResidents({ residentIds: ids, exit: 'north', action: 'priority_assist' })" @evacuate="(ids, exit) => commandResidents({ residentIds: ids, exit, action: 'evacuate' })" @focus="id => arena?.focusResident(id)" @task="taskAction" @block="id => inject('channel_blocked', { road_edge_id: id })" @reopen="reopenRoad" @seek="seekReplay"><SpatialTrainingLab v-if="(current.engine_version ?? 1) >= 3" ref="trainingLab" :drill="displayed" :api-base-url="apiBaseUrl" :access-token="accessToken" :replay="Boolean(replay)" @updated="updateFromLab" @forked="forkFromLab" @select="ids => arena?.selectResidents(ids)" @preview="people => routePreview = people as Resident[]" @focus="id => arena?.focusResident(id)" @compare="compareEditable" /><section v-else class="training-upgrade"><h2>当前场次使用历史模型</h2><p>新建连续空间训练，启用楼内行走、路线预览、集合核验与历史重做；原场次不会删除或改写。</p><button :disabled="busy" @click="createDrill">新建连续空间训练</button></section></GuidedExercise>
+        <nav class="atlas-director-modes" aria-label="导演台模式"><button :aria-pressed="directorMode==='observe'" @click="directorMode='observe';closeFloatingPanels()"><AppIcon name="eye"/>观察</button><button v-if="mapEnabled" class="director-map-button" @click="openMap"><AppIcon name="map"/>布置</button><button :aria-pressed="directorMode==='command'" @click="directorMode='command';closeFloatingPanels()"><AppIcon name="command"/>指挥</button><button @click="openReplay"><AppIcon name="history"/>复盘</button></nav>
+        <GuidedExercise v-if="coachOpen" v-show="coachVisible" @close="closeCoach" :drill="displayed" :busy="busy" :replay="Boolean(replay)" @indoor="arena?.showIndoor()" @start="act('start')" @resume="act('resume')" @finish="act('end')" @retry="createDrill()" @live="leaveReplay" @tasks="toggleDrawer('missions')" @compare="toggleDrawer('branches')" @dispatch="dispatchTask" @assign="assignTask" @locate="locateTask" @broadcast="robot('broadcast')" @assist="ids => commandResidents({ residentIds: ids, exit: 'north', action: 'priority_assist' })" @evacuate="(ids, exit) => commandResidents({ residentIds: ids, exit, action: 'evacuate' })" @focus="id => arena?.focusResident(id)" @task="taskAction" @block="id => inject('channel_blocked', { road_edge_id: id })" @reopen="reopenRoad" @seek="seekReplay"><SpatialTrainingLab v-if="(current.engine_version ?? 1) >= 3" ref="trainingLab" :drill="displayed" :api-base-url="apiBaseUrl" :access-token="accessToken" :replay="Boolean(replay)" @updated="updateFromLab" @forked="forkFromLab" @select="ids => arena?.selectResidents(ids)" @preview="people => routePreview = people as Resident[]" @focus="id => arena?.focusResident(id)" @compare="compareEditable" /><section v-else class="training-upgrade"><h2>当前场次使用历史模型</h2><p>新建连续空间训练，启用楼内行走、路线预览、集合核验与历史重做；原场次不会删除或改写。</p><button :disabled="busy" @click="createDrill()">新建连续空间训练</button></section></GuidedExercise>
         <MapBoard v-if="mapOpen&&mapSite&&mapSimulation" ref="mapBoard" v-model:flat="flatMap" :site="mapSite"
           :view="arena?.mapView" :simulation="mapSimulation" :elapsed="current.elapsed_seconds" :status="current.status"
+          :task-count="current.tasks.length" :verified="current.tasks.filter(t=>t.status==='completed').length" @action="trainingAction"
           :execute="applyMapAction" @close="closeFloatingPanels" @tasks="openMapTasks" @person="locateMapPerson"/>
 <DigitalTwinArena :map-editing="mapOpen" :map-flat="mapOpen&&flatMap" @map-press="(x,y)=>mapBoard?.press(x,y)" @map-fallback="flatMap=true" :building-signals="buildingReleaseSignals(agentFeed,current.id,current.state_version,Boolean(replay)||socketState!=='live')" :key="current.id" ref="arena" :patrol-evidence="patrolEvidence" :route-preview="routePreview" :robot-route-preview="spatialPreview && ['robot', 'vehicle'].includes(spatialPreview.kind) ? spatialPreview.route_points : []" :operation-preview="spatialPreview" :operation-busy="spatialPreviewBusy || Boolean(spatialPreview && busy)" @selection="ids => trainingLab?.selectIds(ids)" @context-selection="updateAssistantContext" @ask-assistant="analyzeSelection" :status="replay ? 'paused' : current.status" :elapsed-seconds="displayed.elapsed_seconds" :robot="displayed.robot" :simulation="displayed.simulation" :events="displayed.events" :interactive="!mapOpen && !replay && current.status === 'running' && !busy" :effects-enabled="effectsEnabled" :camera-enabled="cameraEnabled && !replay && !mapOpen" :high-contrast="highContrast" @inject="inject" @robot-command="robot" @preview-action="previewSpatialAction" @confirm-action="confirmSpatialAction" @cancel-action="clearSpatialPreview" @reopen-road="reopenRoad" @dispatch-vehicle="openVehicleDispatch" @inspect-device="inspectDevice" @inspect-indoor="inspectIndoor" @indoor-focus="value=>{indoorFocus=value;selectedIndoorZone=value.zoneId}" @indoor-zone="inspectIndoorZone" />
         <aside class="director-metrics" aria-label="现场关键态势">
           <div><span>火势指数</span><strong>{{ displayed.simulation.fire.intensity }}</strong></div>
           <div><span>烟气暴露</span><strong>{{ displayed.simulation.summary.smoke_exposed ?? 0 }}<small>人</small></strong></div>
-          <div><span>已疏散</span><strong>{{ displayed.simulation.summary.evacuated }}<small>/{{ displayed.simulation.summary.total }}</small></strong></div>
-          <button class="locate-unresolved" type="button" :disabled="!unresolved.length&&!uncountedArrivals.length" @click="uncountedArrivals.length?openRollcall():arena?.focusResident(unresolved.find(p => p.status === 'missing')?.id ?? unresolved[0]!.id)"><AppIcon name="target" /><span>{{uncountedArrivals.length?`${uncountedArrivals.length} 人待清点 · 立即核验`:unresolved.length?'定位未撤离 '+unresolved.length+' 人':'全部完成清点'}}</span></button>
+          <template v-if="surveyInProgress && displayed.simulation.patrol">
+            <div><span>已巡检</span><strong>{{ Math.round(displayed.simulation.patrol.covered_m2) }}<small>㎡</small></strong></div>
+            <button class="locate-unresolved" type="button" @click="openDock('patrol')"><AppIcon name="route"/><span>巡检进度</span></button>
+          </template>
+          <template v-else>
+            <div><span>已疏散</span><strong>{{ displayed.simulation.summary.evacuated }}<small>/{{ displayed.simulation.summary.total }}</small></strong></div>
+            <button class="locate-unresolved" type="button" :disabled="!unresolved.length && !uncountedArrivals.length"
+              @click="uncountedArrivals.length ? openRollcall() : arena?.focusResident(unresolved.find(p => p.status === 'missing')?.id ?? unresolved[0]!.id)">
+              <AppIcon :name="uncountedArrivals.length ? 'rollcall' : unresolved.length ? 'target' : 'check'" />
+              <span v-if="uncountedArrivals.length">集合清点<strong>{{ uncountedArrivals.length }} 人待核</strong></span>
+              <span v-else-if="unresolved.length">定位未撤离<strong>{{ unresolved.length }} 人</strong></span>
+              <span v-else>{{ displayed.simulation.summary.total ? '已完成清点' : '本场无居民' }}</span>
+            </button>
+          </template>
         </aside>
         <DirectorDock :patrol="Boolean(displayed.simulation.patrol)" :active="assistantOpen ? 'assistant' : drawer" :task-count="activeTaskCount" :verification-count="verificationTasks.length" :urgent-count="urgentTaskCount" :event-count="displayed.events.length" :score="(current.score ?? current.score_preview).total_score" :score-final="Boolean(current.score)" @open="openDock" />
         <div class="director-intelligence" role="status"><strong>{{ replay ? '历史过程只读；拖动底部时间轴查看当时的道路、人员和任务' : current.status === 'ended' ? '本场已结束。查看评分证据，或从底部回放关键过程。' : latestCue }}</strong><small v-if="cueStatus && !replay">{{ cueStatus }}</small></div>
         <KeepAlive :key="current.id" :max="7">
-        <UiDrawer v-if="drawer !== 'none'" :key="drawer" :section="drawer" v-slot="{ section: drawer }" class="director-drawer" :initial-focus="drawer==='vehicles'?'#vehicle-dispatch-heading':undefined" :title="drawerTitle" :subtitle="replay ? '历史时刻 ' + displayClock : '与当前场次实时联动'" @close="closeFloatingPanels">
+        <UiDrawer v-if="drawer !== 'none'" :key="drawer" :section="drawer" v-slot="{ section: drawer }" class="director-drawer" :initial-focus="drawer==='vehicles'?'#vehicle-dispatch-heading':undefined" :title="drawerTitle" :subtitle="replay ? '历史时刻 ' + displayClock : undefined" @close="closeFloatingPanels">
           <UiToast v-if="error" :message="error" tone="danger" @dismiss="error=''"/>
-          <UiToast v-else-if="commandNotice&&!replay" :message="commandNotice" tone="success" :action-label="drawer==='missions'?'':'查看执行'" @action="commandNotice='';toggleDrawer('missions')" @dismiss="commandNotice=''"/>
+          <UiToast v-else-if="commandNotice&&!replay" :message="commandNotice" tone="success"
+            :action-label="(drawer==='training' && lastAction?.kind==='overview') || (drawer==='missions' && lastAction?.kind==='task') ? '' : feedbackLabel" @action="followReceipt" @dismiss="commandNotice=''"/>
           <button v-if="drawer!=='training' && current.journey && !replay" type="button" class="director-workspace-back" @click="openTraining"><AppIcon name="back" :size="18" />返回当前任务</button>
           <div v-if="drawer==='training'" class="director-training-body">
             <button v-if="focusedHouseholdId" type="button" class="task-list-back" @click="returnFromHousehold">{{householdBack?.kind==='indoor'?'返回楼内现场，继续核对户门':'返回目标计划，查看后续执行'}}</button>
+            <TrainingJourneyPanel v-if="current.journey && !replay" :journey="current.journey" :drill="current" :busy="busy" @action="trainingAction" @ask="askTraining" />
             <CommunityOperations :focus-household-id="focusedHouseholdId" v-if="displayed.simulation.community" :key="current.id" :community="displayed.simulation.community" :staff="displayed.simulation.environment.response_staff" :running="!replay && current.status==='running'" :busy="busy" :can-report="!replay" can-locate can-visit @notice="submitCommunityNotice" @locate="locateCommunityResident" @task="inspectTask"/>
-            <TrainingJourneyPanel :patrol="current.simulation.patrol" v-if="current.journey && !replay" :journey="current.journey" :status="current.status" :busy="busy" @action="trainingAction" @ask="askTraining" />
           </div>
           <PatrolEvidence v-else-if="drawer==='patrol' && displayed.simulation.patrol" :simulation="displayed.simulation" :drill-id="current.id" :at="displayed.elapsed_seconds" :api-base-url="apiBaseUrl" :access-token="accessToken" :historical="Boolean(replay)" :max-at="current.elapsed_seconds" :final-patrol="current.simulation.patrol"
             :can-resume="!busy&&current.status==='running'&&displayed.elapsed_seconds<displayed.simulation.patrol.deadline_s"
             @resume="requestDrill('/robot','POST',{command:'resume_patrol'},'已恢复自主巡检，后续采样沿新路线执行。')"
             @view="(mode,id)=>arena?.patrolView(mode,id)" @evidence="value=>patrolEvidence=value"
             @seek="value=>{replayPlaying=false;seekReplay(value)}" @focus="(x,y)=>arena?.focusPoint(x,y)"/>
-          <AssemblyRollcall v-else-if="drawer==='rollcall'" :people="displayed.simulation.residents" :busy="busy" :running="!replay&&current.status==='running'" @confirm="confirmRollcall" @focus="id=>{closeFloatingPanels();arena?.focusResident(id)}"/>
+          <AssemblyRollcall v-else-if="drawer==='rollcall'" :people="displayed.simulation.residents"
+            :helpers="displayed.simulation.helpers" :busy="busy" :running="!replay&&current.status==='running'"
+            :ended="Boolean(replay)||current.status==='ended'" :has-map="mapEnabled" :has-indoor="Boolean(displayed.simulation.environment.indoor)"
+            @confirm="confirmRollcall" @action="trainingAction" @focus="id=>{closeFloatingPanels();arena?.focusResident(id)}"/>
           <div v-else-if="drawer==='indoor' && displayed.simulation?.environment.indoor" class="drawer-list">
             <IndoorFirePanel :historical="Boolean(replay)" @household="id=>openHousehold(id,'indoor')" :selected-zone-id="selectedIndoorZone" @zone="inspectIndoorZone" @door-focus="inspectIndoor" @passage="id=>{closeFloatingPanels();arena?.focusPassage(id)}" :tasks="displayed.tasks" @task="inspectTask" :selected-door-id="selectedIndoorDoor" :state="displayed.simulation.environment.indoor" :residents="displayed.simulation.residents" :active-floor="indoorFocus?.buildingId===displayed.simulation.environment.indoor.building_id?indoorFocus.floor:undefined" :readonly="Boolean(replay)||current.status!=='running'" :busy="busy" @door="value=>requestDrill('/indoor/doors','POST',value,'房门状态已更新，烟气与通行同步改变')" @focus="floor=>{selectedIndoorDoor=undefined;selectedIndoorZone=undefined;arena?.focusIndoorFloor(floor)}" @resident="id=>{closeFloatingPanels();arena?.focusResident(id)}" @select="ids=>{closeFloatingPanels();arena?.selectResidents(ids)}"/>
           </div>
           <div v-else-if="drawer === 'vehicles'" class="drawer-list">
-            <VehicleDispatchPanel :vehicles="displayed.simulation.vehicles ?? []" :nodes="displayed.simulation.road_network?.nodes ?? []" :candidates="displayed.simulation.transfer_candidates ?? []" :selected-id="selectedVehicleId" :drill-status="current.status" :running="!replay && current.status === 'running'" :busy="busy || spatialPreviewBusy" @preview="previewSpatialAction" @command="(id, command) => requestDrill('/vehicles', 'POST', { vehicle_id: id, command }, '车辆任务已更新，现场位置与执行记录已同步')" @focus="vehicle => { closeFloatingPanels(); arena?.focusPoint(vehicle.x, vehicle.y) }" />
+            <VehicleDispatchPanel :vehicles="displayed.simulation.vehicles ?? []" :nodes="displayed.simulation.road_network?.nodes ?? []" :candidates="displayed.simulation.transfer_candidates ?? []" :selected-id="selectedVehicleId" :drill-status="current.status" :running="!replay && current.status === 'running'" :busy="busy || spatialPreviewBusy" @preview="previewSpatialAction" @command="(id, command) => requestDrill('/vehicles', 'POST', { vehicle_id: id, command }, '车辆任务已更新，现场位置与执行记录已同步')" @focus="showVehicle" />
             <button class="task-list-back" type="button" @click="toggleDrawer('missions')">查看全部处置任务与指令</button>
           </div>
           <div v-else-if="drawer === 'missions'" class="drawer-list">
             <p role="status">待处置任务 {{activeTaskCount}} 项 · 运行中指令 {{activeCommands.length}} 条 · 待清点 {{uncountedArrivals.length}} 人</p><button v-if="uncountedArrivals.length" type="button" @click="openRollcall">开始集合清点</button>
             <section v-if="verificationTasks.length && !replay && current.status==='running'" class="verification-priority" aria-label="优先核验任务"><h3>先完成核验</h3><p>{{verificationTasks.length}} 项已满足提交条件，证据提交后才计处置完成。</p></section>
 <button v-if="focusedTaskId" class="task-list-back" type="button" @click="focusedTaskId=undefined">返回全部处置任务</button>
-            <TaskWorkflow v-for="task in visibleTasks" :key="task.id" :id="'focused-task-'+task.id" tabindex="-1" :task="task" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill-id="current.id" :elapsed-seconds="displayed.elapsed_seconds" :guidance-open="focusedTaskId===task.id" :running="!replay && current.status === 'running'" :readonly="Boolean(replay)" :busy="busy" :assignees="taskAssignees(task)" director @assign="participantId => assignTask(task.id, participantId)" @action="(action, evidence) => taskAction(task.id, action, evidence)" @locate="locateTask(task)" @dispatch="dispatchTask(task)" />
+            <TaskWorkflow v-for="task in visibleTasks" :key="task.id" :id="'focused-task-'+task.id" tabindex="-1" :task="task" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill-id="current.id" :elapsed-seconds="displayed.elapsed_seconds" :guidance-open="focusedTaskId===task.id" :draft="taskDrafts[task.id]" @draft="text=>rememberTaskDraft(task.id,text)"
+              @resolve="trainingAction" :indoor="Boolean(displayed.simulation.environment.indoor)" :can-broadcast="atBroadcastTarget(task)" @broadcast="robot('broadcast')" :running="!replay && current.status === 'running'" :readonly="Boolean(replay)" :busy="busy" :assignees="taskAssignees(task)" director @assign="participantId => assignTask(task.id, participantId)" @action="(action, evidence) => taskAction(task.id, action, evidence)" @locate="locateTask(task)" @dispatch="dispatchTask(task)" />
+            <button v-if="focusedTaskId && visibleTasks[0]?.status==='completed' && current.journey?.actions[0] && !replay && current.status==='running'" type="button"
+              class="task-list-back next-task" @click="trainingAction(current.journey.actions[0])">下一步 · {{current.journey.actions[0].label}} <AppIcon name="arrowRight" :size="17"/></button>
             <button v-if="displayed.simulation?.environment.indoor" type="button" @click="inspectIndoor()">查看楼内人员、烟气与房门</button>
             <ResponseStaffPanel :staff="responseStaff" :participants="current.participants" :busy="busy" :ended="current.status==='ended' || Boolean(replay)" @bind="bindStaff" />
             <button class="task-list-back" type="button" @click="openVehicleDispatch(selectedVehicleId || displayed.simulation.vehicles?.[0]?.id || '')">打开车辆调度与到场处置</button>
-            <ExecutionFeedback v-if="!replay" :commands="current.commands ?? []" :score="current.score_preview" :paused="current.status === 'paused'" @focus="id => { closeFloatingPanels(); arena?.focusResident(id) }" @evidence="at => seekReplay(at)" @ask="askAboutCommand" />
+            <ExecutionFeedback v-if="!replay" :commands="current.commands ?? []" :score="current.score_preview" :paused="current.status === 'paused'" :ended="current.status==='ended'" :has-map="mapEnabled" @action="trainingAction"
+              @focus="id => { closeFloatingPanels(); arena?.focusResident(id) }" @evidence="at => assistantNavigate({kind:'replay',at_seconds:at,label:'回看决定'})" @ask="askAboutCommand" />
             <article v-if="displayed.robot" class="robot-mission"><h3>巡检广播机器人</h3><p>{{ displayed.robot.reason }}</p><p>{{ displayed.robot.route.join(' → ') }}</p>
               <ol class="robot-task-queue"><li v-for="item in displayed.robot.task_queue" :key="item.id"><strong>{{ item.label }}</strong><span>{{ { executing: '移动中', queued: '排队等待', blocked: '无法到达', completed: '已到达', cancelled: '已取消' }[item.status] ?? item.status }}</span><progress :value="item.progress" max="1" :aria-label="item.label + '进度'"></progress><small>{{ item.route_edge_ids.length }} 个道路段 · {{ Math.round(item.progress * 100) }}%</small><button v-if="!replay && ['executing','queued','blocked'].includes(item.status)" type="button" :disabled="busy || current.status !== 'running'" @click="cancelRobotTask(item.id)">取消任务</button></li></ol>
               <div v-if="!replay"><button type="button" :disabled="busy || current.status !== 'running'" @click="robot('replan')">重算风险路径</button><button type="button" :disabled="busy || current.status !== 'running' || !canBroadcast" @click="robot('broadcast')">{{ canBroadcast ? '在此执行广播' : '等待机器人到达' }}</button></div>
@@ -867,7 +1032,7 @@ onBeforeUnmount(() => { playback.close(); desiredDrillId = ''; stopLive?.(); cle
         </KeepAlive>
         <aside v-if="guideOpen" class="experience-guide" aria-label="三维导演台使用指引"><button type="button" aria-label="关闭使用指引" @click="closeGuide"><AppIcon name="close" /></button><h2>让一次处置真正改变现场</h2><ol><li><AppIcon name="play" /><div><strong>开始并观察巡检</strong><span>机器人接近起火点，连续采样确认后触发任务。</span></div></li><li><AppIcon name="target" /><div><strong>点击对象，执行处置</strong><span>封锁或开放道路，派机器人，选择居民分流；蓝色护送员会前往会合。</span></div></li><li><AppIcon name="phone" /><div><strong>手机完成责任任务</strong><span>接收、回执到位、填写证据；核验通过才改变现场。</span></div></li><li><AppIcon name="award" /><div><strong>用时间轴检查过程</strong><span>拖动底部时间轴回到任何时刻，或从评分定位事件。</span></div></li></ol><button class="experience-guide__start" type="button" @click="closeGuide">进入现场</button></aside>
         <div class="exercise-timeline" :class="{'exercise-timeline--progress':current.journey&&!replay}">
-          <DirectorProgress v-if="current.journey&&!replay" :journey="current.journey" :status="current.status" :arrived="current.simulation.summary.evacuated" :counted="current.simulation.summary.evacuated-uncountedArrivals.length" :population="current.simulation.summary.total" :pending-tasks="activeTaskCount" :busy="busy" @overview="openTraining" @action="trainingAction" @replay="openReplay"/>
+          <DirectorProgress v-if="current.journey&&!replay" :journey="current.journey" :status="current.status" :overview-open="drawer==='training'" :patrol="current.simulation.patrol" :arrived="current.simulation.summary.evacuated" :counted="current.simulation.summary.evacuated-uncountedArrivals.length" :population="current.simulation.summary.total" :pending-tasks="activeTaskCount" :busy="busy" @overview="openTraining" @action="trainingAction" @replay="openReplay"/>
           <template v-else>
           <div class="atlas-timeline-events"><button v-for="event in timelineEvents" :key="event.id" :title="event.message" @click="seekReplay(event.elapsed_seconds)"><i></i><time>{{formatClock(event.elapsed_seconds)}}</time><span>{{event.message}}</span></button></div>
           <button type="button" :disabled="!current.elapsed_seconds || replayLoading" :aria-label="replayPlaying ? '暂停回放' : '播放回放'" @click="replayPlaying ? replayPlaying = false : (seekReplay(replay ? replayAt : 0), replayPlaying = true)"><AppIcon :name="replayPlaying ? 'pause' : 'play'" /></button>
@@ -878,8 +1043,17 @@ onBeforeUnmount(() => { playback.close(); desiredDrillId = ''; stopLive?.(); cle
           </template>
         </div>
         <UiToast v-if="drawer==='none'&&error" :message="error" tone="danger" @dismiss="error = ''" />
-        <UiToast v-else-if="drawer==='none'&&commandNotice && !replay" :message="commandNotice" tone="success" action-label="查看执行" @action="commandNotice = ''; toggleDrawer('missions')" @dismiss="commandNotice = ''" />
-        <UiConfirmDialog :open="endConfirmationOpen" title="结束本场并生成评分？" :description="endDescription" confirm-label="结束并评分" cancel-label="继续演练" :busy="busy" theme="immersive" danger @confirm="confirmEnd" @cancel="endConfirmationOpen = false" />
+        <UiToast v-else-if="drawer==='none'&&commandNotice && !replay" :message="commandNotice" tone="success" :action-label="feedbackLabel" @action="followReceipt" @dismiss="commandNotice = ''" />
+        <UiConfirmDialog :open="endConfirmationOpen" title="结束本场并生成评分？" :description="endDescription"
+          confirm-label="结束并评分" :cancel-label="current.status==='paused'?'返回现场':'继续演练'" :busy="busy" theme="immersive" danger
+          @confirm="confirmEnd" @cancel="endConfirmationOpen = false">
+          <TrainingOutcome :drill="current" closing/>
+          <p v-if="error" class="end-error" role="alert">{{error}}</p>
+          <template v-if="current.journey?.completion.blockers.length">
+            <h3 class="end-issues">未完成事项</h3>
+            <TrainingChecks :completion="current.journey.completion" :busy="busy" @action="resolveBeforeEnd"/>
+          </template>
+        </UiConfirmDialog>
       </section>
       <section v-if="showParallel && branchComparison" class="parallel-worlds" aria-label="左右双世界三维平行推演"><header><div><h2>同一现场，两种疏散策略</h2><p>向前预测 {{ branchComparison.projection_seconds }} 秒 · 规则仿真</p></div><button type="button" @click="showParallel = false">返回现场</button></header><div class="parallel-worlds__stage"><article v-for="side in (['baseline','alternative'] as const)" :key="side"><DigitalTwinArena :key="current.id + '-' + side" status="running" :elapsed-seconds="branchComparison.at_seconds" :robot="branchComparison.robots[side]" :simulation="branchComparison.worlds[side]" compact :high-contrast="highContrast" :world-label="branchComparison[side].name" /><footer><span>疏散 {{ branchComparison[side].evacuation_seconds === null ? '无法完成' : branchComparison[side].evacuation_seconds + ' 秒' }}</span><span>暴露 {{ branchComparison[side].smoke_exposed }} 人</span><span>不可达 {{ branchComparison[side].unreachable }}</span><strong>{{ branchComparison[side].projected_score }} 分</strong></footer></article></div><div class="parallel-verdict"><strong>{{ branchComparison.recommendation }}</strong><small>{{ branchComparison.disclaimer }}</small></div></section>
       <section v-if="activePanel === 'branch-evidence' && branchEvidence" class="parallel-worlds spatial-comparison" aria-label="历史分支实际结果对比">
@@ -892,6 +1066,9 @@ onBeforeUnmount(() => { playback.close(); desiredDrillId = ''; stopLive?.(); cle
 </template>
 
 <style scoped>
+.end-issues{margin:16px 0 8px;font-size:16px}
+.ui-dialog .end-error{color:#ffb49f}
+.next-task{display:flex;align-items:center;gap:8px;background:#235549!important}
 .task-list-back { align-self:start; min-height:44px; padding:10px 14px; color:inherit; background:transparent; border:1px solid #658879; border-radius:6px; font:inherit; cursor:pointer; }
 .spatial-comparison{overflow:auto}.branch-person-results{max-height:240px;overflow:auto;background:#102e29;padding:16px}.branch-person-results table{width:100%;font-size:13px;border-collapse:collapse}.branch-person-results th,.branch-person-results td{padding:10px;text-align:left;border-bottom:1px solid #426157}.branch-person-results caption{text-align:left;padding:10px;font-weight:600}
 </style>

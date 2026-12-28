@@ -209,7 +209,7 @@ onMounted(() => {
       </div>
       <div class="home-content">
       <section v-if="activeSection === 'projects'" class="home-view" aria-labelledby="projects-view-title">
-      <div class="home-view-heading"><h1 id="projects-view-title" tabindex="-1">社区项目</h1><p>维护社区资料，检查准备条件，再进入地图与场景配置。</p><button id="new-community-trigger" class="entry-button entry-button--primary" type="button" :disabled="isCreating" :aria-expanded="isCreateFormOpen" aria-controls="create-community-panel" @click="openCreateForm"><AppIcon name="plus" :size="18"/>新建社区项目</button></div>
+      <div class="home-view-heading"><h1 id="projects-view-title" tabindex="-1">社区管理</h1><button id="new-community-trigger" class="entry-button entry-button--primary" type="button" :disabled="isCreating" :aria-expanded="isCreateFormOpen" aria-controls="create-community-panel" @click="openCreateForm"><AppIcon name="plus" :size="18"/>新建社区项目</button></div>
       <p v-if="savedNotice" class="message" role="status">{{savedNotice}}</p>
       <section v-if="isCreateFormOpen" id="create-community-panel" class="home-create" aria-labelledby="create-title">
         <div class="home-section-heading"><div><h2 id="create-title">{{editing?'编辑社区资料':'创建社区项目'}}</h2><p>维护名称、地址与项目说明，不改写已创建演练的历史数据。</p></div><button class="entry-icon-button" type="button" aria-label="取消编辑" :disabled="isCreating" @click="closeCreateForm"><AppIcon name="close" /></button></div>
@@ -227,7 +227,7 @@ onMounted(() => {
           <div class="home-search"><AppIcon name="search" :size="18" /><input v-model="search" type="search" aria-label="搜索社区项目" placeholder="搜索社区名称、地址或说明" /><button v-if="search" class="entry-icon-button" type="button" aria-label="清空搜索" @click="search = ''"><AppIcon name="close" :size="16" /></button></div>
           <label class="home-filter"><span>项目状态</span><select v-model="statusFilter"><option value="all">全部状态</option><option value="draft">草稿</option><option value="published">已发布</option><option value="archived">已归档</option></select></label>
         </div>
-        <div v-if="isLoading" class="home-empty" role="status"><AppIcon name="clock" :size="28" /><h3>正在读取社区项目…</h3><p>即将为你呈现已有社区与演练入口。</p></div>
+        <div v-if="isLoading" class="home-empty" role="status"><AppIcon name="clock" :size="28" /><h3>正在读取社区项目…</h3></div>
         <div v-else-if="listError" class="home-empty" role="alert"><h3>暂时无法读取项目</h3><p>{{ listError }}</p><button class="entry-button entry-button--outline" type="button" @click="loadCommunities">重新加载</button></div>
         <div v-else-if="communities.length === 0" class="home-empty"><AppIcon name="building" :size="32" /><h3>从你的第一个社区开始</h3><p>新建社区配置真实底图，或从示例训练直接体验演练。</p><button class="entry-button entry-button--outline" type="button" @click="openCreateForm">创建第一个社区项目</button></div>
         <div v-else-if="filteredCommunities.length === 0" class="home-empty" role="status"><AppIcon name="search" :size="28" /><h3>没有找到符合条件的社区</h3><p>换个关键词，或清除状态筛选试试。</p><button class="entry-button entry-button--outline" type="button" @click="resetFilters">清除筛选</button></div>
@@ -238,7 +238,7 @@ onMounted(() => {
             <div class="home-project-date"><span>最近更新</span><time :datetime="community.updated_at">{{ formatDate(community.updated_at) }}</time></div>
             <div class="home-project-actions"><button class="entry-link" type="button" :disabled="isCreating" @click="editCommunity(community)">编辑资料</button><button class="entry-link" type="button" :aria-expanded="inspectingId===community.id" @click="inspectingId=inspectingId===community.id?'':community.id">准备检查</button><button class="entry-link" type="button" @click="emit('openMap', community)">编辑地图</button><button class="entry-button entry-button--outline" type="button" @click="emit('openOperations', community)">演练中心<AppIcon name="arrowRight" :size="17" /></button></div>
           </article>
-          <p class="home-list-summary" role="status">显示 {{ filteredCommunities.length }} / {{ projectCountLabel }}</p>
+          <p v-if="search || statusFilter!=='all'" class="home-list-summary" role="status">显示 {{ filteredCommunities.length }} / {{ projectCountLabel }}</p>
           <CommunityReadiness v-if="inspectingId" :key="inspectingId" :community-id="inspectingId" :community-name="communities.find(c=>c.id===inspectingId)?.name" :api-base-url="apiBaseUrl" :access-token="accessToken"/>
         </div>
       </section>

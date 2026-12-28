@@ -326,6 +326,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           <template v-if="run.revision_context.impact.changes.length"> · {{run.revision_context.impact.changes.slice(-1)[0]?.message}}</template>
         </p>
         <p class="agent-workspace__goal"><span v-if="run.revision_context" class="agent-workspace__meta">原始目标 · </span>{{run.goal}}</p><p>{{run.reason}}</p>
+        <CandidateComparison v-if="detail==='plan' && run.candidates.length" :candidates="run.candidates" :selected="candidate?.id" :planning="run.planning" :disabled="busy" @choose="id=>chosen=id"/>
         <AgentRevisionView :run="run" :candidate-id="candidate?.id" @focus="id=>emit('residentFocus',id)" @robot="emit('robot')" @replay="seconds=>emit('replay',seconds)"/>
         <p class="agent-workspace__meta">{{run.scope.building_name}} · {{run.summary.total}} 人 · {{run.planner_notice}}</p>
         <button v-if="run.scope.resident_ids.length" type="button" @click="emit('residentFocus',run.scope.resident_ids[0]!)"><AppIcon name="target" :size="18"/>查看目标现场</button>
@@ -366,12 +367,11 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
             <label v-if="decisionModelAvailable" class="agent-workspace__check"><input v-model="revisionModel" type="checkbox" :disabled="busy"/>{{localModel?'启用模型比较修订后的候选方案':'授权模型读取本次异常、知识与候选结果，核对修订建议'}}</label>
             <label v-if="decisionModelAvailable && revisionModel && deepAvailable" class="agent-workspace__check"><input v-model="revisionDeep" type="checkbox" :disabled="busy"/>授权深度模型比较已校验的匿名指标</label>
             <label v-if="embeddingAvailable" class="agent-workspace__check"><input v-model="revisionSemantic" type="checkbox" :disabled="busy"/>授权语义检索本次修订依据</label>
-            <p class="agent-workspace__meta">修改后点击“按当前现场重新比较”生成新版本。原目标人员不变，已受理的行动保留；本次约束不会随批准请求临时修改。</p>
+            <p class="agent-workspace__meta">修改后请重新比较，原目标和已受理行动保留。</p>
           </details>
           <p v-if="run.status==='needs_review'" class="agent-workspace__notice">后续自动下令已暂停；下面保留的是原方案。请先“按当前现场重新比较”，不会取消已经受理的行动。</p>
-          <p v-if="run.candidates.length" class="agent-workspace__meta">同一起点按所选路线最长预计耗时进行限时预演。预估分只反映预演时域内已形成的结果，尚未完成的核验、清点与结束项不计入，最终得分以结束复盘为准。居民北侧蓝线、南侧金线，机器人为紫线。</p>
-          <p v-if="run.candidates.length===1" role="status" class="agent-workspace__meta">当前条件下没有第二个不同的可执行方案；相同动作已合并。</p>
-          <CandidateComparison v-if="run.candidates.length" :candidates="run.candidates" :selected="candidate?.id" :disabled="busy" @choose="id=>chosen=id"/>
+          <p v-if="run.candidates.length" class="agent-workspace__meta">路线预览 · 北门蓝线、南门金线、机器人紫线。</p>
+          <p v-if="run.candidates.length===1" role="status" class="agent-workspace__meta">相同动作已合并，当前只有一个方案。</p>
           <div class="agent-workspace__candidates">
             <article v-for="item in run.candidates" :key="item.id" :data-selected="candidate?.id===item.id">
               <label class="agent-workspace__check"><input type="radio" :name="'candidate-'+run.id" :value="item.id" v-model="chosen" :disabled="busy" /><strong>{{item.title}}{{run.planning?.recommended_candidate_id===item.id?' · 当前推荐':''}}</strong></label>
@@ -407,7 +407,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
                 <p>{{ item.robot_support.notice }}</p>
               </section>
               <section v-if="item.vehicle_support" class="agent-workspace__resource" aria-label="消防车压制与放行条件">
-                <h4><AppIcon name="route" :size="18" />消防车压制与居民放行</h4>
+                <h4><AppIcon name="truck" :size="18" />消防车压制与居民放行</h4>
                 <dl><div><dt>有效停靠点</dt><dd>{{item.vehicle_support.target_name??'待重新规划'}}</dd></div><div><dt>预计开始喷水</dt><dd>{{item.vehicle_support.already_active?'正在喷水':item.vehicle_support.duration_seconds===null?'当前不可执行':item.vehicle_support.duration_seconds+' 秒后'}}</dd></div><div><dt>连续压制</dt><dd>{{item.vehicle_support.spray_duration_seconds}} 秒</dd></div></dl>
                 <p>{{item.vehicle_support.notice}}</p>
                 <p v-if="item.vehicle_support.water_source" class="agent-workspace__resource-summary">供水：{{item.vehicle_support.water_source.name}}<template v-if="item.vehicle_support.hose_length!==undefined"> · 水带 {{item.vehicle_support.hose_length}} 米</template>；所用水源失效后重新核对部署，不自动改用另一水源。</p>
@@ -424,10 +424,13 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
           </div>
           <TaskDraftReview v-if="candidate?.draft_validation" :report="candidate.draft_validation" @focus="locateDraftNode"/>
           <HouseholdScheduleView v-if="candidate?.household_schedule" :schedule="candidate.household_schedule" @household="id=>emit('household',id)"/>
-          <p v-if="candidate?.forecast_schedule" class="agent-workspace__meta">{{candidate.forecast_schedule.notice}} 预演已派出 {{candidate.forecast_schedule.dispatched_groups}} 批，仍有 {{candidate.forecast_schedule.pending_groups}} 批等待通知、岗位或时域条件。</p>
-          <p v-if="candidate" class="agent-workspace__meta">预演起点 {{clock(candidate.forecast_at)}} · {{candidate.coverage}}</p>
+          <p v-if="candidate?.forecast_schedule?.pending_groups" class="agent-workspace__notice">{{candidate.forecast_schedule.pending_groups}} 批待派出，请核对通知、接应岗位和放行条件。</p>
+          <details v-if="candidate" class="agent-workspace__knowledge"><summary>预演范围与批次 · {{clock(candidate.forecast_at)}}</summary>
+            <p>{{candidate.coverage}}</p>
+            <p v-if="candidate.forecast_schedule">{{candidate.forecast_schedule.notice}} 已派出 {{candidate.forecast_schedule.dispatched_groups}} 批。</p>
+          </details>
           <button v-if="run.candidates.length" type="button" @click="emit('preview',[])">清除现场方案路线</button>
-          <p v-if="run.candidates.length===1" class="agent-workspace__meta">当前只有一个不同的可比较方案；等价的分流结果已合并，不重复展示。</p>
+          <p v-if="candidate && run.status==='awaiting_approval'" class="agent-workspace__selected"><strong>待批准 · {{candidate.title}}</strong>北门 {{candidate.metrics.north}} 人 · 南门 {{candidate.metrics.south}} 人<span v-if="candidate.assist_resource?.required"> · 重点接应 {{candidate.assist_resource.required}} 人</span></p>
           <div class="agent-workspace__actions">
             <button v-if="run.status==='awaiting_approval'" type="button" class="agent-workspace__primary" :disabled="busy||!live||!candidate?.can_apply||!!syncError||run.approval_guard?.can_approve===false" @click="act('approve')">确认方案并执行</button>
             <button v-if="['awaiting_approval','needs_review'].includes(run.status)" type="button" :disabled="busy||drillStatus==='ended'" @click="act('replan')">按当前现场重新比较</button>
@@ -513,7 +516,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
             <button v-if="['executing','waiting','paused'].includes(run.status)" type="button" :disabled="busy||!!syncError" @click="act('review')"><AppIcon name="route" :size="18" />调整剩余行动</button>
             <button type="button" :disabled="busy" @click="act('stop')">{{run.steps.length?'停止后续自动下令':'取消未执行方案'}}</button>
           </div>
-          <p>调整只暂停后续自动下令，已受理动作仍继续；重新比较后需再次确认。暂停整个现场请使用顶部“暂停演练”；人工改派后，本计划会让出控制。</p>
+          <p>调整时已受理行动继续执行，重新比较后须再次批准。人工改派后由你接管。</p>
         </div>
       </article>
     </template>
@@ -521,6 +524,8 @@ onBeforeUnmount(()=>{disposed=true;generation++;pollEpoch++;clearTimeout(timer);
 </template>
 
 <style scoped>
+.agent-workspace__selected{padding-block:12px;border-top:1px solid var(--border-default);font-size:15px;line-height:1.65;color:var(--text-secondary)}
+.agent-workspace__selected strong{display:block;font-size:16px;color:var(--text-primary);margin-bottom:3px}
 .agent-workspace__case-tasks{display:grid;gap:10px;margin-block:20px;min-width:0}.agent-workspace__case-tasks h4,.agent-workspace__case-tasks p{margin:0}.agent-workspace__case-tasks details>button{display:grid;gap:6px;width:100%;padding:12px;text-align:start;white-space:normal;overflow-wrap:anywhere;font-size:16px}.agent-workspace__case-tasks span,.agent-workspace__case-tasks small{font-size:14px;line-height:1.6}.agent-workspace__case-tasks details>button[data-ready=true]{background:#d8e8bb;color:#173d2a;border-color:#d8e8bb}.agent-workspace__case-tasks details>button[data-overdue=true]:not([data-ready=true]){border-color:#d79b78;color:#ffd8c1}
 .agent-workspace__plan-select{margin-block:var(--space-3)}
 .agent-workspace__ownership{min-width:0;margin-block:var(--space-4);padding-block:var(--space-3);border-block:1px solid var(--border-default)}

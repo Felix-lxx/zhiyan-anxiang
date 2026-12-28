@@ -5,28 +5,33 @@ import type { TrainingJourney } from './training'
 
 export interface DrillIndex { id:string; name:string; status:string; created_at:string; elapsed_seconds:number; resident_count:number|null; score:Score|null }
 
-export interface DrillEvent { id: string; sequence: number; event_type: string; actor: string; message: string; elapsed_seconds: number; payload?: { event_ids?: string[]; hazard_id?: string; x?: number; y?: number; target?: string; road_edge_id?: string; blocked_edge_id?: string; blocked_edge_name?: string; route_points?: Array<{ x: number; y: number }>; route_edge_ids?: string[]; severity?: string; impact?: { congested_before: number; congested_after: number; smoke_exposed_before: number; smoke_exposed_after: number; selected_count: number } } }
+export interface DrillEvent { id: string; sequence: number; event_type: string; actor: string; message: string; elapsed_seconds: number; payload?: { event_ids?: string[]; role?:string; task_id?:string; hazard_id?: string; x?: number; y?: number; target?: string; road_edge_id?: string; blocked_edge_id?: string; blocked_edge_name?: string; route_points?: Array<{ x: number; y: number }>; route_edge_ids?: string[]; severity?: string; impact?: { congested_before: number; congested_after: number; smoke_exposed_before: number; smoke_exposed_after: number; selected_count: number } } }
 
 export type DrillTask = ExerciseTask
 
-export interface Resident { map_group?:string; age?:number; needs_escort?:boolean; height?:number; indoor_stage?:string; building_id?:string; current_floor?:number; id: string; label: string; vulnerable: boolean; counted?: boolean; status: string; x: number; y: number; progress: number; exit?: 'north' | 'south'; behavior?: string; smoke_exposure?: number; congestion?: number; speed_factor?: number; route_points?: Array<{ x: number; y: number; height?: number }>; route_edge_ids?: string[]; route_reachable?: boolean; estimated_seconds?: number; remaining_seconds?: number }
+export interface Resident {
+  fire_avoidance?:'retreating'|'waiting'|'escaping'
+  walk_path?: Array<{x:number;y:number;height?:number}>
+  assisted?:boolean; awaiting_escort?:boolean; rescue_holds?:string[]; map_group?:string; age?:number; needs_escort?:boolean; height?:number; indoor_stage?:string; building_id?:string; current_floor?:number; id: string; label: string; vulnerable: boolean; counted?: boolean; status: string; x: number; y: number; progress: number; exit?: 'north' | 'south'; behavior?: string; smoke_exposure?: number; congestion?: number; speed_factor?: number; route_points?: Array<{ x: number; y: number; height?: number }>; route_edge_ids?: string[]; route_reachable?: boolean; estimated_seconds?: number; remaining_seconds?: number }
 
 export interface RoadEdge { id: string; name: string; start_node_id?:string;end_node_id?:string;start: { x: number; y: number }; end: { x: number; y: number }; width_meters: number; status: 'open' | 'restricted' | 'blocked'; blocked_by_event: boolean; risk_score: number; smoke_risk?: number; density_percent?: number; live_occupancy?: number; waiting_count?: number; capacity_persons?: number; flow_capacity_per_second?: number }
 
-export interface Simulation { community?:CommunityTraining|null; fire: { intensity: number; smoke_radius: number; temperature: number; sources?:Array<{hazard_id:string;origin:[number,number,number];intensity:number;smoke_radius:number}> }; environment: { response_staff?:DutyStaff[]; indoor?:IndoorState; south_lane: string; east_hydrant: string; visibility: number; blockages?: Array<{ x: number; y: number; target: string }> }; sensors: { temperature: number; smoke_ppm: number; alarm: boolean }; residents: Resident[]; road_network?: { nodes: Array<{ id: string; name: string; x: number; y: number; is_exit: boolean }>; edges: RoadEdge[] }; summary: { total: number; evacuated: number; moving: number; vulnerable: number; missing: number; smoke_exposed?: number; congested?: number; congested_edges?: number; critical_edge?: { id: string; name: string; density_percent: number; waiting_count: number } | null; north_load?: number; south_load?: number } }
+export interface Simulation { community?:CommunityTraining|null; fire: { intensity: number; smoke_radius: number; temperature: number; pedestrian_limits?:Array<{x:number;y:number;height:number;radius:number}>; sources?:Array<{hazard_id:string;origin:[number,number,number];intensity:number;smoke_radius:number}> }; environment: { response_staff?:DutyStaff[]; indoor?:IndoorState; south_lane: string; east_hydrant: string; visibility: number; blockages?: Array<{ x: number; y: number; target: string }> }; sensors: { temperature: number; smoke_ppm: number; alarm: boolean }; residents: Resident[]; road_network?: { nodes: Array<{ id: string; name: string; x: number; y: number; is_exit: boolean }>; edges: RoadEdge[] }; summary: { total: number; evacuated: number; moving: number; vulnerable: number; missing: number; smoke_exposed?: number; congested?: number; congested_edges?: number; critical_edge?: { id: string; name: string; density_percent: number; waiting_count: number } | null; north_load?: number; south_load?: number } }
 
 export interface RobotTask { id: string; label: string; status: string; progress: number; route_edge_ids: string[]; route_points: Array<{ x: number; y: number }>; planned_duration_seconds: number; starts_at_seconds: number; ends_at_seconds: number }
 
 export interface Robot { name: string; state: string; battery: number; x: number; y: number; current_task: string | null; route: string[]; reason: string; task_queue?: RobotTask[] }
 
-export interface Score { total_score: number; details: Array<{ name: string; score: number; max_score?: number; evidence: string; evidence_status?:'missing'|'recorded'|'not_recorded'; applicable?:boolean;scoring_version?:number;at_seconds?: number;time_basis?:'event'|'observation'|'occurrence'|'related_event';observed_at_seconds?:number;related_command_at_seconds?:number|null;affected_count?:number;occurrence_count?:number;occurrences?:Array<{resident_id:string;label:string;kind:string;at_seconds:number|null;location:string|null}> }>; recommendations: string[] }
+export interface Score {
+  metrics?: {response_roles?:string[];response_coverage?:number;max_queue_seconds?:number}
+  total_score: number; details: Array<{ response?:{pending:string[];late:string[];on_time:string[];required:string[]}; event_ids?: string[]; name: string; score: number; max_score?: number; evidence: string; evidence_status?:'missing'|'recorded'|'not_recorded'; applicable?:boolean;scoring_version?:number;at_seconds?: number;time_basis?:'event'|'observation'|'occurrence'|'related_event';observed_at_seconds?:number;related_command_at_seconds?:number|null;affected_count?:number;occurrence_count?:number;occurrences?:Array<{resident_id:string;label:string;kind:string;at_seconds:number|null;location:string|null}> }>; recommendations: string[] }
 
 export interface ParticipantMember { id: string; name: string; online: boolean; last_seen_at: string }
 
 export interface Participant { role: string; name: string; ready: boolean; connected?: boolean; online_count?: number; registered_count?: number; members?: ParticipantMember[]; status?: string; last_action?: string | null; last_message?: string | null; last_seen_seconds?: number | null; action_count?: number }
 
 export interface CommandOrigin { kind:'director'|'agent';plan_id:string|null;revision:number|null;step_id:string|null }
-export interface CommandReceipt { id: string; kind: string; label: string; actor: string; origin?:CommandOrigin|null; submitted_at?: number; accepted_at: number; completed_at?: number | null; status: 'submitted' | 'accepted' | 'completed' | 'executing' | 'queued' | 'blocked' | 'paused' | 'superseded' | 'cancelled' | 'unfinished' | 'failed'; progress: number; reason: string; remaining_seconds: number | null; resident_ids: string[]; event_ids: string[]; score_before: number | null; score_after_acceptance: number | null; completed_count: number; selected_count: number; failure_code?: string | null }
+export interface CommandReceipt { vehicle_id?: string | null; id: string; kind: string; label: string; actor: string; origin?:CommandOrigin|null; submitted_at?: number; accepted_at: number; completed_at?: number | null; status: 'submitted' | 'accepted' | 'completed' | 'executing' | 'queued' | 'blocked' | 'paused' | 'superseded' | 'cancelled' | 'unfinished' | 'failed'; progress: number; reason: string; remaining_seconds: number | null; resident_ids: string[]; event_ids: string[]; score_before: number | null; score_after_acceptance: number | null; completed_count: number; selected_count: number; failure_code?: string | null }
 
 export interface Drill {
   id: string
@@ -41,6 +46,7 @@ export interface Drill {
   director_enabled?: boolean
   branch?: { source_name: string } | null
   journey?: TrainingJourney | null
+  retraining?: { drill_id:string; score:number; focus?:{name:string;score:number;max_score:number} } | null
   commands?: CommandReceipt[]
   participants: Participant[]
   events: DrillEvent[]
@@ -84,7 +90,7 @@ export interface Vehicle {
   heading_radians?: number
   state: 'idle' | 'moving' | 'blocked' | 'arrived' | 'yielding'; reason: string
   minimum_width: number; target_name: string; target_node_id: string | null
-  mission_id: string | null; current_edge_id: string | null
+  mission_id: string | null; starts_at_seconds?: number; current_edge_id: string | null
   progress: number; remaining_seconds: number | null
   route_points: Array<{ x: number; y: number; edge_id?: string | null }>; route_edge_ids: string[]
   service?: RescueAction | null
@@ -104,13 +110,18 @@ export interface RescueAction {
   approach_seconds?: number
   loading_position?: {x:number;y:number}; boarding_position?: {x:number;y:number}
   position?: { x: number; y: number }
-  target?: { x: number; y: number }; water_source?: { id: string; name: string; x: number; y: number }
+  hazard_id?: string
+  target_label?: string
+  cooling?: boolean
+  other_fires?: number
+  target?: { x: number; y: number; height?:number }; water_source?: { id: string; name: string; x: number; y: number }
 }
 export interface WaterConnection {
   id:string; name:string; x:number; y:number; state?:'available'|'failed'
   can_connect?:boolean; notice?:string; hose_length?:number|null
 }
 export interface TransferCandidate { id: string; label: string; exit: string; eligible: boolean; reason: string }
-export interface Simulation { community?:CommunityTraining|null; vehicles?: Vehicle[]; rescue_actions?: RescueAction[]; transfer_candidates?: TransferCandidate[]; patrol?: import('./patrol').SurveyProjection }
+export type EscortProgress = import('../three/helperPresentation').HelperState
+export interface Simulation { helpers?: EscortProgress[]; community?:CommunityTraining|null; vehicles?: Vehicle[]; rescue_actions?: RescueAction[]; transfer_candidates?: TransferCandidate[]; patrol?: import('./patrol').SurveyProjection }
 
 export interface ResponseStaff { id: string; name: string; source: string; state: string; resident_id?: string | null; participant_id?: string | null; responsible?: string | null; completed_count: number }

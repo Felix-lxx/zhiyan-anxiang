@@ -7,15 +7,17 @@ import { address, areaKind, canEnter, canStand, clock, fireKind, incidents, isRo
 import MapStage, { type MapPin } from './MapStage.vue'
 import AppIcon from './AppIcon.vue'
 import MapSymbol from './MapSymbol.vue'
-const toolImage=(kind:'fire'|'elder'|'block')=>import.meta.env.BASE_URL+'assets/incidents/'+(kind==='block'?'barricade':kind)+'.png'
+import MapToolIcon from './MapToolIcon.vue'
+import type { TrainingAction } from '../domain/training'
+import { navigation } from '../domain/trainingStatus'
 import '../map-board.css'
 
 const props=defineProps<{
-  view?:MapView;site:SurveySite;layout?:Layout;locked?:boolean;flat:boolean;simulation?:DirectorSimulation
+  verified?:number;taskCount?:number;view?:MapView;site:SurveySite;layout?:Layout;locked?:boolean;flat:boolean;simulation?:DirectorSimulation
   elapsed?:number;execute?:(item:Placement)=>Promise<string>;status?:string
 }>()
 const emit=defineEmits<{
-  change:[layout:Layout];'update:flat':[value:boolean];close:[];tasks:[id?:string];person:[id:string]
+  action:[item:TrainingAction];change:[layout:Layout];'update:flat':[value:boolean];close:[];tasks:[id?:string];person:[id:string]
 }>()
 const stage=ref<InstanceType<typeof MapStage>|null>(null)
 const live=computed(()=>!!props.simulation)
@@ -44,7 +46,7 @@ function hint(message:string){
 const line=computed(()=>{
   if(moving.value)return '点击新位置，移动选中的标记'
   if(confirm.value)return '选好楼层和房间，确认后立即生效'
-  if(!tool.value)return live.value?'选工具后点地图，操作只影响本场演练':'选工具布置，点标记可编辑或拖动'
+  if(!tool.value)return live.value?'选工具，点地图追加事件':'选工具布置，点标记可编辑或拖动'
   switch(tool.value.kind){
     case 'elder':return '点空地放老人，点住宅可选楼层和房间'
     case 'fire':return '点空地、设施或住宅起火，可连续点多处'
@@ -59,9 +61,10 @@ const line=computed(()=>{
 })
 const summary=computed(()=>{
   const sim=props.simulation
+  const counted=sim?.residents.filter(p=>p.status==='evacuated'&&p.counted).length??0
   const population=sim?.summary.total??layout.value.resident_count+items.value.reduce((s,p)=>s+(p.kind==='elder'?p.count:0),0)
   const fires=sim?sim.fire.sources?.filter(f=>f.intensity>0).length??(sim.fire.intensity?1:0):items.value.filter(p=>fireKind(p.kind)).length
-  return {population,fires}
+  return {population,fires,counted}
 })
 const closures=computed(()=>{
   const ids=new Set(props.site.edges.filter(e=>e.status==='blocked').map(e=>e.id))
@@ -310,10 +313,10 @@ defineExpose({press,fallback})
       <div class="map-toolbox" :class="{'has-reopen':live}">
         <button v-for="k in (['fire','elder','block'] as const)" :key="k" :data-tool="k" :aria-pressed="tool?.kind===k&&!menu"
           class="map-main-tool" :style="{'--tone':palette[k].color}" @click="choose(k)">
-          <span class="map-tool-image" aria-hidden="true"><img :src="toolImage(k)" alt="" draggable="false"></span>
+          <MapToolIcon :kind="k"/>
           <span>{{palette[k].name}}</span>
         </button>
-        <button v-if="live" data-tool="reopen" :aria-pressed="tool?.kind==='reopen'&&!menu" style="--tone:#007e63" @click="choose('reopen')"><MapSymbol kind="reopen" :size="24"/>复通</button>
+        <button v-if="live" class="map-main-tool" data-tool="reopen" :aria-pressed="tool?.kind==='reopen'&&!menu" style="--tone:#007e63" @click="choose('reopen')"><MapToolIcon kind="reopen"/>复通</button>
         <button class="map-incidents" data-tool="incidents" :aria-expanded="menu" :aria-pressed="!!extraTool||menu"
           style="--tone:#ad6007" @click="menu=!menu;settings=false">
           <MapSymbol :kind="extraTool?.kind??'incidents'"/>{{extraTool?palette[extraTool.kind].name:'突发事件'}}<AppIcon name="chevron" :size="15"/>
@@ -380,7 +383,7 @@ defineExpose({press,fallback})
         </section>
         <section v-if="!live" class="map-list">
           <h3>已布置 <span>{{items.length}}</span></h3>
-          <p v-if="!items.length">点击地图开始布置。也可以直接开演，中途再添加事件。</p>
+          <p v-if="!items.length">可在开演后继续添加事件</p>
           <button v-for="{p,i} in items.map((p,i)=>({p,i})).reverse()" :key="i" :aria-pressed="selected===i" @click="select(i)">
             <MapSymbol :kind="p.kind" :style="{color:palette[p.kind].color}"/>
             <span><b>{{title(p)}}</b><small>{{address(p,site)}}</small></span><time>{{p.at_s?clock(p.at_s):'开场'}}</time>
@@ -388,7 +391,7 @@ defineExpose({press,fallback})
         </section>
         <section v-else class="map-list">
           <h3>现场动态 <button @click="emit('tasks')">处置任务<AppIcon name="arrowRight" :size="15"/></button></h3>
-          <p v-if="!activeIncidents.length&&!elderGroups.length&&!blockedRoads.length">尚无突发事件。点击地图添加后，现场和回放会同步记录。</p>
+          <p v-if="!activeIncidents.length&&!elderGroups.length&&!blockedRoads.length">暂无待处置事件</p>
           <div v-for="e in activeIncidents" :key="e.id" class="map-incident-row">
             <button @click="focusAt(e)" :title="'定位至'+e.location">
               <MapSymbol :kind="e.kind" :style="{color:palette[e.kind].color}"/>
@@ -407,6 +410,21 @@ defineExpose({press,fallback})
             <div v-for="s in schedules" :key="s.id" class="map-scheduled"><span>{{title(s.placement)}}</span><time>{{clock(s.placement.at_s)}}</time></div>
           </template>
         </section>
+        <footer class="map-readiness" v-if="!settings && !current">
+          <template v-if="live && simulation">
+            <button @click="emit('action',navigation('rollcall','集合清点'))">
+              <AppIcon name="rollcall" :size="19"/><span>已到场 {{simulation.summary.evacuated}} / {{summary.population}} 人</span>
+              <b>{{simulation.summary.evacuated-summary.counted}} 人待清点</b><AppIcon name="arrowRight" :size="16"/>
+            </button>
+            <button v-if="taskCount!=null" @click="emit('tasks')">
+              <AppIcon name="tasks" :size="19"/><span>责任任务</span><b>已核验 {{verified}} / {{taskCount}} 项</b><AppIcon name="arrowRight" :size="16"/>
+            </button>
+          </template>
+          <button v-else-if="!live" @click="toggleSettings">
+            <AppIcon name="clock" :size="18"/><span>{{layout.start_time}} · 值守 {{layout.duty_staff_count}} 人</span>
+            <b>{{layout.auto_evacuate?'自动疏散':'手动疏散'}}</b><AppIcon name="settings" :size="16"/>
+          </button>
+        </footer>
       </div>
     </aside>
   </div>

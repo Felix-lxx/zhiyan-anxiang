@@ -4,6 +4,22 @@ from app.services.task_workflow import requires_action_report, task_start_times
 from app.services.patrol_score import apply_patrol_response
 
 
+def response_progress(tasks, history):
+    """The same per-role, 30-second window drives live guidance and the v5 score."""
+    required = sorted({task['responsible_role'] for task in tasks if task.get('responsible_role')})
+    alarm = next((e for e in history if e.event_type == 'robot.alarm_confirmed'), None)
+    at = getattr(alarm, 'elapsed_seconds', 0)
+    receipts = [e for e in history if e.event_type == 'participant.acknowledge' and alarm
+                and getattr(e, 'elapsed_seconds', 0) >= at]
+    roles = {e.payload.get('role') or getattr(e, 'actor', None) for e in receipts}
+    in_time = {e.payload.get('role') or getattr(e, 'actor', None) for e in receipts
+               if getattr(e, 'elapsed_seconds', 0) <= at + 30}
+    return {'required': required, 'on_time': sorted(in_time.intersection(required)),
+            'late': sorted(roles.intersection(required) - in_time),
+            'pending': sorted(set(required) - roles),
+            'deadline': at + 30 if alarm else None}
+
+
 def apply_policy(report, world, history, simulation):
     rows = {row['name']: row for row in report['details']}
     people = simulation['residents']
@@ -45,12 +61,23 @@ def apply_policy(report, world, history, simulation):
                     evidence=f'证据链有效 {len(verified)}/{len(tasks)} 项，按时核验 {len(timely)} 项；未证实项待补核，不据缺记录判定未做；报告不等于位置实测。',
                     evidence_status='missing' if gaps else 'recorded' if verified else 'not_recorded',
                     evidence_gaps=gaps, position_verified=False)
-    required = sorted({task.get('responsible_role') for task in tasks if task.get('responsible_role')})
-    responses = {e.payload.get('role', e.actor) for e in history if e.event_type == 'participant.acknowledge'
-                 and alarm and 0 <= e.elapsed_seconds-alarm.elapsed_seconds <= 30}
-    covered = len(responses.intersection(required))
+    task_evidence = [e for e in history if e.event_type in {
+        'task.accepted', 'task.arrived', 'task.action_reported', 'task.completed', 'task.overdue', 'task.released'}]
+    if task_evidence:
+        task_row.update(event_ids=[e.id for e in task_evidence],
+                        at_seconds=task_evidence[-1].elapsed_seconds, time_basis='event')
+    progress = response_progress(tasks, history)
+    required = progress['required']
+    covered = len(progress['on_time'])
+    text = f'报警确认后 30 秒内响应 {covered}/{len(required)} 个责任角色。' if alarm else '尚未记录报警确认。'
+    if alarm and progress['pending']:
+        text += '未回执 · ' + '、'.join(progress['pending']) + '。'
+    if progress['late']:
+        text += '超时回执 · ' + '、'.join(progress['late']) + '。'
+    links = [e.id for e in history if e.event_type == 'robot.alarm_confirmed' or
+             (e.event_type == 'participant.acknowledge' and alarm and e.elapsed_seconds >= alarm.elapsed_seconds)]
     rows['感知与响应'].update(score=(5 if alarm else 0) + round(5*covered/max(1, len(required))),
-                              evidence=f'演练时钟确认后30秒内，责任角色响应 {covered}/{len(required)}；重复回执不增加覆盖。')
+                              evidence=text, event_ids=links, response=progress)
     if world.get('ignition_mode') == 'patrol_timeout' and simulation.get('patrol'):
         apply_patrol_response(rows['感知与响应'], simulation['patrol'], history, round(5*covered/max(1, len(required))))
     waits = sorted(max(0., float(person.get('queue_seconds', 0))) for person in people)

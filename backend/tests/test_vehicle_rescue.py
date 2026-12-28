@@ -212,3 +212,81 @@ def test_service_receipt_selects_requested_action_even_when_arrival_is_settled_f
     assert arrived['sequence'] < action['sequence'] < receipt['sequence']
     assert receipt['message'] == action['message']
     assert response.json()['commands'][0]['status'] == 'executing'
+
+
+def test_water_target_preserves_ignition_height_and_nearest_live_hazard(monkeypatch):
+    from app.services import vehicle_rescue
+    source = dict(id='w', name='北水源', x=0., y=0., hose_length=3., connection_position={},
+                  hose_points=[], can_connect=True)
+    monkeypatch.setattr(vehicle_rescue, 'connection_options', lambda *_: [source])
+    world = dict(schema_version=3, objects=[], fire_origin=dict(x=0., y=1.),
+                 fire_source={'ignition_position': dict(x=8., y=2., height=1.1)})
+    vehicle = dict(kind='firetruck', state='arrived', x=0., y=0.)
+    fire = dict(intensity=85)
+    fixed = action_plan(world, {'fire': fire}, vehicle, 'spray')
+    assert fixed['target'] == world['fire_source']['ignition_position']
+    fire['sources'] = [
+        dict(hazard_id='out', origin=[1., 0., .2], intensity=0),
+        dict(hazard_id='far', origin=[12., 5., 0.], intensity=85),
+        dict(hazard_id='near', origin=[4., 5., 2.35], intensity=22),
+    ]
+    plan = action_plan(world, {'fire': fire}, vehicle, 'spray')
+    assert plan['hazard_id'] == 'near' and plan['target'] == dict(x=4., y=5., height=2.35)
+    world['map_incidents'] = [dict(id='near', location='西侧树冠')]
+    fire['sources'][2]['burn_center'] = [5.2, 5., 2.35]
+    drift = action_plan(world, {'fire': fire}, vehicle, 'spray')
+    assert drift['target'] == dict(x=5.2, y=5., height=2.35)
+    assert drift['target_label'] == '西侧树冠'
+    assert plan['target']['x'] == 4.
+    fire['sources'][2]['intensity'] = 0
+    assert action_plan(world, {'fire': fire}, vehicle, 'spray')['hazard_id'] == 'far'
+    assert plan['hazard_id'] == 'near'
+    world['indoor_environment'] = {'kitchen': True}
+    assert not action_plan(world, {'fire': fire}, vehicle, 'spray')['can_apply']
+
+
+def test_secondary_fire_water_receipt_cooling_and_independent_release():
+    from app.services.agent_release import suppression_blocker
+    from app.services.vehicle_rescue import rescue_projection
+    from app.services.water_resources import effective_spray, spray_targets
+
+    # Two simultaneously burning sources. The truck is assigned to the second.
+    world = {'parameters': {}, 'ignition_mode': 'map'}
+    truck = {'id': 'firetruck-1'}
+    events = [
+        dict(sequence=i, elapsed_seconds=0, event_type='fire.ignited',
+             payload={'origin': [i * 10, 1, 0], 'hazard_id': name, 'reason': 'map', 'task_id': name})
+        for i, name in enumerate(['shed', 'tree'], 1)
+    ]
+    events.append(dict(sequence=3, elapsed_seconds=1, event_type='vehicle.action_started',
+                       payload={'vehicle_id': truck['id'], 'action_id': 'jet', 'action': 'spray',
+                                'duration_seconds': 45, 'hazard_id': 'tree'}))
+    events.append(dict(sequence=4, elapsed_seconds=19, event_type='task.completed',
+                       payload={'task_id': 'shed'}))
+    timeline = EnvironmentTimeline(world, events)
+
+    def at(seconds):
+        fire, env = timeline.at(seconds)
+        return rescue_projection(world, [SimpleNamespace(**e) for e in events], seconds, [truck],
+                                 {'fire': fire, 'environment': env, 'residents': []})
+
+    spraying = at(4)
+    first, second = spraying['fire']['sources']
+    assert first['intensity'] > 18 > second['intensity'] > 0
+    vehicle = spraying['vehicles'][0]
+    assert effective_spray(spraying, vehicle)
+    assert not vehicle['service'].get('cooling')
+    assert '另有 1 处' in suppression_blocker({'simulation': spraying})
+    cooling = at(12)
+    service = cooling['vehicles'][0]['service']
+    assert service['hazard_id'] == 'tree' and service['cooling'] and service['other_fires'] == 1
+    assert '停止喷水' in service['reason'] and service['remaining_seconds'] == 34
+    assert cooling['fire']['intensity'] > 0 and cooling['fire']['sources'][1]['intensity'] == 0
+    assert '另有 1 处' in suppression_blocker({'simulation': cooling})
+    after = at(20)
+    assert after['vehicles'][0]['service']['other_fires'] == 0
+    assert suppression_blocker({'simulation': after}) is None
+    assert not at(46)['environment']['water_suppression']
+    assert spray_targets(cooling['fire'], {})[0]['hazard_id'] == 'shed'
+    assert spray_targets(cooling['fire'], {'hazard_id': 'missing'}) == ({}, 1)
+    assert spray_targets({'intensity': 0}, {}) == ({'intensity': 0}, 0)

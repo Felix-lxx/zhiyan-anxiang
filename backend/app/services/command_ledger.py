@@ -55,6 +55,7 @@ def record_payload(record: DrillCommand, feedback: dict[str, Any] | None = None)
     base = {
         "id": record.command_id,
         "kind": record.kind,
+        **({"vehicle_id": record.command_args.get("vehicle_id")} if record.kind == "vehicle.command" else {}),
         "label": record.label,
         "actor": record.actor,
         "submitted_at": record.submitted_at_seconds,

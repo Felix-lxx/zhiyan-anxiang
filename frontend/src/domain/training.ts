@@ -5,7 +5,7 @@ export interface TrainingAction {
   id: string
   label: string
   detail: string
-  kind: 'map' | 'households' | 'start' | 'resume' | 'finish' | 'plan' | 'task' | 'rollcall' | 'locate' | 'indoor' | 'missions' | 'review' | 'acknowledge'
+  kind: 'overview' | 'vehicles' | 'patrol' | 'robot' | 'execution' | 'map' | 'households' | 'start' | 'resume' | 'finish' | 'plan' | 'task' | 'rollcall' | 'locate' | 'indoor' | 'missions' | 'review' | 'acknowledge'
   target_id: string | null
   severity: 'normal' | 'urgent'
 }
@@ -24,6 +24,7 @@ export interface TrainingBriefing {
 }
 
 export interface TrainingJourney {
+  response?: {required:string[];on_time:string[];late:string[];pending:string[];deadline:number|null}|null
   version: number
   as_of_seconds: number
   phase: 'prepare' | 'detect' | 'respond' | 'verify' | 'review'
@@ -34,8 +35,9 @@ export interface TrainingJourney {
   summary: string
   actions: TrainingAction[]
   additional_action_count: number
+  additional_actions?: TrainingAction[]
   waiting: TrainingAction[]
-  completion: { ready: boolean; blockers: string[] }
+  completion: { ready: boolean; blockers: string[]; checks?: TrainingAction[] }
   resources: {
     staff_available: number
     staff_total: number

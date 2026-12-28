@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { Vehicle, SpatialIntent, TransferCandidate } from '../domain/drill'
 import AppIcon from './AppIcon.vue'
+import { dispatchStatus } from '../domain/trainingStatus'
 const props = defineProps<{ vehicles: Vehicle[]; nodes: Array<{ id: string; name: string; is_exit?: boolean; x?: number; y?: number }>; candidates?: TransferCandidate[]; running: boolean; busy: boolean; selectedId?: string; drillStatus?: string }>()
 const emit = defineEmits<{ preview: [intent: SpatialIntent]; command: [id: string, command: 'cancel' | 'replan' | 'stop_action']; focus: [vehicle: Vehicle] }>()
 const chosen = ref(''), target = ref(''), patient = ref(''), waterSource = ref('')
@@ -13,9 +14,19 @@ watch(() => props.nodes, nodes => { if (!nodes.some(n => n.id === target.value))
 const vehicle = computed(() => props.vehicles.find(v => v.id === chosen.value))
 const waterSources = computed(() => vehicle.value?.service_options?.spray?.water_sources ?? [])
 const selectedWater = computed(() => waterSources.value.find(item => item.id === waterSource.value))
-watch(() => vehicle.value?.state, (state, previous) => {
-  if (state === 'arrived' && previous && previous !== 'arrived') activeView.value = 'service'
+watch(() => [vehicle.value?.id, vehicle.value?.state] as const, ([id,state], previous) => {
+  if (!previous || previous[0] !== id) {
+    activeView.value = vehicle.value?.service || state==='arrived' ? 'service' : 'dispatch'
+  } else if (state==='arrived' && previous[1]!=='arrived') activeView.value='service'
+  else if (state==='blocked' || state==='moving') activeView.value='dispatch'
+}, {immediate:true})
+const latestResult=computed(() => {
+  const results=vehicle.value?.rescue_actions
+  return results?.[results.length-1]
 })
+const currentServiceDone=computed(() => Boolean(vehicle.value && latestResult.value &&
+  latestResult.value.status==='completed' && vehicle.value.state==='arrived' &&
+  latestResult.value.starts_at_seconds >= (vehicle.value.starts_at_seconds ?? Infinity) && !vehicle.value.passenger))
 watch(() => vehicle.value?.service?.action, action => {
   if (action) activeView.value = 'service'
 }, {immediate:true})
@@ -40,8 +51,8 @@ function preview(command: 'spray' | 'load' | 'handover') {
 
 <template>
   <section v-if="vehicles.length" class="vehicle-dispatch" :data-view="activeView" aria-label="应急车辆调度">
-    <header><div><h3 id="vehicle-dispatch-heading" tabindex="-1">车辆调度与到场处置</h3><p>{{activeView==='dispatch'?'选择车辆与另一处道路节点 → 预览路线 → 确认执行。预览不会让车辆出发。':vehicle?.kind==='ambulance'?'车辆停稳后，选择已清点人员预览接运；到另一出口后办理移交。':'车辆停稳后选择水源，预览供水连接并确认；失效水源不会自动替换。'}}</p></div><AppIcon name="route" :size="22" /></header>
-    <p v-if="!running" class="vehicle-dispatch__hint" role="status">{{ drillStatus === 'ended' ? '本场已经结束，车辆保持历史位置。请点击顶部的“新开一轮”。' : drillStatus === 'ready' ? '当前尚未开始。请先点击顶部的“开始推演”，再调度车辆。' : '当前处于暂停或历史查看状态。请先返回实时现场并继续演练。' }}</p>
+    <header><div><h3 id="vehicle-dispatch-heading" tabindex="-1">车辆调度与到场处置</h3><p v-if="!active && !vehicle?.service">{{activeView==='dispatch'?'选择到场位置，预览后确认发车。':vehicle?.kind==='ambulance'?'接运已清点人员，在另一出口移交。':'选择水源并确认连接，失效时需改选。'}}</p></div><AppIcon name="truck" :size="22" /></header>
+    <p v-if="!running" class="vehicle-dispatch__hint" role="status">{{ drillStatus === 'ended' ? '本场已结束，可从顶部新开一轮。' : drillStatus === 'ready' ? '开始演练后可调度车辆。' : '返回实时现场并继续演练后可调度。' }}</p>
     <div class="vehicle-dispatch__views" role="group" aria-label="车辆操作视图">
       <button type="button" :aria-pressed="activeView==='dispatch'" @click="activeView='dispatch'">到场调度</button>
       <button type="button" :aria-pressed="activeView==='service'" @click="activeView='service'">{{vehicle?.kind==='ambulance'?'接运与移交':'供水与喷水'}}</button>
@@ -51,7 +62,17 @@ function preview(command: 'spray' | 'load' | 'handover') {
       <div v-show="activeView==='dispatch'"><label for="dispatch-target">{{ vehicle?.passenger ? '转运接应出口' : '到场位置' }}</label><select id="dispatch-target" v-model="target" :disabled="Boolean(active || vehicle?.service) || disabled"><option value="" disabled>选择另一处道路节点</option><option v-for="node in destinations" :key="node.id" :value="node.id" :disabled="Boolean(atCurrentNode(node))">{{ node.name }}{{ atCurrentNode(node) ? '（车辆当前位置）' : '' }}</option></select></div>
     </div>
     <template v-if="vehicle">
-      <div v-show="activeView==='dispatch'" class="vehicle-dispatch__status" role="status"><strong>{{ labels[vehicle.state] }}<span v-if="vehicle.remaining_seconds !== null"> · 剩余 {{ vehicle.remaining_seconds }} 秒</span></strong><p>{{ vehicle.reason }}</p><small>通行宽度需求 {{ vehicle.minimum_width }} 米 · {{ running ? '与演练时钟同步' : '当前时刻已冻结' }}</small></div>
+      <div v-if="vehicle.mission_id || vehicle.service || latestResult" class="dispatch-progress" aria-label="车辆执行回执">
+        <ol v-if="vehicle.mission_id">
+          <li data-stage="done">已受理</li>
+          <li :data-stage="vehicle.state==='blocked'?'blocked':vehicle.state==='arrived'||vehicle.progress>0?'done':'current'">{{vehicle.state==='blocked'?'受阻':vehicle.state==='yielding'?'让行':'出发'}}</li>
+          <li :data-stage="vehicle.state==='arrived'?'done':'pending'">到场</li>
+          <li :data-stage="vehicle.service?'current':currentServiceDone?'done':'pending'">{{vehicle.passenger?'待移交':'处置'}}</li>
+        </ol>
+        <p v-if="activeView==='service' && active">{{dispatchStatus(vehicle)}}</p>
+        <p v-if="latestResult && !vehicle.service" role="status">最近处置 · {{latestResult.label}}{{latestResult.status==='completed'?'已完成':latestResult.status==='cancelled'?'已停止':'执行中'}}<span v-if="latestResult.resident_label"> · {{latestResult.resident_label}}</span></p>
+      </div>
+      <div v-show="activeView==='dispatch'" class="vehicle-dispatch__status" role="status"><strong>{{ labels[vehicle.state] }}<span v-if="vehicle.state==='moving' && vehicle.remaining_seconds && vehicle.remaining_seconds>0"> · 预计还需 {{ Math.ceil(vehicle.remaining_seconds) }} 秒</span></strong><p>{{ vehicle.reason }}</p><small>通行宽度需求 {{ vehicle.minimum_width }} 米 · {{ running ? '与演练时钟同步' : '当前时刻已冻结' }}</small></div>
       <progress v-if="activeView==='dispatch'&&(active || vehicle.state === 'arrived')" :value="vehicle.progress" max="1" aria-label="车辆到场进度" />
       <div v-show="activeView==='dispatch'" class="vehicle-dispatch__actions">
         <button type="button" @click="emit('focus', vehicle)"><AppIcon name="target" :size="16" />定位车辆</button>
@@ -61,14 +82,14 @@ function preview(command: 'spray' | 'load' | 'handover') {
         </template>
       </div>
       <section v-show="activeView==='service'" class="vehicle-dispatch__service" aria-label="到场处置">
-        <div class="vehicle-dispatch__service-heading"><h4>{{ vehicle.kind === 'firetruck' ? '水源连接与喷水' : '人员接运与移交' }}</h4><button type="button" @click="emit('focus',vehicle)">定位车辆</button></div>
+        <div class="vehicle-dispatch__service-heading"><h4>{{ vehicle.kind === 'firetruck' ? '水源连接与喷水' : '人员接运与移交' }}</h4><button type="button" @click="emit('focus',vehicle)">{{vehicle.service?.action === 'spray' ? '查看喷水' : '定位车辆'}}</button></div>
         <p v-if="!vehicle.service" class="vehicle-dispatch__hint" role="status">{{labels[vehicle.state]}} · {{vehicle.reason}}</p>
         <div v-if="vehicle.service" class="vehicle-dispatch__status" role="status">
-          <strong>{{ vehicle.service.label }} · {{ Math.round(vehicle.service.progress * 100) }}%</strong>
-          <p v-if="vehicle.service.resident_label">接运人员：{{ vehicle.service.resident_label }}</p>
-          <p v-if="vehicle.service.water_source">供水：{{ vehicle.service.water_source.name }}</p>
-          <p v-if="vehicle.service.hose_length !== undefined">已铺设水带 {{vehicle.service.hose_length}} 米 · 与场内连接路径同步</p>
-          <p>{{ vehicle.service.reason }} · 剩余 {{ vehicle.service.remaining_seconds }} 秒</p>
+          <strong>{{ dispatchStatus(vehicle) }}<span v-if="vehicle.service.remaining_seconds>0"> · 剩余 {{ Math.ceil(vehicle.service.remaining_seconds) }} 秒</span></strong>
+          <p v-if="vehicle.service.target_label">目标 · {{ vehicle.service.target_label }}</p>
+          <p v-if="vehicle.service.resident_label">{{ vehicle.service.resident_label }} · {{vehicle.service.reason}}</p>
+          <p v-if="vehicle.service.water_source">{{ vehicle.service.water_source.name }}供水<span v-if="vehicle.service.hose_length != null"> · 水带 {{vehicle.service.hose_length}} 米</span></p>
+          <p v-if="vehicle.service.action==='spray' && (!vehicle.service.target_label || vehicle.service.other_fires)">{{ vehicle.service.reason }}</p>
           <progress :value="vehicle.service.progress" max="1" aria-label="到场处置进度" />
           <div v-if="vehicle.service.action === 'spray'" class="vehicle-dispatch__actions"><button type="button" :disabled="disabled" @click="emit('command', vehicle.id, 'stop_action')">停止喷水</button></div>
         </div>
@@ -108,7 +129,15 @@ function preview(command: 'spray' | 'load' | 'handover') {
 </template>
 
 <style scoped>
-.vehicle-dispatch__views { display:flex; gap:8px; margin-block:20px 12px; flex-wrap:wrap; }
+.dispatch-progress{margin-block:12px;min-width:0}
+.dispatch-progress ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;list-style:none;margin:0;padding:0}
+.dispatch-progress ol li{padding:6px 0;border-bottom:3px solid var(--border-default);color:var(--text-secondary);text-align:center;font-size:14px;white-space:nowrap}
+.dispatch-progress li[data-stage=done]{border-color:#76c7ae;color:#c1efdb}
+.dispatch-progress li[data-stage=current]{border-color:#95caee;color:#cbeaff}
+.dispatch-progress li[data-stage=blocked]{border-color:#efa865;color:#ffcd9f}
+.dispatch-progress p{font-size:14px;line-height:1.55;margin:10px 0 0}
+
+.vehicle-dispatch__views { display:flex; gap:8px; margin-block:12px; flex-wrap:wrap; }
 .vehicle-dispatch__views button { flex:1 1 140px; min-height:44px; padding:10px 12px; font:inherit; font-size:16px; color:var(--text-primary); background:var(--surface-raised); border:1px solid var(--border-default); border-radius:var(--radius-sm,6px); cursor:pointer; }
 .vehicle-dispatch__views button[aria-pressed=true] { background:var(--action-primary); border-color:var(--action-primary); }
 .vehicle-dispatch[data-view=service] .vehicle-dispatch__service { margin-top:16px; padding-top:0; border-top:0; }

@@ -3,6 +3,8 @@ export interface HelperState {
   x:number;y:number;height?:number;edge_id?:string|null
   state:string;behavior?:string;responsible?:string;met_at_seconds?:number;purpose?:string;started_at_seconds?:number
   congestion?:number;route_reachable?:boolean
+  fire_avoidance?:'retreating'|'waiting'|'escaping'
+  walk_path?:Array<{x:number;y:number;height?:number}>
   route_points?:Array<{x:number;y:number;height?:number}>
   motion_trace?:Array<{x:number;y:number;height:number;at_seconds:number}>
 }
@@ -11,6 +13,10 @@ export const helperIdentity = (helper:HelperState) => helper.staff_id || helper.
 
 /** One visual status across detailed and fallback staff models. */
 export function helperPresentation(helper:HelperState) {
+  if (helper.fire_avoidance && helper.state!=='completed') return {
+    label:helper.fire_avoidance==='waiting'?'明火阻断，等待改道':helper.fire_avoidance==='retreating'?'绕火退回路口':'正在远离火点',
+    color:0xffb36c
+  }
   if(helper.purpose==='household_visit'){
     const labels:Record<string,string>={approaching:'沿通道前往户门',at_door:'已到户门，等待核查',blocked:'到户通道受阻',completed:'到户核查已结束'}
     return {label:labels[helper.state]??'核查执行中',color:helper.state==='blocked'?0xff826c:helper.state==='at_door'?0xe8b966:0x77b7ff}
@@ -39,7 +45,8 @@ export function presentHelpers(history:HelperState[]):HelperState[] {
 
 /** Never replace an unavailable route with a straight line to a person. */
 export function meetingRoute(helper:HelperState):NonNullable<HelperState['route_points']> {
-  if (helper.state !== 'approaching' || helper.route_reachable === false || (helper.route_points?.length ?? 0) < 2) return []
-  return helper.route_points!.filter((point,index,points) => index===0 ||
+  const path = helper.walk_path ?? helper.route_points
+  if (helper.state !== 'approaching' || helper.route_reachable === false || !path || path.length < 2) return []
+  return path.filter((point,index,points) => index===0 ||
     Math.hypot(point.x-points[index-1]!.x,point.y-points[index-1]!.y,(point.height??0)-(points[index-1]!.height??0)) > .001)
 }

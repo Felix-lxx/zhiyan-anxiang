@@ -1,4 +1,65 @@
 import * as THREE from 'three'
+import { flightTime, jetDirection } from './waterJet'
+
+/** The deck monitor has its own yaw bearing and elevation trunnions.
+ * Its muzzle is the exact origin used by the pressure stream. */
+export function createWaterMonitor() {
+  const group = new THREE.Group(), swivel = new THREE.Group(), barrel = new THREE.Group()
+  group.name='roof-monitor'
+  const steel = new THREE.MeshStandardMaterial({color:0xa4b3b8,metalness:.8,roughness:.24})
+  const rubber = new THREE.MeshStandardMaterial({color:0x242828,roughness:.61})
+  const enamel = new THREE.MeshStandardMaterial({color:0xb92117,metalness:.3,roughness:.32})
+  const cylinder = (parent: THREE.Group, radii: [number,number], length: number, height: number, material: THREE.Material) => {
+    const piece = new THREE.Mesh(new THREE.CylinderGeometry(...radii,length,16), material)
+    piece.position.y=height
+    piece.castShadow=true
+    parent.add(piece)
+    return piece
+  }
+  cylinder(group,[.18,.22],.085,.04,rubber)
+  cylinder(group,[.099,.126],.27,.18,enamel)
+  cylinder(group,[.135,.135],.047,.27,steel)
+  swivel.position.y=.39
+  group.add(swivel)
+  const axle=cylinder(swivel,[.104,.104],.29,0,enamel)
+  axle.rotation.z=Math.PI/2
+  for (const x of [-.15,.15]) {
+    const cap=cylinder(swivel,[.063,.063],.016,0,steel)
+    cap.rotation.z=Math.PI/2
+    cap.position.x=x
+    const bolt=cylinder(swivel,[.034,.034],.03,0,rubber)
+    bolt.rotation.z=Math.PI/2
+    bolt.position.x=x
+  }
+  swivel.add(barrel)
+  cylinder(barrel,[.07,.091],.36,.17,enamel)
+  cylinder(barrel,[.077,.078],.07,.345,steel)
+  cylinder(barrel,[.055,.077],.15,.452,rubber)
+  cylinder(barrel,[.061,.061],.034,.535,steel)
+  cylinder(barrel,[.049,.049],.01,.553,rubber)
+  const muzzle = new THREE.Object3D()
+  muzzle.name='water-muzzle'
+  muzzle.position.y=.56
+  barrel.add(muzzle)
+  barrel.rotation.x=-Math.PI/2
+  const origin=new THREE.Vector3(), start=new THREE.Vector3(), direction=new THREE.Vector3()
+  const inverse=new THREE.Quaternion()
+  function aim(target:THREE.Vector3) {
+    swivel.getWorldPosition(origin)
+    group.getWorldQuaternion(inverse).invert()
+    const length=.56*swivel.getWorldScale(start).y
+    start.copy(origin)
+    // Re-evaluate the launch angle at the end of the barrel, not its pivot.
+    for(let i=0; i<4; i++) {
+      jetDirection(direction,start,target,0,flightTime(start,target))
+      start.copy(origin).addScaledVector(direction,length)
+    }
+    direction.applyQuaternion(inverse)
+    swivel.rotation.y=Math.atan2(direction.x,direction.z)
+    barrel.rotation.x=Math.atan2(Math.hypot(direction.x,direction.z),direction.y)
+  }
+  return {group,muzzle,aim}
+}
 
 /** Fittings remain inside the 2.45 x 6.2 m vehicle footprint. */
 export function createFiretruckEquipment(roofHeight = 2.3) {
@@ -34,12 +95,9 @@ export function createFiretruckEquipment(roofHeight = 2.3) {
     }
   }
   const pump = new THREE.Object3D(); pump.name='water-inlet'; pump.position.set(1.218,.83,1.8)
-  const turret = new THREE.Group(); turret.name='roof-monitor'; turret.position.set(0,roofHeight+.13,-.6)
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(.08,.1,.22,12),steel); turret.add(stem)
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(.045,.07,.48,12),red)
-  barrel.rotation.x=Math.PI/2; barrel.position.set(0,.13,-.2); turret.add(barrel)
-  const muzzle = new THREE.Object3D(); muzzle.name='water-muzzle'; muzzle.position.set(0,.13,-.44); turret.add(muzzle)
-  group.add(pump,turret)
+  const monitor = createWaterMonitor()
+  monitor.group.position.set(0,roofHeight,-.6)
+  group.add(pump,monitor.group)
   group.traverse(object=>{if(object instanceof THREE.Mesh){object.castShadow=true;object.receiveShadow=true}})
-  return {group,pump,turret,muzzle}
+  return {group,pump,monitor,muzzle:monitor.muzzle}
 }

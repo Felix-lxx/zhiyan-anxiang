@@ -17,9 +17,8 @@ def history_page(session, community_id, *, page=1, page_size=20, search='',
                  status='all', scene_id=None, start=None, end=None, sort='newest', include_test=True):
     scope = Scene.community_id == community_id
     if not include_test:
-        from app.services.presentation import fixture_name
-        scope = scope & ~fixture_name(Scene.name) & ~fixture_name(DrillSession.name)
-        scope = scope & ~((DrillSession.name.startswith('另一种选择')) & (DrillSession.elapsed_seconds == 0) & (DrillSession.status != 'running'))
+        from app.services.presentation import training_record
+        scope = scope & training_record(Scene, DrillSession)
     filters = [scope]
     if search.strip():
         filters.append(or_(DrillSession.name.icontains(search.strip(), autoescape=True),

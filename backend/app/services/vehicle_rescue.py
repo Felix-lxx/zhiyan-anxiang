@@ -3,7 +3,7 @@ from copy import deepcopy
 import math
 from app.services.drill_simulation import clear_segment
 from app.services.vehicle_dispatch import plan_vehicle, vehicle_runtime
-from app.services.water_resources import connection_options
+from app.services.water_resources import connection_options, spray_targets
 
 ACTION_LABELS = {"spray": "喷水压制", "load": "接近并上车", "handover": "出口医疗移交"}
 
@@ -49,6 +49,11 @@ def rescue_projection(world, events, elapsed, vehicles, simulation):
                   "starts_at_seconds": event.elapsed_seconds, "ends_at_seconds": event.elapsed_seconds + duration,
                   "remaining_seconds": max(0, event.elapsed_seconds + duration - elapsed) if not end else 0,
                   "reason": end.message if end else f"{ACTION_LABELS[data['action']]}进行中"}
+        if not end and data['action'] == 'spray' and action['remaining_seconds'] > 0:
+            target, others = spray_targets(simulation.get('fire', {}), action)
+            if target.get('intensity') == 0:
+                action.update(cooling=True, other_fires=others,
+                              reason=f'另有 {others} 处火情，可停止喷水后重新部署。' if others else '目标火点已压制，正在冷却。')
         actions.append(action); vehicle["rescue_actions"].append(action)
         if not end: vehicle["service"] = action
         if data["action"] == "load" and status != "cancelled":
@@ -126,12 +131,19 @@ def action_plan(world, state, vehicle, action, resident_id=None, water_source_id
         if state["fire"]["intensity"] <= 0: return denied("当前火势已压制，无需重复喷水。")
         base['water_sources'] = connection_options(world, state, vehicle)
         obstacles = [o for o in world["objects"] if o["type"] == "building"]
-        origin = world["fire_origin"]; position = (vehicle["x"], vehicle["y"])
+        origin = (world.get("fire_source") or {}).get("ignition_position") or world["fire_origin"]
+        position = (vehicle["x"], vehicle["y"])
+        def center(fire):
+            return fire.get('burn_center') or fire['origin']
+
         candidates = [src for src in state['fire'].get('sources', []) if src['intensity'] > 0
-                      and clear_segment(position, src['origin'][:2], obstacles)]
+                      and clear_segment(position, center(src)[:2], obstacles)]
         if candidates:
-            source = min(candidates, key=lambda s: math.dist(position, s['origin'][:2]))
-            origin = dict(x=source['origin'][0], y=source['origin'][1])
+            source = min(candidates, key=lambda s: math.dist(position, center(s)[:2]))
+            aim = center(source)
+            origin = dict(x=aim[0], y=aim[1])
+            if len(aim) > 2:
+                origin['height'] = aim[2]
             base['hazard_id'] = source['hazard_id']
         elif state['fire'].get('sources'):
             return denied('当前火点均被楼体遮挡，请调整车辆位置或核对楼内处置任务。')
@@ -145,11 +157,18 @@ def action_plan(world, state, vehicle, action, resident_id=None, water_source_id
         if math.dist(position, (origin["x"], origin["y"])) > 25 or not clear_segment(position, (origin["x"], origin["y"]), obstacles):
             return denied("火点超出射程或中间有楼栋遮挡，请调整停靠节点。")
         hydrant = min(water, key=lambda item: (item['hose_length'], item['id']))
+        incident = next((row for row in world.get('map_incidents', [])
+                         if row.get('id') == base.get('hazard_id')), None)
+        fixed = world.get('fire_source') or {}
+        label = (incident.get('location') if incident else None if candidates
+                 else fixed.get('label') or fixed.get('name'))
+        label = label or f"火点 ({origin['x']:.1f}, {origin['y']:.1f})"
         return {**base, "can_apply": True, "duration_seconds": 45, "target": origin,
+                "target_label": label,
                 "water_source": {k: hydrant[k] for k in ("id", "name", "x", "y")},
                 'hose_points': hydrant['hose_points'], 'hose_length': hydrant['hose_length'],
                 'connection_position': hydrant['connection_position'],
-                "notice": f"连接{hydrant['name']}，水带约 {hydrant['hose_length']:.1f} 米；连续喷水 45 秒，可提前停止，火势和烟气随有效供水时间下降。"}
+                "notice": f"目标 · {label}。连接{hydrant['name']}，水带约 {hydrant['hose_length']:.1f} 米，喷水 45 秒，可提前停止。"}
     if vehicle["kind"] != "ambulance": return denied("接运任务需要救护车。")
     if action == "handover":
         passenger = vehicle.get("passenger")

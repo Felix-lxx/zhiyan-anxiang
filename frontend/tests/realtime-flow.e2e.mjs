@@ -47,7 +47,7 @@ try {
   await screenshot('home-live-preview'); await noOverflow(page)
   checks.push('Home switches to the actual configured Three.js world')
   await page.goto(`${base}/communities/${demo.community.id}/operations?scene=${demo.scene_id}&drill=${drillId}`)
-  await page.getByRole('button', { name: '开始推演', exact: true }).click()
+  await page.locator('.director-topbar').getByRole('button', { name: '开始演练', exact: true }).click()
   await page.locator('.sync-indicator').filter({ hasText: '实时同步' }).waitFor()
   // Await the actual alarm transition before previewing; its events legitimately
   // invalidate an earlier version and require a second human confirmation.

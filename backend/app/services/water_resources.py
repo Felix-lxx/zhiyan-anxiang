@@ -37,6 +37,20 @@ def source_available(environment, source=None):
                for item in environment['hydrants'])
 
 
+def spray_targets(fire, service):
+    """Return the assigned fire and number of other active sources.
+
+    Unlabelled historical sprays affect the first ignition, as in EnvironmentTimeline.
+    A missing target in a partial snapshot must never be treated as extinguished.
+    """
+    sources = fire.get('sources') or []
+    if not sources:
+        return fire, 0
+    hazard_id = service.get('hazard_id') or sources[0].get('hazard_id')
+    target = next((s for s in sources if s.get('hazard_id') == hazard_id), None)
+    return target or {}, sum(s is not target and s.get('intensity', 0) > 0 for s in sources)
+
+
 def effective_spray(state, vehicle, source_id=None):
     service = (vehicle or {}).get('service') or {}
     source = service.get('water_source') or {}

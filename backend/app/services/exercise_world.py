@@ -183,6 +183,9 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
         attach_indoor_environment(world)
         from app.services.kitchen_equipment import attach_kitchen_equipment
         attach_kitchen_equipment(world)
+    # Keep the movement policy with the frozen topology. Replaying older worlds
+    # must not silently change who arrived or which evidence was valid.
+    world['pedestrian_fire_avoidance_version'] = 1
     from app.services.training_journey import build_briefing
     from app.services.scoring_reference import build_scoring_reference
     world['scoring_reference'] = build_scoring_reference(world)

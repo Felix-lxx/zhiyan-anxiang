@@ -37,6 +37,8 @@ export class IncidentVisuals {
   private abort=new AbortController()
   private preview=false
   private frame?:IncidentFrame
+  private fireCenters=new Map<string,T.Vector3>()
+  fireCenter(hazardId:string){ return this.fireCenters.get(hazardId)?.clone() }
 
   get collapsed(){return this.structures.collapsed}
   constructor(private homes:Map<string,Residence>,buildings:Map<string,T.Object3D>,
@@ -86,6 +88,7 @@ export class IncidentVisuals {
 
   sync(frame:IncidentFrame){
     this.frame=frame
+    this.fireCenters.clear()
     const {events,roads,fires,indoor,wind,time,site}=frame
     const active=events.filter(e=>e.at_s<=time)
     const live=new Map(active.map(e=>[e.id,e]))
@@ -145,11 +148,14 @@ export class IncidentVisuals {
       }else if(this.collapsed.has(event.object_id!)){
         position.copy(location(home,1.7))
       }
-      if(heat<=0||event.resolved)continue
       const size=(tree?4.9:home?2.7:3.63)+heat*(tree?4.1:4.48)
       if(!home)position.copy(centre)
       const core=clamp((consumed-.43)/.57)
       if(tree)position.y=1.84*(1-core)+.105
+      // The emitter accounts for wind drift, canopy burn-down and collapse.
+      // Share the exact displayed position with the assigned vehicle.
+      this.fireCenters.set(source.hazard_id,position)
+      if(heat<=0||event.resolved)continue
       const spread=home?Math.min(home.width*.36,radius+.48):radius+.49
       const exhausted=tree?core:clamp((dose-16)/32)*.85
       sources.push({mode:blast?'burst':'flame',key:event.id,at,position,size:size*(1-.42*core),heat,

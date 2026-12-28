@@ -185,6 +185,11 @@ class DrillCommandApplication:
                 record.score_before = before['score_preview']['total_score']
                 record.score_after_acceptance = result['score_preview']['total_score']
             final = runtime.snapshot(session, drill)
+            if payload.kind == 'state' and payload.arguments.get('action') == 'end':
+                # Freeze after the ledger has acknowledged this very command,
+                # inside the same transaction as the score and final snapshot.
+                from app.services.training_archive import archive_drill
+                archive_drill(session, drill, final, identity.username)
             persist_snapshot(session, drill, final, force=True)
             session.commit()
             return final

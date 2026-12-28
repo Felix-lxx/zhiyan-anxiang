@@ -1,9 +1,10 @@
 import * as THREE from 'three'
-import type { Vehicle } from '../domain/drill'
+import type { RescueAction, Vehicle } from '../domain/drill'
 import { ActorMotion } from './actorMotion'
 import { createStretcher, poseStretcher } from './stretcherModel'
 import { routeHeading } from './routeHeading'
-import { VisualClock } from './visualClock'
+import { IncidentClock } from './visualClock'
+import { WaterJet } from './waterJet'
 import { VEHICLE_GROUND_Y } from './roadSurface'
 import { supplyHoseCurve, HOSE_RADIUS } from './supplyHose'
 
@@ -16,14 +17,23 @@ const point = (p: { x: number; y: number }, height = VEHICLE_GROUND_Y) => new TH
 /** Small, reusable scene effects driven exclusively by confirmed rescue actions. */
 export class RescueVisuals {
   readonly layer = new THREE.Group()
-  private water = new Map<string, { id: string; root: THREE.Group; curve: THREE.QuadraticBezierCurve3; drops: THREE.InstancedMesh }>()
+  private water = new Map<string, {
+    id: string; root: THREE.Group; jet: WaterJet; start: THREE.Vector3; end: THREE.Vector3
+    hose: THREE.Mesh<THREE.TubeGeometry>; inlet: THREE.Mesh; source: THREE.Vector3; path: THREE.Vector3[]
+  }>()
   private stretchers = new Map<string, THREE.Group>()
   private motion = new ActorMotion()
-  private transform = new THREE.Object3D()
   private elapsed = 0
-  private clock = new VisualClock()
+  private clock = new IncidentClock()
   constructor(private register: (object: THREE.Object3D) => void,
-    private anchors?: (id:string)=>{pump:THREE.Vector3;muzzle:THREE.Vector3}|undefined) {}
+    private anchors?: (id:string,target:THREE.Vector3)=>{pump:THREE.Vector3;muzzle:THREE.Vector3}|undefined,
+    private impact?: (action:RescueAction)=>THREE.Vector3|undefined) {}
+
+  private hoseGeometry(source: THREE.Vector3, pump: THREE.Vector3, path: THREE.Vector3[]) {
+    const curve = supplyHoseCurve(source,pump,path)
+    const segments = Math.max(48, Math.min(512, Math.ceil(curve.getLength() / .08)))
+    return new THREE.TubeGeometry(curve,segments,HOSE_RADIUS,8,false)
+  }
 
   update(vehicles: Vehicle[], residents: RescueResident[], elapsed: number, running: boolean) {
     this.elapsed = elapsed
@@ -32,30 +42,31 @@ export class RescueVisuals {
     for (const root of this.stretchers.values()) root.visible = false
     for (const vehicle of vehicles) {
       const action = vehicle.service
-      if (action?.action === 'spray' && action.target && action.water_source && action.remaining_seconds > 0) {
+      if (action?.action === 'spray' && action.target && action.water_source && action.remaining_seconds > 0 &&
+        (!action.status || action.status==='executing') && vehicle.state!=='moving') {
         let item = this.water.get(vehicle.id)
-        const anchor=this.anchors?.(vehicle.id)
-        if (item?.id !== action.action_id || anchor && item.curve.v0.distanceTo(anchor.muzzle) > .01) {
+        const end = this.impact?.(action) ?? point(action.target, (action.target.height??0)+.18)
+        const anchor = this.anchors?.(vehicle.id,end)
+        if (item?.id !== action.action_id) {
           if (item) this.release(item.root)
-          const root = new THREE.Group(), start = anchor?.muzzle ?? point(vehicle, 2.4), end = point(action.target, .4)
-          const apex = start.clone().lerp(end, .5); apex.y += Math.min(5, start.distanceTo(end) * .2)
-          const curve = new THREE.QuadraticBezierCurve3(start, apex, end)
-          const stream = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, .065, 5, false), new THREE.MeshBasicMaterial({ color: 0xbce2ee, transparent: true, opacity: .6, depthWrite: false }))
+          const root = new THREE.Group()
           const source = action.connection_position ? point(action.connection_position, action.connection_position.height ?? .65) : point(action.water_source,.65)
           const pump = anchor?.pump ?? (action.hose_points?.length ? point(action.hose_points[action.hose_points.length-1]!, .83+VEHICLE_GROUND_Y) : point(vehicle, .3))
-          const hoseCurve = supplyHoseCurve(source, pump, (action.hose_points ?? []).map(p => point(p)))
-          const hoseSegments = Math.max(48, Math.min(512, Math.ceil(hoseCurve.getLength() / .08)))
-          const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve,hoseSegments,HOSE_RADIUS,8,false), new THREE.MeshStandardMaterial({ color: 0xc9ac65, roughness: .85 }))
+          const path = (action.hose_points ?? []).map(p => point(p))
+          const hose = new THREE.Mesh(this.hoseGeometry(source,pump,path), new THREE.MeshStandardMaterial({ color: 0xc9ac65, roughness: .85 }))
           hose.name='confirmed-supply-hose'
-          for(const socket of [source,pump]){
-            const coupling=new THREE.Mesh(new THREE.SphereGeometry(.095,10,8),new THREE.MeshStandardMaterial({color:0xa3b7b6,metalness:.85,roughness:.25}))
-            coupling.position.copy(socket);root.add(coupling)
-          }
-          const drops = new THREE.InstancedMesh(new THREE.SphereGeometry(.10, 5, 4), new THREE.MeshBasicMaterial({ color: 0xd5f1fa }), 28)
-          drops.frustumCulled = false
-          root.add(stream, hose, drops); this.layer.add(root)
-          item = { id: action.action_id, root, curve, drops }; this.water.set(vehicle.id, item)
+          const inlet = new THREE.Mesh(new THREE.SphereGeometry(.095,10,8),new THREE.MeshStandardMaterial({color:0xa3b7b6,metalness:.85,roughness:.25}))
+          const coupling=inlet.clone()
+          inlet.position.copy(pump)
+          coupling.position.copy(source)
+          root.add(hose,inlet,coupling)
+          this.layer.add(root)
+          item = { id:action.action_id, root, jet:new WaterJet(root), start:point(vehicle,2.4), end, hose, inlet, source, path }
+          this.water.set(vehicle.id,item)
         }
+        item.end.copy(end)
+        item.start.copy(anchor?.muzzle ?? point(vehicle,2.4))
+        item.jet.pose(item.start,item.end,elapsed)
         item.root.visible = true
       }
       if (!action || !['load', 'handover'].includes(action.action)) continue
@@ -106,14 +117,20 @@ export class RescueVisuals {
 
   step(delta: number, running: boolean, _seconds: number, effects: boolean) {
     const time = this.clock.at(this.elapsed, running, performance.now())
-    for (const item of this.water.values()) {
+    for (const [id,item] of this.water) {
       if (!item.root.visible) continue
-      for (let i = 0; i < item.drops.count; i++) {
-        const t = (i / item.drops.count + (effects ? time * .7 : 0)) % 1
-        this.transform.position.copy(item.curve.getPoint(t)); this.transform.updateMatrix()
-        item.drops.setMatrixAt(i, this.transform.matrix)
+      // Vehicle motion is stepped first. A detailed model can also replace the
+      // placeholder mid-action, changing both the outlet and hose connection.
+      const anchors = this.anchors?.(id,item.end)
+      if (anchors) {
+        item.start.copy(anchors.muzzle)
+        if (item.inlet.position.distanceToSquared(anchors.pump)>.0004) {
+          item.inlet.position.copy(anchors.pump)
+          item.hose.geometry.dispose()
+          item.hose.geometry=this.hoseGeometry(item.source,anchors.pump,item.path)
+        }
       }
-      item.drops.instanceMatrix.needsUpdate = true
+      item.jet.pose(item.start,item.end,effects?time:0)
     }
     for (const root of this.stretchers.values()) if (root.visible) {
       const travelled = this.motion.step(root, delta, running)

@@ -25,7 +25,29 @@
 @media(max-width:700px) { .knowledge-center { padding:20px 12px; }.knowledge-center__grid,.knowledge-center__fields,.knowledge-center__filters { grid-template-columns:minmax(0,1fr); }.knowledge-center__list { max-height:270px; }.knowledge-center__catalog,.knowledge-center__detail { padding:16px; }.knowledge-center__heading h1 { font-size:26px; }.knowledge-center__actions>button { flex:1 1 auto; } }
 .knowledge-center .wiki-filters { display:grid; gap:10px; margin-bottom:16px; min-width:0; }
 .wiki-index { margin:24px 0 16px; padding:16px 20px; background:#edf3e9; border-left:3px solid #43816a; }
-.wiki-index h3 { margin:0; }
+.knowledge-center__detail .wiki-index { margin:20px 0 0;padding:10px 14px; }
+.wiki-index summary { font-weight:600;display:list-item; }
+.knowledge-center__detail .wiki-quick-search {
+  margin-top:18px;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px;
+}
+.wiki-quick-search>button { min-height:48px; }
+.wiki-quick-search>label { min-width:0; }
+.knowledge-center .wiki-quick-search .knowledge-center__check { margin:0;grid-column:1/-1; }
+.knowledge-center__list>button { padding:12px;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:8px; }
+.knowledge-center__list>button strong { grid-column:1/-1; text-wrap:pretty; }
+.knowledge-center__list>button small { grid-area:1/2;text-align:right; }
+.knowledge-center__list>button span { overflow-wrap:anywhere; }
+.knowledge-center__catalog,.knowledge-center__detail { border-radius:var(--radius-sm, 6px); }
+.knowledge-center__detail { container-type:inline-size; }
+@container (max-width:480px) {
+  .knowledge-center__detail .wiki-quick-search { grid-template-columns:minmax(0,1fr); }
+  .wiki-quick-search>button { width:100%; }
+}
+@media(min-width:901px) {
+  .knowledge-center__catalog { padding:16px; }
+  .knowledge-center__list { max-height:clamp(248px,calc(100dvh - 540px),650px); }
+  .knowledge-center__catalog .wiki-filters { margin-bottom:10px; }
+}
 .wiki-index p { margin:6px 0; font-variant-numeric:tabular-nums; }
 .knowledge-center__detail { scroll-margin-top:20px; }
 .knowledge-center__detail .knowledge-center__document-heading>div { min-width:0; flex:1 1 280px; }

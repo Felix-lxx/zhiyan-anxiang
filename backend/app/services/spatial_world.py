@@ -20,6 +20,13 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
     buildings = [o for o in world.get("objects", []) if o.get("type") == "building"] or [home]
     obstacles = building_obstacles(world)
     roads["obstacles"] = obstacles
+    # A road node serving a charger can be *inside* its canopy. A generated
+    # doorstep walkway must not make the shed the only access to the street.
+    # This affects pedestrians at freeze time, never the vehicle road graph.
+    walk_obstacles = obstacles + [
+        obj for obj in world.get('objects', ())
+        if obj.get('type') == 'charging_shed' and obj.get('width') and obj.get('depth')
+    ]
     active_building = home.get("id")
     kitchen = world['parameters'].get('fire_source_type') == 'kitchen'
     custom = world['parameters'].get('fire_source_type') == 'custom'
@@ -72,7 +79,12 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
         link(base, foyer, "door", 1.5)
         link(foyer, door, "door", 1.5)
         if roads["nodes"]:
-            connector = outdoor_connector((x, y+d/2+.3), roads["nodes"], obstacles)
+            front = (x, y+d/2+.3)
+            connector = outdoor_connector(front, roads["nodes"], walk_obstacles)
+            # On maps with no alternative access, the existing canopy remains
+            # a walkable shelter. Its active flame still blocks entry at runtime.
+            if not connector and len(walk_obstacles) > len(obstacles):
+                connector = outdoor_connector(front, roads["nodes"], obstacles)
             if connector:
                 points, entry = connector
                 previous = door

@@ -1,116 +1,191 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { SurveyProjection } from '../domain/patrol'
+import { computed, ref, watch } from 'vue'
+import type { Drill } from '../domain/drill'
 import type { TrainingAction, TrainingJourney } from '../domain/training'
+import { navigation, statusOfTraining } from '../domain/trainingStatus'
 import AppIcon from './AppIcon.vue'
+import TrainingChecks from './TrainingChecks.vue'
 
-const props = defineProps<{ journey: TrainingJourney; patrol?: SurveyProjection; status: string; busy: boolean }>()
+const props = defineProps<{ journey: TrainingJourney; drill: Drill; busy: boolean }>()
 const emit = defineEmits<{ action: [action: TrainingAction]; ask: [] }>()
 const phases = [
   { id: 'prepare', label: '简报' }, { id: 'detect', label: '确认' },
   { id: 'respond', label: '执行' }, { id: 'verify', label: '核验' }, { id: 'review', label: '复盘' },
 ]
-const isReady = computed(() => props.status === 'ready')
-const isEnded = computed(() => props.status === 'ended')
-const patrolTip=computed(()=>{
-  const patrol=props.patrol
-  if(!patrol || props.journey.briefing.mode!=='teaching' || isEnded.value)return ''
-  if(isReady.value)return '点击「开始巡检」后车辆会自动出发。打开「巡检」可以查看走过的路线和探测范围。'
-  if(patrol.state==='surveying')return '先观察车辆自动采样，连续命中达到要求后，核查任务才会开放。无需手动派车。'
-  if(patrol.state==='detected')return '点「查看核查任务」。单人练习选「总控代办此任务」，回执到达后填写处置结果，再提交核验证据。'
-  if(patrol.state==='resolved')return '已收到核验证据。点击「结束巡检」后，可在复盘中对照发现和处置时刻。'
+const phaseIndex = computed(() => phases.findIndex(phase => phase.id === props.journey.phase))
+const isReady = computed(() => props.drill.status === 'ready')
+const isEnded = computed(() => props.drill.status === 'ended')
+const patrol = computed(() => props.drill.simulation.patrol)
+const robotCount = computed(() => patrol.value?.vehicles?.length ?? (props.journey.resources.robot_state ? 1 : 0))
+const state = computed(() => statusOfTraining(props.drill))
+const showExtra = ref(false)
+const briefOpen = ref(isReady.value)
+watch(isReady, ready => { briefOpen.value = ready; showExtra.value = false })
+watch(() => props.journey.phase, () => { showExtra.value = false })
+const suggestions = computed(() => [...props.journey.actions, ...(showExtra.value ? props.journey.additional_actions ?? [] : [])])
+const waiting = computed(() => props.journey.waiting.filter(row => !suggestions.value.some(s => s.id === row.id)))
+const risk = computed(() => {
+  const sim = props.drill.simulation
+  const hints = []
+  if (sim.environment.south_lane === 'blocked') hints.push('南侧通道封闭')
+  else if (sim.environment.south_lane === 'restricted') hints.push('南侧通道受限')
+  if (sim.environment.east_hydrant === 'failed') hints.push('东侧消火栓失效')
+  if (props.journey.resources.staff_available < props.journey.briefing.priority_people.length) hints.push('重点人员多于可用岗位')
+  return hints.join(' · ')
+})
+const tip = computed(() => {
+  if (!patrol.value || props.journey.briefing.mode !== 'teaching' || isEnded.value) return ''
+  if (patrol.value.state === 'surveying') return '采样连续命中后开放核查任务'
+  if (patrol.value.state === 'detected') return '单人练习可由总控代办'
   return ''
 })
-function navigate(kind: TrainingAction['kind'], label: string, target_id: string | null = null) {
-  emit('action', { id: kind, kind, label, target_id, detail: '', severity: 'normal' })
+const showDetail = (action: TrainingAction, index:number) =>
+  index === 0 || action.severity === 'urgent' || ['plan','locate','vehicles','robot'].includes(action.kind)
+const icons:Partial<Record<TrainingAction['kind'],string>> = {
+  start:'play', finish:'award', plan:'route', task:'tasks', locate:'target', rollcall:'rollcall', map:'map',
+  vehicles:'truck', patrol:'route', robot:'robot', indoor:'building', acknowledge:'alert', review:'history',
+  households:'door', execution:'pulse', missions:'tasks',
+}
+function go(kind:TrainingAction['kind'], label:string, target?:string) {
+  emit('action', navigation(kind, label, target))
 }
 </script>
 
 <template>
   <div class="training-journey">
     <ol class="training-journey__stages" aria-label="本次训练流程">
-      <li v-for="phase in phases" :key="phase.id" :aria-current="journey.phase === phase.id ? 'step' : undefined">{{ phase.label }}</li>
+      <li v-for="(phase,i) in phases" :key="phase.id" :data-past="i < phaseIndex && !isEnded"
+          :aria-current="journey.phase===phase.id?'step':undefined">{{ phase.label }}</li>
     </ol>
     <section class="training-journey__current" aria-label="当前任务">
-      <h3>{{ journey.title }}</h3>
-      <p>{{ isReady ? journey.briefing.objective : journey.summary }}</p>
-      <p v-if="patrolTip" class="patrol-tip"><strong>操作提示</strong> {{patrolTip}}</p>
-      <button class="training-journey__ask" type="button" :disabled="busy" @click="emit('ask')"><AppIcon name="brain" :size="18"/>询问当前任务与依据</button>
-      <p v-if="journey.paused" class="training-journey__pause">时钟已暂停。可以查看对象和审阅方案；继续后人员移动与处置计时恢复。</p>
-      <button v-if="journey.paused" :disabled="busy" type="button" @click="navigate('resume', '继续训练')"><AppIcon name="play" />继续训练</button>
+      <h3>{{ isReady ? journey.briefing.case_title : journey.title }}
+        <button class="training-journey__ask" aria-label="询问当前任务与依据" title="询问依据" type="button" :disabled="busy" @click="emit('ask')"><AppIcon name="brain" :size="18"/>询问依据</button>
+      </h3>
+      <p v-if="isReady || journey.summary">{{ isReady ? journey.briefing.objective : journey.summary }}</p>
+      <p v-if="isReady && drill.retraining" class="patrol-tip">上轮 {{ drill.retraining.score }} 分<template v-if="drill.retraining.focus"> · 重点复练 {{ drill.retraining.focus.name }} {{ drill.retraining.focus.score }}/{{ drill.retraining.focus.max_score }}</template></p>
+      <p v-else-if="tip" class="patrol-tip">{{tip}}</p>
+      <p v-if="isReady && risk" class="journey-warning"><AppIcon name="alert" :size="17"/>{{risk}}</p>
+      <dl v-if="!isReady && !state.noFireDrill" class="journey-figures">
+        <div><dt>已到场</dt><dd>{{state.arrived}}<small> / {{state.total}} 人</small></dd></div>
+        <div><dt>已清点</dt><dd>{{state.counted}}<small> / {{state.total}} 人</small></dd></div>
+        <div><dt>已核验</dt><dd>{{state.verified}}<small> / {{drill.tasks.length}} 项</small></dd></div>
+      </dl>
+      <p v-if="state.overdue" class="journey-warning"><AppIcon name="clock" :size="17"/>{{state.overdue}} 项超时待核验</p>
+      <div v-if="journey.paused" class="training-journey__pause">
+        <span>移动与计时已暂停</span>
+        <button type="button" :disabled="busy" @click="go('resume','继续训练')"><AppIcon name="play" :size="16"/>继续训练</button>
+      </div>
       <ol class="training-journey__actions">
-        <li v-for="action in journey.actions" :key="action.id">
-          <button type="button" :disabled="busy" :data-urgent="action.severity === 'urgent'" @click="emit('action', action)">
-            <span><strong>{{ action.label }}</strong><small>{{ action.detail }}</small></span><AppIcon name="arrowRight" :size="20" />
+        <li v-for="(action,i) in suggestions" :key="action.id">
+          <button type="button" :disabled="busy || (journey.paused && action.kind==='acknowledge')"
+            :data-urgent="action.severity==='urgent'" :data-primary="i===0" @click="emit('action',action)">
+            <AppIcon :name="icons[action.kind]??'tasks'" :size="20"/>
+            <span><strong>{{ action.label }}</strong><small v-if="showDetail(action,i) && action.detail">{{journey.paused && action.kind==='acknowledge'?'继续训练后可确认':action.detail}}</small></span>
+            <AppIcon name="arrowRight" :size="18"/>
           </button>
         </li>
       </ol>
-      <button v-if="journey.additional_action_count" class="training-journey__link" type="button" @click="navigate('missions', '全部处置任务')">还有 {{ journey.additional_action_count }} 项建议 · 查看全部处置任务</button>
+      <div v-if="journey.additional_action_count" class="training-journey__links">
+        <button v-if="journey.additional_actions?.length" type="button" :aria-expanded="showExtra" @click="showExtra=!showExtra">
+          {{ showExtra ? '收起' : '更多待办 · '+journey.additional_action_count }}<AppIcon name="chevron" :size="16"/>
+        </button>
+        <button v-else-if="journey.additional_action_count" type="button" @click="go('missions','全部处置任务')">查看全部处置任务</button>
+      </div>
     </section>
-    <section v-if="journey.waiting.length" class="training-journey__waiting" aria-label="正在等待">
-      <h3>正在等待</h3>
-      <button v-for="item in journey.waiting" :key="item.id" type="button" @click="emit('action', item)"><AppIcon name="clock" /><span><strong>{{ item.label }}</strong><small>{{ item.detail }}{{ journey.paused ? ' · 暂停期间不推进' : '' }}</small></span></button>
+    <section v-if="waiting.length" class="training-journey__waiting" aria-label="正在等待">
+      <h3>执行进度 <small v-if="journey.paused">已暂停</small></h3>
+      <button v-for="row in waiting" :key="row.id" :disabled="busy" :data-urgent="row.severity==='urgent'" @click="emit('action',row)">
+        <AppIcon :name="icons[row.kind]??'clock'" :size="18"/>
+        <span><strong>{{row.label}}</strong><small>{{row.detail}}</small></span><AppIcon name="arrowRight" :size="16"/>
+      </button>
     </section>
-    <details class="training-journey__brief" :open="isReady">
-      <summary>本次训练简报</summary>
-      <p v-if="!isReady">{{ journey.briefing.objective }}</p>
+    <details class="training-journey__brief" :open="briefOpen" @toggle="briefOpen=($event.target as HTMLDetailsElement).open">
+      <summary>{{isReady?'人员与资源':'训练简报'}} · {{journey.briefing.mode==='teaching'?'教学':'考核'}}</summary>
+      <p v-if="!isReady">{{journey.briefing.objective}}</p>
       <dl class="training-journey__facts">
-        <div><dt>案例与模式</dt><dd>{{ journey.briefing.case_title }} · {{ journey.briefing.mode === 'teaching' ? '教学' : '考核' }}</dd></div>
-        <div><dt>起火位置</dt><dd>{{ journey.briefing.fire_location }}</dd></div>
-        <div><dt>人员范围</dt><dd>{{ journey.briefing.population }} 人，含 {{ journey.briefing.priority_people.length }} 名重点人员</dd></div>
-        <div><dt>护送岗位</dt><dd>{{ journey.resources.staff_available }}/{{ journey.resources.staff_total }} 个可用模拟岗位</dd></div>
-        <div><dt>设备资源</dt><dd>{{ journey.resources.robot_state ? '1 台巡检广播机器人' : '无可用机器人' }} · {{ journey.resources.vehicles.length }} 辆应急车辆</dd></div>
+        <div v-if="!isReady"><dt>场景</dt><dd>{{journey.briefing.case_title}}</dd></div>
+        <div><dt>{{patrol?'隐患位置':isReady&&journey.briefing.fire_location.includes('触发')?'事件安排':'事发位置'}}</dt><dd>{{journey.briefing.fire_location}}</dd></div>
+        <div><dt>人员范围</dt><dd>{{journey.briefing.population}} 人，含 {{journey.briefing.priority_people.length}} 名重点人员</dd></div>
+        <div><dt>护送岗位</dt><dd>{{journey.resources.staff_available}}/{{journey.resources.staff_total}} 个可用</dd></div>
+        <div><dt>设备资源</dt><dd>{{robotCount?'机器人 '+robotCount+' 台':'无机器人'}} · 应急车 {{journey.resources.vehicles.length}} 辆</dd></div>
       </dl>
-      <p class="training-journey__meta">{{ journey.briefing_origin === 'frozen' ? '目标与初始配置已随场次冻结。设备和岗位状态随现场更新。' : '历史场次简报由原冻结配置生成，原始记录未改写。' }}</p>
-      <h4>重点关注</h4>
-      <ul v-if="journey.briefing.priority_people.length" class="training-journey__people"><li v-for="person in journey.briefing.priority_people" :key="person.id"><button type="button" @click="navigate('locate', person.label, person.id)">{{ person.label }}<span v-if="person.floor"> · {{ person.floor }} 层</span><AppIcon name="target" :size="16" /></button></li></ul>
-      <p v-else>本场未配置重点人员。</p>
-      <h4>责任任务</h4>
-      <ul class="training-journey__responsibilities"><li v-for="task in journey.briefing.responsibilities" :key="task.id"><button type="button" @click="navigate('task', task.title, task.id)"><strong>{{ task.title }}</strong><small>{{ task.role }} · 接收、到位、提交证据</small></button></li></ul>
-      <h4>结束前核对</h4>
-      <ul><li v-for="condition in journey.briefing.completion_conditions" :key="condition">{{ condition }}</li></ul>
-      <p>评价关注：{{ journey.briefing.measures.join('、') }}。</p>
+      <p v-if="journey.briefing_origin!=='frozen'" class="training-journey__meta">历史场次 · 简报由场景配置生成</p>
+      <h4 v-if="journey.briefing.priority_people.length">重点人员</h4>
+      <ul v-if="journey.briefing.priority_people.length" class="training-journey__people">
+        <li v-for="person in journey.briefing.priority_people" :key="person.id">
+          <button type="button" @click="go('locate',person.label,person.id)"><AppIcon name="target" :size="16"/>{{person.label}}{{person.floor?' · '+person.floor+' 层':''}}</button>
+        </li>
+      </ul>
+      <h4 v-if="journey.briefing.responsibilities.length">责任任务</h4>
+      <ul class="training-journey__responsibilities"><li v-for="task in journey.briefing.responsibilities" :key="task.id">
+        <button type="button" @click="go('task',task.title,task.id)"><span>{{task.title}}<small>{{task.role}}</small></span><AppIcon name="arrowRight" :size="16"/></button>
+      </li></ul>
+      <details class="journey-rules"><summary>完成条件与评分项</summary>
+      <ul class="journey-conditions"><li v-for="condition in journey.briefing.completion_conditions" :key="condition">{{condition}}</li></ul>
+      <p class="training-journey__meta">评分项 · {{journey.briefing.measures.join('、')}}</p>
+      </details>
     </details>
     <section v-if="!isReady" class="training-journey__completion" aria-label="完成条件">
-      <h3>{{ isEnded ? '本场遗留事项' : '结束前仍需完成' }}</h3>
-      <ul v-if="journey.completion.blockers.length"><li v-for="blocker in journey.completion.blockers" :key="blocker">{{ blocker }}</li></ul>
-      <p v-else>人员、任务与执行状态已完成核对。</p>
-      <div class="training-journey__links"><button type="button" @click="navigate('missions', '处置与执行')">处置与执行</button><button type="button" @click="navigate('rollcall', '集合清点')">集合清点</button></div>
+      <h3>{{isEnded?'遗留事项':'结束前核对'}}</h3>
+      <TrainingChecks :completion="journey.completion" :readonly="isEnded" :busy="busy" @action="emit('action',$event)"/>
+      <p v-if="state.active" class="journey-warning"><AppIcon name="fire" :size="17"/>{{state.fireText}}</p>
+      <div class="training-journey__links">
+        <button type="button" @click="go('missions','处置与执行')"><AppIcon name="tasks" :size="17"/>处置与执行</button>
+        <button type="button" @click="go('rollcall','集合清点')"><AppIcon name="rollcall" :size="17"/>集合清点</button>
+      </div>
     </section>
   </div>
 </template>
 
 <style scoped>
-.training-journey { min-width:0; font-size:16px; line-height:1.65; color:var(--text-primary); }
-.training-journey :is(p,ul,ol,dl) { margin:0; }
-.training-journey :is(h3,h4) { font-size:18px; line-height:1.4; margin:0 0 12px; }
-.training-journey h4 { margin-top:24px; font-size:16px; }
-.training-journey button { min-height:44px; max-width:100%; font:inherit; overflow-wrap:anywhere; }
-.training-journey__stages { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:0 0 24px; list-style:none; gap:4px; }
-.training-journey__stages li { text-align:center; padding:8px 0; font-size:14px; border-bottom:2px solid var(--border-default); color:var(--text-secondary); }
-.training-journey__stages [aria-current] { color:var(--text-primary); border-color:var(--action-primary); font-weight:700; }
-.training-journey__actions { list-style:none; padding:0; display:grid; gap:10px; margin-top:18px !important; }
-.training-journey__actions button { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; text-align:left; padding:14px; background:var(--surface-raised); border:1px solid var(--border-default); border-radius:8px; color:inherit; cursor:pointer; }
-.training-journey__actions button[data-urgent=true] { border-color:var(--status-warning); }
-.training-journey :is(strong,small) { display:block; }
-.training-journey small,.training-journey__meta { font-size:14px; color:var(--text-secondary); }
-.training-journey__actions svg { flex-shrink:0; }
-.training-journey__pause { margin:14px 0 !important; }
-.training-journey__current>button { margin-top:10px; }
-.training-journey__ask { display:flex; align-items:center; gap:8px; padding:10px 12px; border:1px solid var(--border-default); border-radius:6px; background:transparent; color:inherit; cursor:pointer; }
-.training-journey__waiting,.training-journey__brief,.training-journey__completion { border-top:1px solid var(--border-default); padding-top:22px; margin-top:24px; }
-.training-journey__waiting button { width:100%; display:flex; align-items:center; text-align:left; gap:12px; padding:10px 0; border:0; background:none; color:inherit; cursor:pointer; }
-.training-journey__brief summary { min-height:44px; cursor:pointer; font-weight:700; }
-.training-journey__facts>div { padding:12px 0; border-bottom:1px solid var(--border-default); }
-.training-journey__facts dt { font-size:14px; color:var(--text-secondary); }
-.training-journey__facts dd { margin:3px 0 0; overflow-wrap:anywhere; }
-.training-journey__meta { margin-top:12px !important; }
-.training-journey__people { padding:0; list-style:none; display:flex; flex-wrap:wrap; gap:8px; }
-.training-journey__people button { display:flex; align-items:center; gap:8px; }
-.training-journey__responsibilities { padding:0; list-style:none; }
-.training-journey__responsibilities button { width:100%; text-align:left; background:none; border:0; border-bottom:1px solid var(--border-default); color:inherit; padding:12px 0; cursor:pointer; }
-.training-journey__completion ul,.training-journey__brief>ul:not([class]) { padding-left:22px; }
-.training-journey__links { display:flex; gap:8px; flex-wrap:wrap; margin-top:18px; }
-.training-journey button:focus-visible,.training-journey summary:focus-visible { outline:2px solid var(--text-primary); outline-offset:3px; }
-.training-journey__current .patrol-tip{padding:12px;border-left:3px solid #85c5ab;background:#214b40;color:#edf7ef;font-size:16px;line-height:1.65}
+.training-journey{display:flex;flex-direction:column;min-height:100%;min-width:0;color:var(--text-primary);font-size:16px;line-height:1.6;overflow-wrap:anywhere}
+.training-journey :is(p,h3,h4,ul,ol,dl,dd){margin:0}
+.training-journey :is(ul,ol){padding:0;list-style:none}
+.training-journey h3{font-size:18px;line-height:1.45;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.training-journey h4{font-size:16px;margin:20px 0 6px}
+.training-journey button{display:flex;gap:9px;align-items:center;min-height:44px;max-width:100%;font:inherit;line-height:1.45;color:inherit;border:0;border-radius:6px;padding:7px 0;text-align:left;cursor:pointer;background:none;overflow-wrap:anywhere}
+.training-journey button>span{min-width:0;flex:1}
+.training-journey svg{flex:none}
+.training-journey button:hover{color:#adf1d6}
+.training-journey button:disabled{opacity:.68;cursor:default}
+.training-journey :is(small,dt,.training-journey__meta){display:block;color:var(--text-secondary);font-size:14px;font-weight:400}
+.training-journey :is(button,summary):focus-visible{outline:2px solid #a3e6cd;outline-offset:-2px}
+.training-journey .training-journey__stages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-bottom:18px}
+.training-journey__stages li{padding:8px 0;border-bottom:2px solid #305148;font-size:14px;color:#acc7bd;text-align:center}
+.training-journey__stages [data-past=true]{border-color:#528878}
+.training-journey__stages [aria-current]{color:#bff7dd;font-weight:700;border-color:#93dabf}
+.training-journey__current>p:not(.journey-warning){color:#c8ded6}
+.training-journey .training-journey__actions{display:grid;gap:8px;margin-top:14px}
+.training-journey__actions button{width:100%;border:1px solid #35564c;background:#102f29;padding:11px 12px;gap:12px}
+.training-journey__actions button[data-primary=true]{border-color:#69a994;background:#16483e}
+.training-journey__actions button[data-urgent=true]{border-left:3px solid #f6b555}
+.training-journey button[data-urgent=true]>svg:first-child{color:#ffd191}
+.training-journey__actions button:hover{background:#1a5045}
+.training-journey button small{line-height:1.55;margin-top:3px}
+.training-journey .journey-warning{display:flex;align-items:center;gap:8px;color:#ffd191;margin-top:10px;font-size:14px}
+.training-journey .patrol-tip{padding-left:12px;border-left:2px solid #75baa3;margin:10px 0;font-size:14px}
+.training-journey__pause{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;color:#c9ded6;padding:6px 0 0}
+.training-journey__pause button{flex-shrink:0;padding:8px;color:#b0eed6;background:#154238}
+.training-journey__links{display:flex;gap:0 16px;flex-wrap:wrap;justify-content:space-between;align-items:center;margin:4px 0}
+.training-journey__links button,.training-journey h3 .training-journey__ask{color:#a6e0cd;font-size:14px;font-weight:500;white-space:nowrap}
+.training-journey h3 .training-journey__ask{margin:-7px 0;flex:none}
+.training-journey__current {padding-bottom:12px}
+.training-journey .journey-figures{display:grid;grid-template-columns:repeat(3,1fr);margin:14px 0;gap:8px}
+.journey-figures>div{padding-left:10px;border-left:1px solid #436b60}
+.journey-figures>div:first-child{padding-left:0;border-left:0}
+.journey-figures dd{font-size:21px;line-height:1.4;font-weight:600;font-variant-numeric:tabular-nums}
+.training-journey .journey-figures dd small{display:inline;white-space:nowrap;margin-left:3px}
+.training-journey__waiting,.training-journey__brief,.training-journey__completion{border-top:1px solid var(--border-default);padding:14px 0 12px}
+.training-journey__waiting button,.training-journey__responsibilities button{width:100%;padding:9px 2px;justify-content:space-between}
+.training-journey__waiting button+button,.training-journey__responsibilities li+li{border-top:1px solid var(--border-default);border-radius:0}
+.training-journey__brief summary{min-height:44px;align-content:center;cursor:pointer;font-weight:600}
+.training-journey__facts>div{display:grid;grid-template-columns:80px 1fr;gap:6px;align-items:baseline;border-bottom:1px solid var(--border-default);padding:11px 0}
+.training-journey .training-journey__meta{margin-top:12px}
+.training-journey__people{display:flex;flex-wrap:wrap;gap:6px}
+.training-journey__people button{padding:8px 10px;background:#163b34}
+.journey-rules{margin-top:12px}
+.training-journey .journey-conditions{list-style:disc;padding-left:20px}
+.training-journey__completion{margin-top:auto;padding-bottom:0}
+@media(min-height:960px){.training-journey__current{padding-bottom:10px}.training-journey__actions button{padding:14px}.training-journey__facts>div{padding:13px 0}}
+@media(max-width:400px){.training-journey__actions button{gap:8px;padding-inline:8px}.training-journey__facts>div{grid-template-columns:64px minmax(0,1fr)}}
 </style>

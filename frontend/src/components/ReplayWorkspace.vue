@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { eventJournal } from '../domain/eventJournal'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { firstLoss, scoreReferences } from '../domain/trainingStatus'
+import TrainingComparison from './TrainingComparison.vue'
 import type { Drill, DrillEvent } from '../domain/drill'
 import DigitalTwinArena from './DigitalTwinArena.vue'
 import AppIcon from './AppIcon.vue'
@@ -12,8 +14,8 @@ import ReportExport from './ReportExport.vue'
 import ProfessionalReview from './ProfessionalReview.vue'
 const analysisPending = ref(false)
 import type { ReportFormat } from '../api/client'
-const props=defineProps<{drill:Drill;displayed:Drill;at:number;playing:boolean;busy:boolean;loading:boolean;exporting:boolean;apiBaseUrl:string;accessToken:string}>()
-const emit=defineEmits<{back:[];seek:[at:number];play:[];fork:[at:number,sequence?:number];compare:[];export:[format:ReportFormat];knowledge:[documentId:string];assistant:[context?:{kind:'score'|'replay';id?:string;label:string;type?:string;detail?:string}]}>()
+const props=defineProps<{drill:Drill;displayed:Drill;at:number;playing:boolean;busy:boolean;loading:boolean;exporting:boolean;apiBaseUrl:string;accessToken:string;canRetrain?:boolean}>()
+const emit=defineEmits<{back:[];retrain:[];'open-drill':[id:string];seek:[at:number];play:[];fork:[at:number,sequence?:number];compare:[];export:[format:ReportFormat];knowledge:[documentId:string];assistant:[context?:{kind:'score'|'replay';id?:string;label:string;type?:string;detail?:string}]}>()
 const selected=ref<string>(''), evidenceIndex=ref(0)
 const root = ref<HTMLElement | null>(null)
 const arena = ref<InstanceType<typeof DigitalTwinArena> | null>(null)
@@ -32,6 +34,27 @@ defineExpose({ reveal })
 const events=computed(()=>eventJournal(props.drill.events).sort((a,b)=>a.sequence-b.sequence))
 const score=computed(()=>props.drill.score??props.drill.score_preview)
 const evidence=computed(()=>score.value.details[evidenceIndex.value])
+const compareOpen=ref(false)
+const previousRound=computed(() => {
+  if (props.drill.retraining) return props.drill.retraining.drill_id
+  try { return sessionStorage.getItem('training-baseline:'+props.drill.id) ?? undefined }
+  catch { return undefined }
+})
+const lost = computed(() => score.value.details.map((row,index) => ({row,index}))
+  .filter(({row}) => row.applicable!==false && row.max_score!=null && row.score < row.max_score))
+const relatedEvents = computed(() => scoreReferences(evidence.value, events.value))
+async function openEvidence(index:number) {
+  evidenceIndex.value=index
+  await nextTick()
+  const header = root.value?.querySelector<HTMLElement>('.atlas-replay__evidence>header')
+  header?.scrollIntoView({block:'start'})
+  header?.focus({preventScroll:true})
+}
+async function toggleComparison() {
+  compareOpen.value=!compareOpen.value
+  await nextTick()
+  root.value?.querySelector('.comparison-sheet')?.scrollIntoView({block:'nearest'})
+}
 function clock(n:number){return String(Math.floor(n/60)).padStart(2,'0')+':'+String(Math.floor(n%60)).padStart(2,'0')}
 // Pin a sequence only for an explicit event choice. A time seek uses the full
 // snapshot at that second, even when several events share the same clock.
@@ -64,7 +87,11 @@ function togglePlayback() {
   emit('play')
 }
 watch(() => props.at, () => { if (!chosen.value) selected.value = '' })
-watch(() => props.drill.id, () => { selected.value = ''; evidenceIndex.value = 0 })
+watch([() => props.drill.id, () => props.drill.status], () => {
+  selected.value = ''
+  compareOpen.value = false
+  evidenceIndex.value = Math.max(0, firstLoss(score.value))
+}, {immediate:true})
 watch(() => cursor.value?.id, () => {
   // Move only this scroll pane. Never scroll the entire mobile page or steal focus.
   const pane = root.value?.querySelector<HTMLElement>('.atlas-replay__events')
@@ -80,33 +107,50 @@ watch(() => cursor.value?.id, () => {
 </script>
 <template>
  <section ref="root" class="atlas-replay" aria-label="演练复盘" data-ui-theme="immersive">
-  <header class="atlas-replay__header"><button @click="emit('back')"><AppIcon name="back"/>返回现场</button><strong>智演安巷 <span>演练复盘</span></strong><small>{{ drill.status==='ended'?'现场已冻结':'历史过程只读，实时演练仍在运行' }}</small></header>
+  <header class="atlas-replay__header"><button @click="emit('back')"><AppIcon name="back"/>返回现场</button><strong>智演安巷 <span>演练复盘</span></strong><small>{{ drill.status==='ended'?'现场已冻结':drill.status==='paused'?'只读回放 · 现场暂停':drill.status==='ready'?'只读回放 · 尚未开演':'历史过程只读，实时演练仍在运行' }}</small></header>
   <div class="atlas-replay__heading"><div><h1>{{drill.name}}</h1><p>演练时长 {{clock(drill.elapsed_seconds)}} · {{drill.simulation.summary.total}} 位居民 · {{events.length}} 条过程记录</p></div><div class="atlas-replay__score"><span>{{drill.score?'最终得分':'当前过程得分'}}</span><b>{{score.total_score}}</b><span>/ 100</span></div><div class="atlas-replay__heading-actions"><button @click="emit('assistant',{kind:'replay',label:'历史时刻 '+clock(at),type:'演练复盘',detail:'当前正在查看的只读历史快照'})"><AppIcon name="brain"/>AI 解读 {{clock(at)}}</button><ReportExport :label="analysisPending ? '导出数据版' : '导出本场报告'" :disabled="!drill.score||busy" :exporting="exporting" @export="emit('export', $event)"/></div></div>
   <div class="atlas-replay__grid">
    <aside class="atlas-replay__events"><header><h2>过程事件 <small>{{events.length}}</small></h2><button :disabled="!canFork" :title="branchHint" @click="fork"><AppIcon name="split"/>创建决策分支</button></header><ol><li v-for="(event,index) in events" :key="event.id"><button :aria-current="cursor?.id===event.id ? 'time' : undefined" :aria-pressed="chosen?.id===event.id" @click="choose(event)"><span class="atlas-replay__number">{{String(index+1).padStart(2,'0')}}</span><div><time>{{clock(event.elapsed_seconds)}}</time><strong>{{event.message}}</strong><small>{{event.source}} #{{event.sequence}} · {{event.actor}}</small></div></button></li></ol><p v-if="!events.length">本场尚无过程记录。</p></aside>
    <div class="atlas-replay__world"><nav aria-label="复盘世界"><span>{{loading ? '读取中' : '历史现场'}} · {{clock(at)}}</span><button :disabled="!canFork" :title="branchHint" @click="fork">创建可操作分支</button><button :disabled="busy" @click="emit('compare')">双世界比较</button><label v-if="indoorFloors.length">观察楼层<select aria-label="复盘楼层" :value="indoorFloor??displayed.simulation.environment.indoor?.zones.find(zone=>zone.id===displayed.simulation.environment.indoor?.source_zone_id)?.floor" @change="indoorFloor=Number(($event.target as HTMLSelectElement).value);arena?.focusIndoorFloor(indoorFloor)"><option v-for="floor in indoorFloors" :key="floor" :value="floor">{{floor}} 层</option></select></label></nav><DigitalTwinArena ref="arena" :patrol-evidence="patrolEvidence" :key="drill.id" status="paused" :elapsed-seconds="displayed.elapsed_seconds" :robot="displayed.robot" :simulation="displayed.simulation" :events="displayed.events" compact :high-contrast="false"/><footer><div><h2>原决策 <small>当前回放 {{clock(displayed.elapsed_seconds)}}</small></h2><p>到达集合点 <strong>{{displayed.simulation.summary.evacuated}}</strong> / {{displayed.simulation.summary.total}} 人</p></div><div><p>烟气暴露 {{displayed.simulation.summary.smoke_exposed??0}} 人</p><p>拥堵 {{displayed.simulation.summary.congested??0}} 人 · 失联 {{displayed.simulation.summary.missing}} 人</p></div></footer></div>
    <aside class="atlas-replay__evidence">
-        <ProfessionalReview v-if="drill.status==='ended'" :key="drill.id" :drill-id="drill.id"
-          :api-base-url="apiBaseUrl" :access-token="accessToken" @pending="analysisPending=$event"
-          @seek="seek"/>
+        <TrainingOutcome :drill="drill" />
+        <section v-if="drill.status==='ended' && drill.scene_id" class="replay-training" aria-label="复训与结果对比">
+          <div>
+            <button type="button" :disabled="busy||!canRetrain" title="按当前发布配置复训，保留原场次" @click="emit('retrain')"><AppIcon name="refresh" :size="17"/>再练一轮</button>
+            <button type="button" :aria-expanded="compareOpen" :disabled="busy" @click="toggleComparison"><AppIcon name="compare" :size="17"/>对比两轮结果</button>
+          </div>
+          <p v-if="!canRetrain">发布场景后可复训</p>
+          <TrainingComparison v-if="compareOpen" :api-base-url="apiBaseUrl" :access-token="accessToken"
+            :scene-id="drill.scene_id" :scene-name="drill.journey?.briefing.case_title ?? drill.name"
+            :current-id="drill.id" :previous-id="previousRound" @close="compareOpen=false" @open-drill="id=>emit('open-drill',id)"/>
+        </section>
+        <section v-if="lost.length" class="replay-loss" aria-label="待改进的评分项">
+          <h3>待改进 <small>{{lost.length}} 项</small></h3>
+          <button v-for="{row,index} in lost" :key="index" type="button" :aria-pressed="index===evidenceIndex"
+            @click="openEvidence(index)"><span>{{row.name}}</span><b>{{row.score}} / {{row.max_score}}</b><AppIcon name="arrowRight" :size="16"/></button>
+        </section>
         <PatrolEvidence v-if="displayed.simulation.patrol" :simulation="displayed.simulation" :drill-id="drill.id" :at="at" :api-base-url="apiBaseUrl" :access-token="accessToken" historical :max-at="drill.elapsed_seconds" :final-patrol="drill.simulation.patrol"
           @view="(mode,id)=>arena?.patrolView(mode,id)" @evidence="value=>patrolEvidence=value"
           @seek="seek" @focus="(x,y)=>arena?.focusPoint(x,y)"/>
-        <header>
+        <header tabindex="-1">
           <h2>{{drill.score?'全场最终评分证据':'当前过程评分证据'}}</h2>
           <div>
             <button aria-label="上一项评分证据" :disabled="evidenceIndex===0" @click="evidenceIndex--"><AppIcon name="back"/></button>
             <button aria-label="下一项评分证据" :disabled="evidenceIndex>=score.details.length-1" @click="evidenceIndex++"><AppIcon name="arrowRight"/></button>
           </div>
         </header>
-        <TrainingArchivePanel :api-base-url="apiBaseUrl" :access-token="accessToken" :drill-id="drill.id" :status="drill.status" @knowledge="id=>emit('knowledge',id)"/>
-        <TrainingOutcome :drill="drill"/>
         <template v-if="evidence">
           <h3>{{evidence.name}} <b>{{evidence.score}} / {{evidence.max_score??'—'}}</b></h3>
           <div class="atlas-replay__rule">
             <h4>计分依据</h4><p>{{evidence.evidence}}</p>
-            <p v-if="evidence.observed_at_seconds!==undefined">状态观察于 {{clock(evidence.observed_at_seconds)}}；回看定位采用{{evidence.time_basis==='occurrence'?'结果发生时刻':evidence.time_basis==='observation'?'状态观察时刻':'关联事件时刻'}}。</p>
-            <p v-if="evidence.related_command_at_seconds!=null">关联疏散指令：{{clock(evidence.related_command_at_seconds)}}，与结果发生时刻分别记录。</p>
+            <div v-if="relatedEvents.length" class="replay-references">
+              <button v-for="event in relatedEvents" :key="event.id" type="button" @click="choose(event)">
+                <time>#{{event.sequence}} · {{clock(event.elapsed_seconds)}}</time>{{event.message}}
+              </button>
+            </div>
+            <p v-else-if="evidence.evidence_status==='missing'||evidence.evidence_status==='not_recorded'">尚无对应操作记录，按观察时刻核对现场。</p>
+            <p v-if="evidence.observed_at_seconds!==undefined && evidence.time_basis!=='observation'">统计截至 {{clock(evidence.observed_at_seconds)}}</p>
+            <p v-if="evidence.related_command_at_seconds!=null">关联疏散指令 · {{clock(evidence.related_command_at_seconds)}}</p>
             <details v-if="evidence.occurrences?.length" class="atlas-replay__occurrences">
               <summary>涉及 {{evidence.affected_count}} 名居民 · 查看发生时刻与位置</summary>
               <ul><li v-for="item in evidence.occurrences" :key="item.resident_id+item.kind">
@@ -117,19 +161,36 @@ watch(() => cursor.value?.id, () => {
             </details>
             <div class="atlas-replay__rule-actions">
               <button @click="emit('assistant',{kind:'score',id:evidence.name,label:evidence.name,type:'评分证据',detail:evidence.evidence})"><AppIcon name="brain"/>AI 解释此项得分</button>
-              <button v-if="evidence.at_seconds!==undefined" @click="seek(evidence.at_seconds)">回看 {{clock(evidence.at_seconds)}} {{evidence.time_basis==='occurrence'?'结果发生时刻':evidence.time_basis==='observation'?'状态观察时刻':'关联事件'}}</button>
+              <button v-if="evidence.at_seconds!=null && !(evidence.at_seconds===0 && !relatedEvents.length && ['missing','not_recorded'].includes(evidence.evidence_status??''))" @click="seek(evidence.at_seconds)">回看 {{clock(evidence.at_seconds)}} {{evidence.time_basis==='occurrence'?'结果发生时刻':evidence.time_basis==='observation'?'状态观察时刻':'关联事件'}}</button>
             </div>
           </div>
         </template>
         <div class="atlas-replay__rule"><h4>当前回放时刻的人员状态</h4><p>移动中 {{displayed.simulation.summary.moving}} 人 · 尚未到达 {{displayed.simulation.summary.total-displayed.simulation.summary.evacuated}} 人</p></div>
-        <div class="atlas-replay__rule"><h4>评分规则反馈</h4><p v-for="recommendation in score.recommendations" :key="recommendation">{{recommendation}}</p><p v-if="!score.recommendations.length">暂无额外建议，可按事件与人员轨迹检查处置过程。</p></div>
-        <small>证据来自本场仿真与操作记录；历史冻结评分保留原始口径。</small>
+        <div v-if="score.recommendations.length" class="atlas-replay__rule"><h4>评分规则反馈</h4><p v-for="recommendation in score.recommendations" :key="recommendation">{{recommendation}}</p></div>
+        <ProfessionalReview v-if="drill.status==='ended'" :key="drill.id" :drill-id="drill.id"
+          :api-base-url="apiBaseUrl" :access-token="accessToken" @pending="analysisPending=$event"
+          @seek="seek"/>
+        <TrainingArchivePanel :api-base-url="apiBaseUrl" :access-token="accessToken" :drill-id="drill.id" :status="drill.status" @knowledge="id=>emit('knowledge',id)"/>
       </aside>
   </div>
   <footer class="atlas-replay__timeline"><label>事件时间线 <span>{{clock(at)}} / {{clock(drill.elapsed_seconds)}}</span><input aria-label="复盘时刻" type="range" min="0" :max="drill.elapsed_seconds" :value="at" @input="seek(Number(($event.target as HTMLInputElement).value))"/></label><div><button :disabled="loading" aria-label="回到开始" @click="seek(0)"><AppIcon name="back"/></button><button :disabled="!drill.elapsed_seconds" :aria-label="playing?'暂停复盘':'播放复盘'" @click="togglePlayback"><AppIcon :name="playing?'pause':'play'"/></button><button :disabled="loading" aria-label="向前十秒" @click="seek(Math.min(drill.elapsed_seconds,at+10))"><AppIcon name="arrowRight"/></button><span>{{loading?'正在读取历史现场':'1.0 × · 历史快照'}}</span></div></footer>
  </section>
 </template>
 <style scoped>
+.replay-training,.replay-loss{min-width:0;padding-bottom:15px;border-bottom:1px solid var(--border-default);margin-bottom:16px}
+.replay-training>div{display:flex;flex-wrap:wrap;gap:8px}
+.replay-training>div>button,.replay-loss button,.replay-references button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;cursor:pointer;color:#daefe7;background:#163f36;border:1px solid #477565;padding:8px 11px;border-radius:6px;font:inherit;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+.replay-training>div>button{flex:auto}
+.replay-training>div>button:first-child{background:#b7e8d6;color:#103b31;font-weight:600}
+.replay-training>div>button:disabled{opacity:.6;cursor:default}
+.replay-training>p{font-size:14px;line-height:1.6;margin:10px 0 0;color:#bcd7cd}
+.replay-loss h3{margin:0 0 8px;font-size:17px;display:flex;justify-content:space-between;align-items:center}
+.replay-loss button{width:100%;background:transparent;padding:8px;border:0;justify-content:flex-start;text-align:left}
+.replay-loss button[aria-pressed=true],.replay-loss button:hover{background:#17433a}
+.replay-loss button b{margin-left:auto;white-space:nowrap;font-weight:600;color:#ffcd93}
+.replay-references button{display:block;text-align:left;font-size:14px;width:100%;margin-top:7px}
+.replay-references time{color:#a6dfcc;margin-right:10px}
+
 section.atlas-replay .atlas-replay__world>nav { position:static; transform:none; flex-wrap:wrap; flex-shrink:0; justify-content:flex-start; border:0; border-bottom:1px solid #345348; border-radius:0; white-space:normal; padding:8px; gap:8px; }
 section.atlas-replay .atlas-replay__world>nav label { display:flex; align-items:center; gap:8px; font-size:16px; }
 section.atlas-replay .atlas-replay__world>nav select { width:auto; min-height:44px; font:inherit; color:inherit; background:#123b2e; border:1px solid #547d65; border-radius:6px; padding:8px; }
@@ -147,7 +208,7 @@ section.atlas-replay .atlas-replay__events > header > button {
 .atlas-replay__occurrences li span { display:block; color:#b5cbbd; }
 .atlas-replay__evidence > header > div > button { min-width:44px; min-height:44px; }
 /* Preserve a useful scene area on laptops; keep evidence readable on tablets. */
-@media(min-width:1101px) and (max-height:760px) {
+@media(min-width:1101px) and (max-height:840px) {
  .atlas-replay { gap:8px; padding-bottom:10px; }
  .atlas-replay__header { min-height:50px; }
  .atlas-replay__heading { gap:14px; }

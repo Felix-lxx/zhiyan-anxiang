@@ -7,7 +7,7 @@ import { vehicleShadow } from './sceneDetail'
 import { VEHICLE_GROUND_Y } from './roadSurface'
 import { ActorMotion } from './actorMotion'
 import { routeHeading } from './routeHeading'
-import { createFiretruckEquipment } from './firetruckEquipment'
+import { createFiretruckEquipment, createWaterMonitor } from './firetruckEquipment'
 import { collectResponseLenses, setResponseLighting } from './responseLighting'
 import { createFallbackVehicle } from './vehicleFallback'
 
@@ -49,11 +49,6 @@ export class VehicleVisuals {
         this.requestDetail(model, () => { void this.load(model, model.userData.vehicle ?? vehicle) })
       }
       root.visible = true;root.userData.vehicle=vehicle
-      const equipment=root.userData.fireEquipment as ReturnType<typeof createFiretruckEquipment>|undefined
-      if(equipment&&vehicle.service?.target){
-        const target=vehicle.service.target
-        equipment.turret.rotation.y=Math.atan2(vehicle.x-target.x,vehicle.y-target.y)-(vehicle.heading_radians??root.rotation.y)
-      }
       const modelNotice=root.userData.assetStatus==='fallback'?'车辆使用轻量模型。':''
       const detail = modelNotice+(vehicle.service ? `${vehicle.service.label} · 剩余 ${vehicle.service.remaining_seconds} 秒。${vehicle.service.reason}` : `${vehicle.reason}${vehicle.passenger ? ` 车内人员：${vehicle.passenger.label}。` : ''}${vehicle.remaining_seconds === null ? '' : ` 剩余 ${vehicle.remaining_seconds} 秒。`}`)
       root.traverse(object => { object.userData.selection = { title: vehicle.name, type: '可调度应急车辆', detail, vehicleId: vehicle.id, x: vehicle.x, y: vehicle.y } })
@@ -80,14 +75,15 @@ export class VehicleVisuals {
 
   get failedCount(){return [...this.models.values()].filter(root=>root.visible&&root.userData.assetStatus==='fallback').length}
   get loadingCount(){return [...this.models.values()].filter(root=>root.visible&&root.userData.assetStatus==='loading').length}
-  serviceAnchors(id:string) {
-    const root=this.models.get(id),equipment=root?.userData.fireEquipment as ReturnType<typeof createFiretruckEquipment>|undefined
-    if(!root)return undefined
-    const rig = this.trucks.get(root)
-    if (rig?.basket) return {pump:rig.pump.getWorldPosition(new THREE.Vector3()),muzzle:rig.basket.getWorldPosition(new THREE.Vector3())}
+  serviceAnchors(id:string,target:THREE.Vector3) {
+    const root=this.models.get(id)
+    const equipment=root?.userData.fireEquipment as Pick<ReturnType<typeof createFiretruckEquipment>,'pump'|'monitor'>|undefined
     if(!equipment)return undefined
-    root.updateMatrixWorld(true)
-    return {pump:equipment.pump.getWorldPosition(new THREE.Vector3()),muzzle:equipment.muzzle.getWorldPosition(new THREE.Vector3())}
+    equipment.monitor.aim(target)
+    return {
+      pump:equipment.pump.getWorldPosition(new THREE.Vector3()),
+      muzzle:equipment.monitor.muzzle.getWorldPosition(new THREE.Vector3())
+    }
   }
   async retryFailed(){
     if(this.disposed)return
@@ -111,7 +107,9 @@ export class VehicleVisuals {
         const service = vehicle.service
         // The server owns movement and service time, including when seeking a replay.
         const spraying = service?.action === 'spray' && service.status === 'executing' && vehicle.state !== 'moving'
-        rig.seek(spraying ? 19 + Math.min(13, Math.max(0,service.duration_seconds-service.remaining_seconds), Math.max(0,service.remaining_seconds)*1.6) : 0)
+        // Deploy the stabilisers. The studio's later ladder sweep points at a
+        // fixed demo building and must not steer a road vehicle's water jet.
+        rig.seek(spraying ? 24 : 0)
         rig.drive(root.userData.walkedDistance ?? 0, root.userData.steering ?? 0, time, false, running && effects && (vehicle.state==='moving'||spraying))
       }
       if (root.userData.vehicle?.kind === 'ambulance') {
@@ -151,10 +149,27 @@ export class VehicleVisuals {
         candidate=asset.scene
         if(this.disposed){dispose(candidate);return}
         const rig=new BlenderVehicle(asset,true,true,[6.2,Math.min(2.45,vehicle.minimum_width-.2)])
+        const monitor=createWaterMonitor()
+        // Bridge the ladder rails so the monitor remains seated when slewing.
+        const saddle=new THREE.Group()
+        saddle.name='monitor-saddle'
+        const steel=new THREE.MeshStandardMaterial({color:0x465150,metalness:.72,roughness:.37})
+        const plate=new THREE.Mesh(new THREE.BoxGeometry(.78,.09,1.16),steel)
+        plate.position.set(.4,3.805,0)
+        saddle.add(plate)
+        for (const z of [-.41,.41]) {
+          const shoe=new THREE.Mesh(new THREE.BoxGeometry(.64,.22,.13),steel)
+          shoe.position.set(.4,3.68,z)
+          saddle.add(shoe)
+        }
+        rig.body.add(saddle)
+        monitor.group.position.set(.4,3.85,.12)
+        monitor.group.scale.setScalar(1/rig.body.scale.x)
+        rig.body.add(monitor.group)
         rig.body.traverse(node=>{node.userData.selection=root.userData.selection})
         dispose(root.userData.body)
         dispose(root.userData.fireEquipment.group)
-        delete root.userData.fireEquipment
+        root.userData.fireEquipment={pump:rig.pump,monitor}
         root.add(rig.body)
         this.trucks.set(root,rig)
         Object.assign(root.userData,{body:rig.body,wheels:[],assetStatus:'ready'})

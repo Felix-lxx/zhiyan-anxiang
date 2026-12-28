@@ -1,4 +1,4 @@
-// Real API + real browser on an isolated QA database. No mocked successful commands.
+// This test creates a labelled kitchen drill and archives its partial outcome through the real UI.
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -25,7 +25,7 @@ try {
   const community = await call('POST', '/communities/demo')
   const templates = await call('GET', '/scene-templates')
   const scene = await call('POST', `/communities/${community.id}/scenes`, {
-    template_id: templates.find(t => t.code === 'kitchen_fire').id, name: '厨房训练工作流',
+    template_id: templates.find(t => t.code === 'kitchen_fire').id, name: '实训验收 · 厨房工作区',
   })
   const sceneRoot = `/scenes/${scene.id}`
   const sources = await call('GET', sceneRoot + '/fire-sources')
@@ -34,7 +34,7 @@ try {
     start_time: '18:30', wind_direction: '微风', resident_count: 8, hydrant_status: 'available', south_lane_status: 'open', stair_width: 1.2,
   })
   await call('POST', sceneRoot + '/publish')
-  const created = await call('POST', sceneRoot + '/drills', { name: '厨房训练 · 工作区验收', training_mode: 'teaching' })
+  const created = await call('POST', sceneRoot + '/drills', { name: '实训验收 · 厨房暂停与恢复', training_mode: 'teaching' })
   cleanup = async () => {
     const latest = await call('GET', '/drills/' + created.id)
     if (latest.status === 'running') await call('PATCH', '/drills/' + created.id + '/state', { action: 'pause' })
@@ -64,7 +64,7 @@ try {
     await page.screenshot({ path: resolve(output, `briefing-${width}.png`) })
   }
   await page.setViewportSize({ width: 1440, height: 900 })
-  await panel.getByRole('button', { name: /^开始训练/ }).click()
+  await panel.getByRole('button', { name: /^开始演练/ }).click()
   await page.getByRole('heading', { name: '当前训练任务', exact: true }).waitFor()
   // Await the actual background scheduler and authoritative alarm event.
   await panel.getByRole('button', { name: /^确认报警并组织响应/ }).waitFor({ timeout: 90000 })
@@ -73,10 +73,10 @@ try {
   const acknowledged = await call('GET', '/drills/' + created.id)
   assert.ok(acknowledged.events.some(e => e.event_type === 'participant.acknowledge'), 'Response confirmation persists')
   await page.getByRole('button', { name: '暂停演练', exact: true }).click()
-  await panel.getByText(/时钟已暂停/).waitFor()
+  await panel.getByText(/移动与计时已暂停/).waitFor()
   await page.reload()
   await page.getByRole('heading', { name: '当前训练任务', exact: true }).waitFor({ timeout: 60000 })
-  await panel.getByText(/时钟已暂停/).waitFor()
+  await panel.getByText(/移动与计时已暂停/).waitFor()
   await panel.getByRole('button', { name: /^安排分流与重点护送/ }).click()
   const assistant = page.getByLabel('场景 AI 助手', { exact: true })
   await assistant.waitFor()
@@ -92,20 +92,28 @@ try {
   await panel.waitFor()
   await page.setViewportSize({ width: 1440, height: 900 })
   const task = created.tasks.find(t => t.kind === 'gas_off')
-  await panel.getByText('本次训练简报', { exact: true }).click()
+  const details = panel.locator('.training-journey__brief')
+  if (!(await details.evaluate(e=>e.open))) await details.locator(':scope > summary').click()
   await panel.locator('.training-journey__responsibilities').getByRole('button', { name: new RegExp(task.title) }).click()
   const workflow = page.locator('.task-workflow')
   await workflow.waitFor()
   assert.equal(await workflow.count(), 1, 'Task navigation focuses one concrete task')
-  await page.getByRole('button', { name: '继续演练', exact: true }).click()
+  await page.locator('.director-topbar').getByRole('button', { name: '继续演练', exact: true }).click()
   await workflow.getByRole('button', { name: '总控代办此任务', exact: true }).click()
   await workflow.getByRole('button', { name: '回执已到达目标', exact: true }).click()
   const evidence = workflow.getByRole('textbox')
-  await evidence.fill('隔离验收：核对燃气阀门并记录关闭处置结果')
+  await evidence.fill('已核对厨房燃气阀门和关闭处置回执')
   await page.getByRole('button', { name: '返回当前任务', exact: true }).click()
-  await panel.getByRole('button', { name: /^提交核验：/ }).waitFor({ timeout: 20000 })
-  await panel.getByRole('button', { name: /^提交核验：/ }).click()
-  assert.equal(await evidence.inputValue(), '隔离验收：核对燃气阀门并记录关闭处置结果', 'Switching work areas preserves evidence draft')
+  const verify = panel.getByRole('button', { name: /^(提交核验|报告动作).*燃气/ })
+  await verify.waitFor({ timeout: 30000 })
+  await verify.click()
+  assert.equal(await evidence.inputValue(), '已核对厨房燃气阀门和关闭处置回执', 'Switching work areas preserves evidence draft')
+  const report = workflow.getByRole('button', { name: '报告动作完成', exact: true })
+  if (await report.isVisible()) {
+    await report.click()
+    await workflow.getByRole('button', { name: '提交核验证据', exact: true }).waitFor()
+    await evidence.fill('现场燃气关闭记录与任务回执一致')
+  }
   await workflow.getByRole('button', { name: '提交核验证据', exact: true }).click()
   await workflow.getByText(/^结果证据：/).waitFor()
   const saved = await call('GET', '/drills/' + created.id)
@@ -114,12 +122,32 @@ try {
   await call('PATCH', '/drills/' + created.id + '/state', { action: 'pause' })
   await page.goto(base + '/projects')
   await page.locator('.training-home').waitFor()
-  await page.locator('.training-home').getByText(/进度读取至/).waitFor({ timeout: 30000 })
+  await page.locator('.home-display-options summary').click()
+  await page.getByRole('checkbox',{name:'显示验收场景与试验记录'}).check()
+  await page.locator('.home-display-options summary').click()
+  const home = page.locator('.training-home')
+  await home.getByText(created.name,{exact:true}).waitFor()
+  await home.getByText(/进度读取至/).waitFor({ timeout: 30000 })
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
     await page.screenshot({ path: resolve(output, `home-${width}.png`), fullPage: true })
   }
+  await page.setViewportSize({ width:1440, height:900 })
+  await home.locator('.training-home__primary').click()
+  await panel.getByText(/移动与计时已暂停/).waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('drill'),created.id)
+  const top = page.locator('.director-topbar')
+  await top.getByRole('button', { name:'结束并评分', exact:true }).click()
+  const confirm = page.getByRole('alertdialog')
+  await confirm.getByRole('button', { name:'结束并评分', exact:true }).click()
+  await page.locator('.atlas-replay__evidence').waitFor()
+  const ended = await call('GET','/drills/'+created.id)
+  const {archive} = await call('GET','/drills/'+created.id+'/archive')
+  assert.equal(ended.status,'ended')
+  assert.ok(ended.journey.completion.blockers.length)
+  assert.deepEqual(archive.data.completion_blockers, ended.journey.completion.blockers)
+  assert.equal(archive.data.experience_basis.event_sequence_to, ended.latest_event_sequence)
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ checks: ['6 responsive viewports', 'frozen briefing', 'real clock/alarm/acknowledgement', 'refresh recovery', 'assistant/task exclusivity', 'evidence draft retained and persisted', 'home resume'], output }, null, 2))
 } catch (error) {

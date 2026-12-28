@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class DrillCreate(BaseModel):
+    retrain_from_id: str | None = Field(default=None, min_length=1, max_length=64)
     training_mode: Literal['assessment', 'teaching'] = 'assessment'
     name: str = Field(min_length=2, max_length=160)
     time_scale: float = Field(default=1.0, ge=0.5, le=4.0)

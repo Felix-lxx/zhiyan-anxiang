@@ -19,7 +19,7 @@ html .operations-center--immersive.detail-panel-open .scene-floor-controls,
    The measured toolbar height reserves room for the wrapping controls. */
 html .operations-center--immersive.detail-panel-open .scene-quality { display:flex; }
 html .operations-center--immersive {
-  --director-topbar:76px; --director-timeline:116px; --scene-left:96px;
+  --director-topbar:76px; --director-timeline:92px; --scene-left:96px;
   --scene-bottom:calc(var(--director-timeline) + 14px); --scene-rail-space:20px;
   --scene-inspector-width:380px; --scene-tools-top:calc(var(--scene-panel-top,84px) + 148px);
 }
@@ -29,7 +29,7 @@ html .operations-center--immersive>.director-stage { overflow:hidden; min-height
 html .operations-center--immersive>.director-stage>.twin-stage { inset:0 0 auto; width:100%; height:calc(100% - var(--director-timeline)); min-height:0; }
 html .operations-center--immersive .twin-stage__viewport { inset:0; width:100%; height:100%; min-height:0; }
 html .atlas-director-modes { position:absolute; z-index:8; inset:18px auto auto 10px; width:68px; max-height:calc(100% - var(--scene-bottom) - 30px); overflow-y:auto; }
-html .atlas-director-modes button { width:100%; height:80px; }
+html .atlas-director-modes button { width:100%; height:72px; }
 html .operations-center--immersive>.director-stage .twin-views {
   inset:var(--scene-panel-top,84px) auto auto var(--scene-left); display:flex; flex-wrap:nowrap; width:auto; overflow-x:auto;
   max-width:calc(100% - var(--scene-left) - 298px); padding:4px; gap:4px; translate:none;
@@ -37,7 +37,9 @@ html .operations-center--immersive>.director-stage .twin-views {
 html .operations-center--immersive>.director-stage .twin-views button { flex:0 0 auto; min-width:44px; min-height:44px; width:auto; justify-content:center; }
 html .operations-center--immersive>.director-stage .director-metrics { inset:calc(var(--scene-panel-top,84px) + 58px) auto auto var(--scene-left); width:430px; max-width:calc(100% - var(--scene-left) - 24px); translate:none; }
 html .operations-center--immersive>.director-stage .director-metrics>div { min-width:0; flex:1; padding:9px; }
-html .operations-center--immersive>.director-stage .director-metrics>button { min-width:0; max-width:132px; flex:1.4; padding:8px; }
+html .operations-center--immersive>.director-stage .director-metrics>button { min-width:0; max-width:136px; flex:1.4; padding:8px; justify-content:center; }
+html .atlas-director .director-metrics .locate-unresolved span { color:inherit; white-space:nowrap; text-align:left; }
+html .atlas-director .director-metrics .locate-unresolved strong { font-size:16px; line-height:1.3; }
 html .operations-center--immersive>.director-stage .twin-object-nav { inset:var(--scene-panel-top,84px) 20px auto auto; display:grid; width:240px; }
 html .operations-center--immersive>.director-stage .twin-object-nav select { width:100%; min-width:0; min-height:44px; }
 /* One flow owns tools and the lower utilities: expansion consumes scroll space,
@@ -102,9 +104,11 @@ html .operations-center--immersive>.director-stage>.ui-toast { bottom:calc(var(-
 .operations-center--immersive>.director-stage>.ui-toast .ui-toast__actions { grid-column:2; justify-content:flex-end; flex-wrap:wrap; }
 /* A task receipt belongs to the drawer flow, never above its evidence editor
    or reference reader. Keep a bounded area for long error messages. */
-html .operations-center--immersive>.director-stage .director-drawer>.ui-toast { position:static; inset:auto; transform:none; flex:0 0 auto; width:auto; max-width:none; max-height:24dvh; margin:12px 16px; overflow:auto; grid-template-columns:auto minmax(0,1fr); }
+html .operations-center--immersive>.director-stage .director-drawer>.ui-toast { position:static; inset:auto; transform:none; flex:0 0 auto; width:auto; max-width:none; max-height:24dvh; margin:8px 16px; overflow:auto; grid-template-columns:auto minmax(0,1fr) auto; gap:8px; align-items:center; padding:4px 8px 4px 12px; }
 .operations-center--immersive .director-drawer>.ui-toast p { font-size:16px; line-height:1.7; }
-.operations-center--immersive .director-drawer>.ui-toast .ui-toast__actions { grid-column:2; justify-content:flex-end; flex-wrap:wrap; }
+.operations-center--immersive .director-drawer>.ui-toast .ui-toast__actions { grid-column:3; justify-content:flex-end; flex-wrap:wrap; }
+.operations-center--immersive .director-drawer>.ui-toast:has(.ui-toast__actions>.ui-button:not(.ui-icon-button)) .ui-toast__actions { grid-column:2/-1; }
+.operations-center--immersive .director-drawer>.ui-toast p { margin:0; }
 html .operations-center--immersive>.director-stage .director-intelligence { display:none; }
 html .operations-center--immersive .parallel-worlds { z-index:90; }
 html .operations-center--immersive[data-mode=replay]>.director-stage { visibility:hidden; }

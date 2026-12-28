@@ -96,15 +96,21 @@ def update_profile(payload: ProfileUpdate, identity: AuthenticatedIdentity = Dep
 
 
 @router.get("/activity")
-def get_activity(identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+def get_activity(identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db),
+                 include_test: bool = True):
     """Counts and recent records are owner-scoped DB reads, never simulation ticks."""
     owned = select(Community.id).join(User, Community.owner_id == User.id).where(User.username == identity.username)
-    scenes = select(Scene.id).where(Scene.community_id.in_(owned))
-    counts = dict(session.execute(select(DrillSession.status, func.count()).where(DrillSession.scene_id.in_(scenes)).group_by(DrillSession.status)).all())
+    filters = [Scene.community_id.in_(owned)]
+    if not include_test:
+        from app.services.presentation import training_record
+        filters.append(training_record(Scene, DrillSession))
+    counts = dict(session.execute(select(DrillSession.status, func.count()).join(
+        Scene, DrillSession.scene_id == Scene.id).where(*filters).group_by(DrillSession.status)).all())
     recent = session.execute(select(DrillSession, Scene.community_id, Community.name, DrillScore.total_score)
         .join(Scene, DrillSession.scene_id == Scene.id).join(Community, Scene.community_id == Community.id)
         .outerjoin(DrillScore, DrillScore.drill_session_id == DrillSession.id)
-        .where(Community.id.in_(owned)).order_by(DrillSession.created_at.desc(), DrillSession.id).limit(6)).all()
+        .where(*filters).order_by(
+            DrillSession.created_at.desc(), DrillSession.id).limit(6)).all()
     return {
         "community_count": session.scalar(select(func.count()).select_from(Community).where(Community.id.in_(owned))),
         "drill_count": sum(counts.values()), "completed_count": counts.get("ended", 0),

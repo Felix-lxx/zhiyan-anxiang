@@ -64,7 +64,7 @@ try {
     }
     if(request.method()==='POST'){
       run={id:'run',goal:request.postDataJSON().goal,status:'awaiting_approval',reason:'方案已计算，尚未执行。',revision:1,approved_revision:null,selected_candidate:null,planner:'local',planner_notice:'未调用大模型',at_seconds:0,
-        planning:{objective_label:'重点保障与通知核查',mode:'deterministic',event_sequence:12,checks:[],trace:[],citations:['K2'],notice:'浏览器协议夹具，不调用外部模型。',
+        planning:{objective_label:'重点保障与通知核查',mode:'deterministic',recommended_candidate_id:'one',simulation_reason:'两案预计到场人数相同，优先选择行程更短的通道。',event_sequence:12,checks:[],trace:[],citations:['K2'],notice:'浏览器协议夹具，不调用外部模型。',
           knowledge_searches:[{query:'听不清广播的三层住户怎样核实通知与接应安排',target:{kind:'household',id:'house-long',label:'三号楼二单元三层东侧住户 · 夜间需要直接联系与接应'},at_seconds:15,event_sequence:12,retrieval_id:'retrieval-house',retrieved_at:'2026-12-03T02:00:00Z',method:'hybrid',notice:'已按本社区和案例检索发布资料。',citation_ids:['K2']},
             {query:'断电岗位能否同时承担护送',target:{kind:'task',id:'task-power',label:'切断充电棚电源并报告实际动作'},at_seconds:15,event_sequence:12,retrieval_id:'retrieval-task',retrieved_at:'2026-12-03T02:00:00Z',method:'keyword',notice:'没有匹配的已发布依据。',citation_ids:[]}]},
         knowledge:{method:'hybrid',notice:'本版计划固定来源',retrieval_id:'retrieval-house',hits:[{id:'K2',document_id:'doc-contact',version_id:'version-contact',chunk_id:'chunk-contact',content_hash:'fixture-hash-0123456789',title:'本社区住户直接联系规程',content:'广播覆盖不等于收到回执。',anchor:'直接联系',version:1}]},
@@ -100,7 +100,13 @@ try {
     const evidence=assistant.getByLabel('知识与工具规划记录',{exact:true})
     await evidence.locator('.planning-evidence__searches').scrollIntoViewIfNeeded()
     assert.ok(await evidence.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
-    assert.ok(await evidence.getByText('本次没有命中资料，不能据此声称已有该对象的专业依据。',{exact:true}).isVisible())
+    const noMatch=evidence.locator('.planning-evidence__searches li').filter({hasText:'断电岗位能否同时承担护送'})
+    assert.ok(await noMatch.getByText('未找到可引用的资料。',{exact:true}).isVisible())
+    assert.equal(await noMatch.getByRole('button',{name:/查看原文/}).count(),0)
+    const comparison=assistant.getByLabel('候选方案量化比较',{exact:true})
+    assert.ok(await comparison.getByText('推荐 · 路径优先分流',{exact:true}).isVisible())
+    assert.ok(await comparison.getByText(run.planning.simulation_reason,{exact:true}).isVisible())
+    assert.ok(await comparison.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     await evidence.locator('.planning-evidence__target').first().scrollIntoViewIfNeeded()
     await page.screenshot({path:resolve(output,`task-knowledge-${width}.png`)})
     for(const [name,expected] of [

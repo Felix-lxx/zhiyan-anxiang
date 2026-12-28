@@ -97,15 +97,55 @@ def goal_constraints(request):
             'vehicle_suppression': suppression, 'vehicle_suppression_forbidden': suppression_forbidden}
 
 
+# Keep the comparison and its verbal explanation on exactly the same keys.
+# The sign converts a maximum to the minimum used by the ranking function.
+_RANK_FIELDS = {
+    'score': (-1, '预演分', '分'),
+    'exposed': (1, '暴露人数', '人'),
+    'cumulative_exposure': (1, '累计暴露', '模型单位'),
+    'arrived': (-1, '到场人数', '人'),
+    'queue_seconds': (1, '累计排队', '人秒'),
+}
+_RANK_ORDER = {
+    'balanced': ('score', 'exposed', 'cumulative_exposure', 'arrived', 'queue_seconds'),
+    'low_exposure': ('exposed', 'cumulative_exposure', 'arrived', 'queue_seconds'),
+    'fast_arrival': ('arrived', 'exposed', 'queue_seconds'),
+}
+
+
 def rank_candidate(candidate, objective='balanced'):
+    keys = _RANK_ORDER.get(objective, _RANK_ORDER['low_exposure'])
     metrics = candidate['metrics']
-    if objective == 'fast_arrival':
-        return (not candidate['can_apply'], -metrics['arrived'], metrics['exposed'], metrics['queue_seconds'])
-    if objective == 'balanced':
-        return (not candidate['can_apply'], -metrics['score'], metrics['exposed'], metrics.get('cumulative_exposure', float('inf')),
-                -metrics['arrived'], metrics['queue_seconds'])
-    return (not candidate['can_apply'], metrics['exposed'], metrics.get('cumulative_exposure', float('inf')),
-            -metrics['arrived'], metrics['queue_seconds'])
+    return (not candidate['can_apply'], *(
+        _RANK_FIELDS[key][0] * metrics[key] if metrics.get(key) is not None else float('inf') for key in keys))
+
+
+def comparison_reason(candidates, objective):
+    """Explain only the first deciding metric, preserving ties and tradeoffs."""
+    ordered = sorted((c for c in candidates if c['can_apply']), key=lambda c: rank_candidate(c, objective))
+    if not ordered:
+        return '暂无可执行方案，请先核对受阻原因。'
+    if len(ordered) == 1:
+        return '仅此方案通过当前条件校验。'
+    best, other = ordered[:2]
+    if any(best.get(field) != other.get(field) for field in ('forecast_at', 'forecast_seconds')):
+        return '预演时段不同，请分别核对到场和暴露情况。'
+    a, b = best['metrics'], other['metrics']
+    for key in _RANK_ORDER[objective]:
+        if a.get(key) == b.get(key):
+            continue
+        if a.get(key) is None or b.get(key) is None:
+            return '部分指标缺失，请核对预演记录。'
+        sign, title, unit = _RANK_FIELDS[key]
+        verb = '高' if key == 'score' else '多' if sign < 0 else '少'
+        delta = abs(a[key]-b[key])
+        text = f"比「{other['title']}」{title}{verb} {delta:.6g} {unit}"
+        if a.get('exposed') is not None and b.get('exposed') is not None and a['exposed'] > b['exposed']:
+            text += f"，暴露人数多 {a['exposed']-b['exposed']} 人"
+        elif a.get('arrived') is not None and b.get('arrived') is not None and a['arrived'] < b['arrived']:
+            text += f"，到场人数少 {b['arrived']-a['arrived']} 人"
+        return text + '。'
+    return '主要指标并列，请核对路线与接应岗位。'
 
 
 def tool_report(data, scope, candidates):
@@ -148,6 +188,7 @@ def tool_report(data, scope, candidates):
     return {'version': 1, 'at_seconds': data['elapsed_seconds'], 'event_sequence': data['latest_event_sequence'],
             'objective': scope.get('objective', 'balanced'), 'objective_label': OBJECTIVES[scope.get('objective', 'balanced')],
             'ranking_method': RANKING_METHODS[scope.get('objective', 'balanced')],
+            'simulation_reason': comparison_reason(usable, scope.get('objective', 'balanced')),
             'recommended_candidate_id': recommended['id'] if recommended else None,
             'mode': 'deterministic', 'notice': '按真实路线、岗位和同一时域仿真比较；尚未下达指令。',
             'checks': checks,

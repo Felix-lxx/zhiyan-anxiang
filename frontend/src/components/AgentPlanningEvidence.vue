@@ -8,7 +8,8 @@ const emit=defineEmits<{target:[target:{kind:'household'|'task';id:string;label:
     <h4>{{approved?'批准前规划依据':'本次规划依据'}}</h4>
     <p>{{report.objective_label}} · {{report.mode==='deep_comparison'?'深度模型比较已校验指标':report.mode==='local_model'?'本地千问比较已校验候选':report.mode==='model_tools'?'模型已调用只读工具核对':'领域工具约束规划'}}</p>
     <p v-if="report.model_receipt" class="planning-evidence__meta">{{report.model_receipt.model}} · {{(report.model_receipt.elapsed_ms/1000).toFixed(1)}} 秒</p>
-    <p>{{report.explanation||(approved?'方案已由组织者确认；本区保存批准前的工具检查结果。':report.notice)}}</p>
+    <p v-if="approved && report.explanation">{{report.explanation}}</p>
+    <p v-else-if="report.mode!=='deterministic' || !report.simulation_reason || !report.recommended_candidate_id">{{report.notice}}</p>
     <p v-if="report.knowledge_assessment?.experience_count">{{report.knowledge_assessment.notice}}</p>
     <p v-if="report.citations?.length" class="planning-evidence__meta">参考 {{report.citations.map(id=>'['+id+']').join('、')}}，原文见本计划参考资料。</p>
     <details v-if="report.knowledge_searches?.length" class="planning-evidence__searches" open>
@@ -21,16 +22,16 @@ const emit=defineEmits<{target:[target:{kind:'household'|'task';id:string;label:
           <div v-if="search.citation_ids.length" class="planning-evidence__citations">
             <button v-for="id in search.citation_ids" :key="id" type="button" @click="emit('citation',id)">查看原文 [{{id}}]</button>
           </div>
-          <p v-else class="planning-evidence__empty">本次没有命中资料，不能据此声称已有该对象的专业依据。</p>
+          <p v-else class="planning-evidence__empty">未找到可引用的资料。</p>
           <p class="planning-evidence__meta">{{search.notice}}</p>
         </li>
       </ol>
-      <p class="planning-evidence__meta">检索命中不等于原文已证明建议。现场事实、资料依据与工具可行性分别核对，人工回执不能由模型代签。</p>
+      <p class="planning-evidence__meta">核对原文和现场条件后，由责任岗位提交回执。</p>
     </details>
     <details><summary>查看工具记录 · 事件 {{report.event_sequence}}</summary>
       <p v-if="report.ranking_method" class="planning-evidence__meta">{{report.ranking_method}}</p>
       <ol><li v-for="(item,index) in report.trace" :key="index"><strong>{{item.label}}</strong><span>{{item.status==='rejected'?'校验未通过，已要求修订':'已完成'}}{{item.round?` · 第 ${item.round} 轮`:''}}</span><p>{{item.summary}}</p></li></ol>
-      <p class="planning-evidence__meta">工具读取的是本次预演起点，现场变化后需要重新比较。记录仅包含工具结果，不展示模型内部推理。</p>
+      <p class="planning-evidence__meta">现场变化后请重新比较。</p>
       <ul v-if="report.checks.some(check=>!check.valid)"><li v-for="check in report.checks.filter(item=>!item.valid)" :key="check.candidate_id">{{check.candidate_id}}：{{check.blockers.join('；')||'未满足执行条件'}}</li></ul>
     </details>
   </section>

@@ -15,14 +15,15 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
 const panel = ref<HTMLElement | null>(null)
 const confirmButton = ref<InstanceType<typeof UiButton> | null>(null)
+const cancelButton = ref<InstanceType<typeof UiButton> | null>(null)
 let previousFocus: HTMLElement | null = null
 watch(() => props.open, open => {
-  if (open) { previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null; void nextTick(() => (confirmButton.value?.$el as HTMLButtonElement | undefined)?.focus({ preventScroll: true })) }
+  if (open) { previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null; void nextTick(() => ((props.danger ? cancelButton : confirmButton).value?.$el as HTMLButtonElement | undefined)?.focus({ preventScroll: true })) }
   else { previousFocus?.focus({ preventScroll: true }); previousFocus = null }
 })
 onBeforeUnmount(() => previousFocus?.focus({ preventScroll: true }))
 function trapFocus(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !props.busy) { emit('cancel'); return }
+  if (event.key === 'Escape') { event.stopPropagation(); if (!props.busy) emit('cancel'); return }
   if (event.key !== 'Tab') return
   const items = [...(panel.value?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]') ?? [])]
   const first = items[0], last = items[items.length - 1]
@@ -32,5 +33,10 @@ function trapFocus(event: KeyboardEvent) {
 </script>
 
 <template>
-  <Teleport to="body"><div v-if="open" class="ui-dialog-backdrop" :data-ui-theme="theme === 'immersive' ? 'immersive' : undefined" @keydown="trapFocus"><section ref="panel" class="ui-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ui-confirm-title" aria-describedby="ui-confirm-description"><h2 id="ui-confirm-title">{{ title }}</h2><p id="ui-confirm-description">{{ description }}</p><div class="ui-dialog__actions"><UiButton variant="ghost" :disabled="busy" @click="emit('cancel')">{{ cancelLabel }}</UiButton><UiButton ref="confirmButton" :variant="danger ? 'danger' : 'primary'" :loading="busy" @click="emit('confirm')">{{ confirmLabel }}</UiButton></div></section></div></Teleport>
+  <Teleport to="body"><div v-if="open" class="ui-dialog-backdrop" :data-ui-theme="theme === 'immersive' ? 'immersive' : undefined" @keydown="trapFocus"><section ref="panel" class="ui-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ui-confirm-title" aria-describedby="ui-confirm-description"><h2 id="ui-confirm-title">{{ title }}</h2><p id="ui-confirm-description">{{ description }}</p><slot/><div class="ui-dialog__actions"><UiButton ref="cancelButton" variant="ghost" :disabled="busy" @click="emit('cancel')">{{ cancelLabel }}</UiButton><UiButton ref="confirmButton" :variant="danger ? 'danger' : 'primary'" :loading="busy" @click="emit('confirm')">{{ confirmLabel }}</UiButton></div></section></div></Teleport>
 </template>
+<style scoped>
+.ui-dialog{min-width:0;max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.ui-dialog__actions{position:sticky;bottom:calc(-1 * var(--space-6));padding:12px 0 var(--space-6);margin:6px 0 calc(-1 * var(--space-6));flex-wrap:wrap;background:var(--surface-panel);z-index:1}
+@media(max-width:520px){.ui-dialog__actions{bottom:calc(-1 * var(--space-5));padding-bottom:var(--space-5);margin-bottom:calc(-1 * var(--space-5))}}
+</style>

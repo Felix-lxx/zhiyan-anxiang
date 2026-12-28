@@ -16,7 +16,7 @@ const props = defineProps<{ apiBaseUrl:string; accessToken:string }>()
 const route = useRoute(), router=useRouter(), api = createApiClient(props.apiBaseUrl, () => props.accessToken)
 const documents = ref<KnowledgeDocument[]>([]), selected = ref<KnowledgeDocument | null>(null)
 const communities = ref<Array<{id:string;name:string}>>([]), community = ref(''), scenario = ref('all')
-const mode = ref<'detail'|'new'|'search'>('detail'), page = ref(1), total = ref(0), query = ref('厨房烟气与房门应该怎样核对？')
+const mode = ref<'detail'|'new'|'search'>('detail'), page = ref(1), total = ref(0), query = ref('')
 const result = ref<KnowledgeResult | null>(null), error = ref(''), notice = ref(''), busy = ref(false), loading = ref(false)
 const semantic = ref(false), embeddingAvailable = ref(false), embeddingLocal=ref(false), allowEmbedding = ref(false), reviewed = ref(false)
 const versionId = ref(''), revisionOf = ref('')
@@ -200,7 +200,8 @@ async function act(action:string) {
   }catch(cause){error.value=cause instanceof Error?cause.message:'状态更新失败。'}finally{busy.value=false}
 }
 async function search() {
-  if(voiceBusy.value)return
+  if (busy.value || voiceBusy.value || query.value.trim().length < 2) return
+  mode.value='search'
   busy.value=true;error.value='';result.value=null;notice.value=''
   try { result.value=await api.post<KnowledgeResult>('/knowledge/search',{query:query.value,community_id:community.value||null,scenario:scenario.value,semantic:semantic.value}) }
   catch(cause){error.value=cause instanceof Error?cause.message:'检索失败。'}finally{busy.value=false}
@@ -224,6 +225,14 @@ async function remove() {
 }
 watch([community,scenario],()=>{page.value=1;result.value=null;canReturnToSearch.value=false;void load()})
 watch(page,()=>void load())
+watch(mode, async view => {
+  if (view==='detail') return
+  await nextTick()
+  const detail = workspace.value?.querySelector<HTMLElement>('.knowledge-center__detail')
+  if (detail && (detail.getBoundingClientRect().top>innerHeight*.45 || detail.getBoundingClientRect().top<0))
+    detail.scrollIntoView({block:'start'})
+  if (view==='search') detail?.querySelector<HTMLTextAreaElement>('textarea')?.focus({preventScroll:true})
+})
 watch(versionId,()=>{reviewed.value=false;allowEmbedding.value=false;confirmDelete.value=false})
 function replaySource(source:Observation){
   if(source.community_id&&source.scene_id)void router.push({name:'operations',params:{communityId:source.community_id},
@@ -247,7 +256,7 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(filterTimer);generation++;detail
 
 <template>
   <section ref="workspace" class="knowledge-center" aria-label="知识与预案">
-    <header class="knowledge-center__heading"><div><h1>知识与预案</h1><p>按主题查阅操作说明、社区预案和复盘经验。</p></div><div class="knowledge-center__actions"><button v-if="selected||mode!=='detail'" type="button" :disabled="busy" @click="home"><AppIcon name="book"/>Wiki 首页</button><button type="button" @click="mode='search';error='';notice=''" :disabled="busy"><AppIcon name="search"/>检索资料</button><button type="button" @click="create" :disabled="busy"><AppIcon name="plus"/>添加资料</button></div></header>
+    <header class="knowledge-center__heading"><div><h1>知识与预案</h1></div><div class="knowledge-center__actions"><button v-if="selected||mode!=='detail'" type="button" :disabled="busy" @click="home"><AppIcon name="book"/>Wiki 首页</button><button type="button" @click="mode='search';error='';notice=''" :disabled="busy"><AppIcon name="search"/>检索资料</button><button type="button" @click="create" :disabled="busy"><AppIcon name="plus"/>添加资料</button></div></header>
     <div class="knowledge-center__filters">
       <label>使用范围<select v-model="community" :disabled="busy||(mode==='new'&&!!revisionOf)"><option value="">通用与我的未关联资料</option><option v-for="item in communities" :key="item.id" :value="item.id">{{item.name}}</option></select></label>
       <label>适用案例<select v-model="scenario" :disabled="busy||(mode==='new'&&!!revisionOf)"><option v-for="(label,key) in scenarios" :key="key" :value="key">{{key==='all'?'全部案例':label}}</option></select></label>
@@ -256,7 +265,7 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(filterTimer);generation++;detail
     <div class="knowledge-center__grid">
       <aside class="knowledge-center__catalog" aria-label="资料目录"><h2>资料目录</h2>
         <div class="wiki-filters">
-          <input v-model="titleFilter" aria-label="按标题筛选" type="search" placeholder="按标题筛选全部页面" maxlength="200" @input="filterCatalog"/>
+          <input v-model="titleFilter" aria-label="按标题筛选" type="search" placeholder="按标题筛选资料" maxlength="200" @input="filterCatalog"/>
           <select v-if="selected||mode!=='detail'" v-model="topic" aria-label="主题目录" @change="setTopic(topic)"><option value="">全部主题</option><option v-for="key in topicNames" :key="key" :value="key">{{key}} · {{topics[key]??0}}</option></select>
         </div><p v-if="loading" role="status">正在读取资料…</p><p v-else-if="!documents.length">当前范围没有资料，可添加社区预案或切换范围。</p>
         <div class="knowledge-center__list"><button v-for="item in documents" :key="item.id" :aria-pressed="selected?.id===item.id&&mode==='detail'" :disabled="busy||(mode==='new'&&(!!form.file_base64||!item.versions.some(v=>v.effective_status==='published')))" @click="choose(item)"><span>{{item.builtin?item.topic:categories[item.category]}} · {{scenarios[item.scenario]}}</span><strong>{{item.title}}</strong><small>{{item.builtin?'内置只读':versionLabel(item.versions[0])}} · V{{item.versions[0]?.number}}</small></button></div>
@@ -264,7 +273,7 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(filterTimer);generation++;detail
       </aside>
       <div class="knowledge-center__detail">
         <button v-if="mode==='detail'&&canReturnToSearch&&result" type="button" @click="backToSearch"><AppIcon name="back" :size="18"/>返回检索结果 · {{result.hits.length}} 条</button>
-        <template v-if="mode==='search'"><h2>查找适用依据</h2><SpeechInput :api-base-url="apiBaseUrl" :access-token="accessToken" tone="light" destination="检索框" :disabled="busy" @activity="value=>voiceBusy=value" @transcript="text=>query=text.slice(0,2000)"/><form @submit.prevent="search"><label>问题或关键词<textarea v-model="query" maxlength="2000" rows="3" required placeholder="例如：厨房房门何时能关闭？重点居民怎样安排护送？"/></label><label v-if="embeddingAvailable" class="knowledge-center__check"><input v-model="semantic" type="checkbox"/>{{embeddingLocal?'启用本地中文语义检索，使用 RRF 融合 BM25 与向量结果，问题留在本机':'授权将本次检索问题发送给配置的 Embedding 服务'}}</label><button :disabled="busy||voiceBusy||query.trim().length<2" type="submit">{{busy?'检索中…':'检索发布资料'}}</button></form><KnowledgeEvidence v-if="result" :result="result" @open="source=>open(source.documentId,source.versionId,source.chunkId)"/><p v-if="!result">只检索当前权限范围内已发布且适用的版本。现场人数、道路和任务进度以导演台服务端状态为准。</p></template>
+        <template v-if="mode==='search'"><h2>查找适用依据</h2><SpeechInput :api-base-url="apiBaseUrl" :access-token="accessToken" tone="light" destination="检索框" :disabled="busy" @activity="value=>voiceBusy=value" @transcript="text=>query=text.slice(0,2000)"/><form @submit.prevent="search"><label>问题或关键词<textarea v-model="query" maxlength="2000" rows="3" required placeholder="例如：厨房房门何时能关闭？重点居民怎样安排护送？"/></label><label v-if="embeddingAvailable" class="knowledge-center__check"><input v-model="semantic" type="checkbox"/>{{embeddingLocal?'启用本地中文语义检索':'授权将本次检索问题发送给配置的 Embedding 服务'}}</label><button :disabled="busy||voiceBusy||query.trim().length<2" type="submit">{{busy?'检索中…':'检索发布资料'}}</button></form><KnowledgeEvidence v-if="result" :result="result" @open="source=>open(source.documentId,source.versionId,source.chunkId)"/><p v-if="!result">仅检索适用于当前案例的已发布资料。</p></template>
         <template v-else-if="mode==='new'"><h2>{{revisionOf?'保存新版本':'添加专属资料'}}</h2><form @submit.prevent="save">
           <label>资料名称<input v-model="form.title" minlength="2" maxlength="200" required :disabled="!!revisionOf"/></label>
           <div class="knowledge-center__fields"><label>资料类别<select v-model="form.category" :disabled="!!revisionOf"><option value="community_plan">社区预案</option><option value="equipment">设备说明</option><option value="experience">复盘经验</option><option value="reference">参考资料</option></select></label><label>来源机构或编写人<input v-model="form.publisher" maxlength="200" :disabled="!!revisionOf"/></label></div>
@@ -294,13 +303,21 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(filterTimer);generation++;detail
         <div v-else class="wiki-home">
           <h2>按主题浏览</h2>
           <KnowledgeTopicMenu :topics="topics" :names="topicNames" :icons="icons" :selected="topic" @select="browseTopic"/>
-          <p v-if="topic">目录已筛选至“{{topic}}”。选择一篇资料查看正文或跳转关联页面。</p>
-          <div v-if="indexStatus" class="wiki-index">
-            <h3>内置知识索引</h3>
-            <p>{{indexStatus.builtin_count}} 篇已发布 · {{indexStatus.indexed_chunks}} 个语义片段 · {{indexStatus.semantic_chunks}} 个已建向量索引</p>
-            <small>按页和主题切片。BM25 从倒排索引查找关键词，启用语义检索后用 RRF 合并两路排名。</small>
-          </div>
-          <button type="button" @click="mode='search'"><AppIcon name="search"/>开始检索</button>
+          <p v-if="topic">已筛选「{{topic}}」 · {{total}} 篇资料</p>
+          <form class="wiki-quick-search" @submit.prevent="search">
+            <label>问题或关键词
+              <input v-model="query" type="search" minlength="2" maxlength="2000" placeholder="例如，如何核对接应进度？" required/>
+            </label>
+            <button type="submit" :disabled="busy || voiceBusy || query.trim().length<2"><AppIcon name="search"/>开始检索</button>
+            <label v-if="embeddingAvailable" class="knowledge-center__check">
+              <input v-model="semantic" type="checkbox"/>{{embeddingLocal?'启用本地中文语义检索':'授权将本次检索问题发送给配置的 Embedding 服务'}}
+            </label>
+          </form>
+          <details v-if="indexStatus" class="wiki-index">
+            <summary>内置资料 · {{indexStatus.builtin_count}} 篇已发布</summary>
+            <p>{{indexStatus.indexed_chunks}} 个语义片段 · {{indexStatus.semantic_chunks}} 个已建向量索引</p>
+            <small>关键词使用 BM25 检索，开启语义检索后通过 RRF 合并两路排名。</small>
+          </details>
         </div>
       </div>
     </div>

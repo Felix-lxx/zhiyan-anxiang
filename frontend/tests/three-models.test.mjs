@@ -1622,3 +1622,146 @@ test('inspection lighting keeps day and night distinct and hides signs before th
   const bounds=new THREE.Box3().setFromObject(plane,true).getSize(new THREE.Vector3())
   assert.ok(bounds.x<2.301&&bounds.z<=5.21&&bounds.y<.001)
 })
+
+test('walking across a current flame is never interpolated, even on a repeated snapshot',async()=>{
+  const {crossesFlame}=await load('actorMotion')
+  const motion=new ActorMotion(), actor=new THREE.Group()
+  const point=(x,z,y=0)=>new THREE.Vector3(x,y,z)
+  const limits=[{position:point(0,0),radius:1.2}]
+  const a=point(-2,0), b=point(2,0), path=[a,point(-1.5,1.5),point(1.5,1.5),b]
+  assert.equal(crossesFlame([a,b],limits),true)
+  assert.equal(crossesFlame([point(0,0),b],limits),false,'Actors engulfed by a new fire may exit')
+  assert.equal(crossesFlame([point(-2,0,3.2),point(2,0,3.2)],limits),false,'An upstairs walk stays clear')
+  assert.equal(crossesFlame([point(-2,0,-1),point(2,0,.8)],limits),true)
+  assert.equal(crossesFlame(path,limits),false)
+  motion.accept(actor,a,[a,b],0,true,0)
+  motion.accept(actor,b,[b],1,true,1000,[a,b])
+  assert.ok(actor.position.equals(a))
+  motion.accept(actor,b,[b],1,true,1100,[a,b],[],limits)
+  assert.ok(actor.position.equals(b))
+  assert.equal(motion.step(actor,.5,true),0)
+  motion.clear()
+  motion.accept(actor,a,path,0,true,0)
+  motion.accept(actor,b,[b],1,true,1000,path,[],limits)
+  for(let i=0;i<60;i++){
+    motion.step(actor,1/60,true)
+    assert.ok(actor.position.length()>=1.2)
+  }
+  assert.ok(actor.position.distanceTo(b)<1e-6)
+})
+
+test('signs leave room for burning objects and entrances in compact and full views',async()=>{
+  const {placeSceneLabels}=await load('sceneLabels')
+  const camera=new THREE.PerspectiveCamera(44,1.8,.05,400)
+  camera.position.set(0,0,40)
+  camera.lookAt(0,0,0)
+  const signs=[0,1,2].map(priority=>{
+    const sprite=new THREE.Sprite()
+    Object.assign(sprite.userData,{labelPriority:priority,aspect:2.5})
+    return sprite
+  })
+  const viewport=new THREE.Vector2(900,500)
+  for(const compact of [false,true]){
+    const flame=new THREE.Vector3()
+    placeSceneLabels(camera,viewport,signs,[flame],compact)
+    const visible=signs.filter(s=>s.visible)
+    assert.ok(visible.length>=1 && visible[0].userData.labelPriority===2)
+    const h=compact?22:26
+    const offsets=visible.map(s=>(s.center.y-.5)*h)
+    for(const offset of offsets)assert.ok(Math.abs(offset)>h)
+    for(let i=1;i<offsets.length;i++)assert.ok(Math.abs(offsets[i]-offsets[i-1])>=h+3)
+    placeSceneLabels(camera,viewport,signs,[],compact)
+    assert.equal(signs.filter(s=>s.visible).length,3)
+    assert.equal(signs[0].center.y,.5)
+    assert.ok(Math.abs(signs[0].scale.y*camera.projectionMatrix.elements[5]*viewport.y/(2*40)-h)<1e-6)
+  }
+  camera.position.set(0,0,-5)
+  placeSceneLabels(camera,viewport,signs,[],false)
+  assert.ok(!signs.some(s=>s.visible))
+})
+
+test('the mounted nozzle follows the ballistic tangent in world space on a turned truck',async()=>{
+  const {flightTime,jetDirection,jetPosition,WaterJet}=await load('waterJet')
+  const {createWaterMonitor}=await load('firetruckEquipment')
+  const monitor=createWaterMonitor(), truck=new THREE.Group()
+  truck.rotation.y=-1.15
+  truck.position.set(-4,2.4,3)
+  truck.add(monitor.group)
+  const jet=new WaterJet(new THREE.Group())
+  const geometry=jet.core.geometry, positions=geometry.getAttribute('position')
+  const vector=()=>new THREE.Vector3()
+  for(const target of [new THREE.Vector3(11,.14,6),new THREE.Vector3(-8,6,-6),new THREE.Vector3(-4,9,3)]) {
+    monitor.aim(target)
+    const start=monitor.muzzle.getWorldPosition(vector()), flight=flightTime(start,target)
+    const axis=new THREE.Vector3(0,1,0).applyQuaternion(monitor.muzzle.getWorldQuaternion(new THREE.Quaternion()))
+    assert.ok(axis.dot(jetDirection(vector(),start,target,0,flight))>.99999)
+    assert.ok(jetPosition(vector(),start,target,0,flight).equals(start))
+    assert.ok(jetPosition(vector(),start,target,1,flight).distanceTo(target)<1e-9)
+    const mid=jetPosition(vector(),start,target,.5,flight)
+    assert.ok(mid.y>(start.y+target.y)/2)
+    jet.pose(start,target,15.1)
+    assert.equal(jet.core.geometry,geometry)
+    assert.ok(positions.array.every(Number.isFinite))
+    const version=positions.version
+    jet.pose(start,target,15.1)
+    assert.equal(positions.version,version,'paused snapshots never rebuild the stream')
+  }
+})
+
+test('a moving target reuses the stream while selecting another hazard releases the old geometry',()=>{
+  const muzzle=new THREE.Vector3(0,2,0), impact=new THREE.Vector3(13,.2,2)
+  const service={action_id:'start-1',action:'spray',remaining_seconds:42,hazard_id:'tree',
+    target:{x:63,y:52},water_source:{x:50,y:53}}
+  const vehicle={id:'firetruck',x:50,y:50,state:'arrived',service}
+  const visuals=new RescueVisuals(()=>{},()=>({muzzle,pump:new THREE.Vector3(0,.8,0)}),
+    ({hazard_id})=>hazard_id==='tree'?impact.clone():new THREE.Vector3(8,.1,-4))
+  const stream=()=>visuals.layer.getObjectByName('water-pressure-core')
+  visuals.update([vehicle],[],3,false)
+  const core=stream(), buffers=core.geometry.getAttribute('position')
+  const first=buffers.array.slice()
+  impact.x+=.7
+  muzzle.z+=.2
+  visuals.update([vehicle],[],4,false)
+  assert.equal(stream(),core)
+  assert.notDeepEqual(first,buffers.array)
+  let disposed=false
+  core.geometry.addEventListener('dispose',()=>{disposed=true})
+  vehicle.service={...service,action_id:'start-2',hazard_id:'shed'}
+  visuals.update([vehicle],[],6,false)
+  assert.equal(disposed,true)
+  assert.notEqual(stream(),core)
+  vehicle.service.remaining_seconds=0
+  visuals.update([vehicle],[],48,false)
+  assert.equal(stream(),undefined)
+  visuals.dispose()
+})
+
+test('spray focus keeps the whole stream, impact and truck in frame without placing the eye behind a building',async()=>{
+  const {sprayCamera}=await load('responseCamera')
+  const {flightTime,jetPosition}=await load('waterJet')
+  const root=new THREE.Group()
+  root.rotation.y=.85
+  const muzzle=new THREE.Vector3(0,2.7,0)
+  const wall=new THREE.Box3(new THREE.Vector3(-30,0,-8),new THREE.Vector3(35,24,-3))
+  for(const impact of [new THREE.Vector3(24,.18,0),new THREE.Vector3(0,3.7,0),new THREE.Vector3(4,1,5)]){
+    for(const aspect of [.72,1.45,2.1]) {
+      const frame=sprayCamera(root,muzzle,impact,aspect,[wall])
+      const view=new THREE.PerspectiveCamera(frame.fov,aspect,.1,400)
+      view.position.copy(frame.position)
+      view.lookAt(frame.target)
+      view.updateMatrixWorld(true)
+      assert.ok(!wall.containsPoint(view.position))
+      const samples=[root.localToWorld(new THREE.Vector3(1.2,0,3.1)),root.localToWorld(new THREE.Vector3(-1.2,2,-3.1))]
+      for(let k=0;k<=30;k++)samples.push(jetPosition(new THREE.Vector3(),muzzle,impact,k/30,flightTime(muzzle,impact)))
+      for(const p of samples){
+        const ndc=p.clone().project(view)
+        assert.ok(ndc.z<1 && ndc.z>-1 && Math.abs(ndc.x)<.9 && Math.abs(ndc.y)<.75)
+        const ray=new THREE.Ray(frame.position,p.clone().sub(frame.position).normalize())
+        const hit=ray.intersectBox(wall,new THREE.Vector3())
+        assert.ok(!hit||hit.distanceTo(frame.position)>=p.distanceTo(frame.position))
+      }
+    }
+  }
+  assert.deepEqual(root.position.toArray(),[0,0,0])
+  assert.deepEqual(muzzle.toArray(),[0,2.7,0])
+})

@@ -49,7 +49,17 @@ def archive_drill(session, drill, data, owner, *, backfill=False):
         'exposed':[p['id'] for p in people if p.get('smoke_exposure', 0)>EXPOSURE_THRESHOLD],
         'tasks':[t['id'] for t in tasks if t['status']!='completed'],
     }
+    survey = sim.get('patrol') or {}
+    survey_only = bool(survey and survey.get('state') != 'ignited' and not sim['fire']['intensity']
+                       and not any(e.event_type in {'robot.alarm_confirmed', 'fire.ignited'} for e in events))
+    if survey_only:
+        unresolved['unarrived'] = []
+        unresolved['uncounted'] = []
+    completion = (data.get('journey') or {}).get('completion')
+    blockers = list(completion['blockers']) if completion is not None else None
     findings = []
+    if survey_only:
+        findings.append('巡检未触发疏散，本场按隐患发现和核验记录复盘。')
     if unresolved['unarrived']: findings.append(f"结束时 {len(unresolved['unarrived'])} 人尚未到达集合点。")
     if unresolved['uncounted']: findings.append(f"已到场人员中 {len(unresolved['uncounted'])} 人尚未完成清点。")
     if unresolved['exposed']: findings.append(f"{len(unresolved['exposed'])} 人累计烟气暴露超过本模型阈值。")
@@ -59,7 +69,8 @@ def archive_drill(session, drill, data, owner, *, backfill=False):
         'task.accepted','task.arrived','task.action_reported','task.completed','task.overdue','road.reopened','road.blocked',
         'inject.channel_blocked','inject.hydrant_failure','inject.resident_missing','vehicle.action_started',
         'vehicle.action_stopped','vehicle.dispatched','vehicle.arrived','robot.alarm_confirmed',
-        'robot.broadcast_completed','drill.ended'}][-24:]
+        'robot.broadcast_completed','participant.acknowledge','participant.resident_counted',
+        'hazard.detected','map.incident','fire.ignited','drill.ended'}][-24:]
     evidence = [{'id':e.id, 'sequence':e.sequence, 'at_seconds':e.elapsed_seconds,
                  'kind':e.event_type, 'message':e.message[:240]} for e in important]
     basis = {'kind':'simulation_archive', 'archive_id':archive_id, 'drill_id':drill.id,
@@ -94,9 +105,9 @@ def archive_drill(session, drill, data, owner, *, backfill=False):
         metrics['household_visits'] = len(visits)
         unresolved['household_visits_active'] = sum(v['state']!='completed' for v in visits)
         findings.append(f"分户通知：{notification['confirmed']}/{notification['total']} 户有收到回执；广播覆盖不等于住户确认。")
-    basis['result_kind'] = 'incomplete' if any(unresolved.values()) else 'verified'
+    basis['result_kind'] = 'incomplete' if any(unresolved.values()) or blockers else 'verified'
     basis['model_manifest'] = deepcopy(world.get('model_manifest'))
-    if not any(unresolved.values()) and metrics['fire_intensity'] <= 0:
+    if not survey_only and not blockers and not any(unresolved.values()) and metrics['fire_intensity'] <= 0:
         findings.append('本场人员到达、集合清点、责任任务及适用的分户回执均已核验。')
     elif unresolved.get('household_visits_active'):
         findings.append(f"结束时仍有 {unresolved['household_visits_active']} 项到户核查未结束。")
@@ -106,6 +117,7 @@ def archive_drill(session, drill, data, owner, *, backfill=False):
         'origin':'historical_reconstruction' if backfill else 'end_transaction',
         'model_manifest':deepcopy(world.get('model_manifest')),
         'score':deepcopy(data['score']), 'metrics':metrics, 'unresolved':unresolved, 'findings':findings,
+        'completion_blockers':blockers, 'survey_only':survey_only,
         'community':deepcopy(sim.get('community')),
         'events':evidence, 'event_count':len(events), 'conversation_count_at_end':conversation_count,
         'experience_basis':basis, 'final_state':final_state}

@@ -1,27 +1,43 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import AppIcon from './AppIcon.vue'
+import type { SurveyProjection } from '../domain/patrol'
+import { navigation, surveyBeforeIgnition } from '../domain/trainingStatus'
 import type { TrainingAction, TrainingJourney } from '../domain/training'
 
 const props=defineProps<{
-  journey:TrainingJourney;status:string;arrived:number;counted:number;population:number;pendingTasks:number;busy:boolean
+  overviewOpen?:boolean;patrol?:SurveyProjection;journey:TrainingJourney;status:string;arrived:number;counted:number;population:number;pendingTasks:number;busy:boolean
 }>()
 const emit=defineEmits<{overview:[];action:[value:TrainingAction];replay:[]}>()
-const primary=computed<TrainingAction|undefined>(()=>props.status==='paused'
-  ? {id:'resume',kind:'resume',label:'继续训练',detail:'恢复人员移动和处置计时',target_id:null,severity:'normal'}
-  : props.journey.actions[0])
-const phaseLabels={prepare:'训练简报',detect:'确认火情',respond:'组织处置',verify:'核验清点',review:'结果复盘'}
+const surveyOnly = computed(()=>surveyBeforeIgnition(props.patrol))
+const primary=computed<TrainingAction|undefined>(() => {
+  if (props.status==='paused') return props.overviewOpen ? undefined : navigation('resume','继续演练')
+  if (props.overviewOpen) {
+    if (props.status==='ready') return navigation('missions','查看任务清单')
+    if (surveyOnly.value) return navigation('patrol','巡检进度')
+    if (props.arrived>props.counted && props.journey.actions[0]?.kind!=='rollcall') return navigation('rollcall','核对到场人员')
+    if (!props.journey.completion.ready && props.journey.waiting.length) return navigation('execution','查看执行进度')
+    return undefined
+  }
+  return props.journey.actions[0]
+})
+const phaseLabels={prepare:'演练准备',detect:'现场确认',respond:'组织处置',verify:'核验清点',review:'结果复盘'}
+const detail=computed(()=>{
+  if (props.status==='ready') return props.population+' 名居民 · '+props.journey.briefing.priority_people.length+' 名重点人员 · '+props.pendingTasks+' 项任务'
+  if (props.patrol && surveyOnly.value) return '已巡检 '+Math.round(props.patrol.covered_m2)+' ㎡ · '+props.pendingTasks+' 项待核查'
+  const people = props.population ? '到场 '+props.arrived+'/'+props.population+' 人 · 已清点 '+props.counted+' 人' : '本场无居民'
+  return people+' · 待处置 '+props.pendingTasks+' 项'
+})
 </script>
 <template>
   <section class="director-progress" aria-label="当前训练进展">
     <button type="button" class="director-progress__overview" aria-label="查看当前任务详情" @click="emit('overview')">
-      <span>{{phaseLabels[journey.phase]}} · {{status==='paused'?'时钟已暂停':status==='ended'?'结果已冻结':'当前阶段'}}</span>
-      <strong>{{journey.title}}</strong>
-      <small>到场 {{arrived}}/{{population}} 人 · 已清点 {{counted}} 人 · 待处置 {{pendingTasks}} 项</small>
+      <strong><span>{{phaseLabels[journey.phase]}}</span>{{status==='ready' ? journey.briefing.case_title : journey.title}}</strong>
+      <small>{{detail}}</small>
     </button>
     <div class="director-progress__actions">
       <button v-if="primary" type="button" class="director-progress__primary" :disabled="busy" :title="primary.detail" @click="emit('action',primary)"><span>{{primary.label}}</span><AppIcon name="arrowRight" :size="18"/></button>
-      <button v-if="status!=='ended'" type="button" class="director-progress__replay" :disabled="busy" aria-label="进入回放与复盘" @click="emit('replay')"><AppIcon name="history" :size="18"/><span>回放</span></button>
+      <button v-if="status!=='ended' && status!=='ready'" type="button" class="director-progress__replay" :disabled="busy" aria-label="进入回放与复盘" @click="emit('replay')"><AppIcon name="history" :size="18"/><span>回放</span></button>
     </div>
   </section>
 </template>
@@ -30,6 +46,7 @@ const phaseLabels={prepare:'训练简报',detect:'确认火情',respond:'组织�
 .director-progress button { font:inherit; min-height:44px; border:1px solid #4a7162; border-radius:6px; color:#e9f3ed; cursor:pointer; }
 .director-progress button.director-progress__overview { min-width:0; display:grid; gap:3px; padding:0; background:none; border:0; text-align:left; }
 .director-progress__overview span,.director-progress__overview small { font-size:14px; line-height:1.5; color:#b9d6c9; }
+.director-progress__overview strong span {display:inline-block;margin-right:12px;padding-right:12px;border-right:1px solid #54766b;font-weight:500;line-height:1.05}
 .director-progress__overview strong { display:block; font-size:16px; line-height:1.5; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .director-progress__actions { display:flex; gap:8px; align-items:center; }
 .director-progress__actions button { display:flex; align-items:center; justify-content:center; gap:8px; padding:10px 14px; }

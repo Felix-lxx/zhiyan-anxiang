@@ -104,6 +104,16 @@ def observed_patrol_world(world, patrol, events, elapsed, *, designer=False):
     return world
 
 
+def incident_task(event):
+    """Use the same independent deadline in the live view and the event log."""
+    data = event.payload
+    return dict(id=data['task_id'], kind='manual', trigger='map_incident',
+                triggered_at=event.elapsed_seconds, title=TASKS[data['kind']]+' · '+data['location'],
+                target=data['location'], target_object_id=data['object_id'], responsible_role='物业/网格员',
+                target_position={'x': data['x'], 'y': data['y']}, duration_seconds=3, deadline_seconds=300,
+                steps=['接收现场处置任务', '到位并核对影响范围', '记录处置结果，提交核验'])
+
+
 def project_history(world, events, elapsed):
     """Materialize the relevant prefix into a disposable copy of the frozen world."""
     relevant = [e for e in events if e.elapsed_seconds <= elapsed and e.event_type in
@@ -119,11 +129,7 @@ def project_history(world, events, elapsed):
                        points=data.get('points'))
         elif e.event_type == 'map.incident':
             incidents.append({**data, 'resolved': data['task_id'] in done})
-            world['tasks'].append(dict(id=data['task_id'], kind='manual', trigger='map_incident',
-                triggered_at=e.elapsed_seconds, title=TASKS[data['kind']]+' · '+data['location'],
-                target=data['location'], target_object_id=data['object_id'], responsible_role='物业/网格员',
-                target_position={'x': data['x'], 'y': data['y']}, duration_seconds=3, deadline_seconds=300,
-                steps=['接收现场处置任务', '到位并核对影响范围', '记录处置结果，提交核验']))
+            world['tasks'].append(incident_task(e))
     world['map_incidents'] = incidents
     if world.get('ignition_mode') in {'map', 'patrol_timeout'}:
         first = next((e for e in sorted(relevant, key=lambda ev:(ev.elapsed_seconds, ev.sequence))

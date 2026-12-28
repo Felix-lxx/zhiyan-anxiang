@@ -69,7 +69,7 @@ try {
   })
   await page.getByRole('button',{name:/进入演练/}).click()
   await page.locator('.operations-center').waitFor()
-  await button('开始推演').click()
+  await page.locator('.director-topbar').getByRole('button',{name:'开始演练',exact:true}).click()
   await page.waitForFunction(()=>document.body.innerText.includes('暂停'))
   if (!process.env.QA_NO_WEBGL) {
     await page.locator('.twin-stage__viewport canvas').first().waitFor()

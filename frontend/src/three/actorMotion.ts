@@ -2,13 +2,39 @@ import * as THREE from 'three'
 
 export interface MotionBarrier { position:THREE.Vector3; normal:THREE.Vector3; width:number; radius:number }
 
+export interface WalkingLimit { position:THREE.Vector3; radius:number }
+
+/** A snapshot can arrive after a route change or a new ignition. Do not
+ * interpolate the older segment through an active flame. Only the simulator
+ * determines where actors can stand or where they will walk next. */
+export function crossesFlame(points:THREE.Vector3[], limits:WalkingLimit[]) {
+  for (const {position, radius} of limits) for (let i=1; i<points.length; i++) {
+    const a=points[i-1]!, b=points[i]!
+    const x=a.x-position.x, z=a.z-position.z
+    const dx=b.x-a.x, dz=b.z-a.z, dy=b.y-a.y
+    let lo=0, hi=1
+    // Clip a stair segment to the height occupied by this walker.
+    if (Math.abs(dy)>1e-9) {
+      const bottom=(position.y-1.85-a.y)/dy, top=(position.y+.25-a.y)/dy
+      lo=Math.max(0,Math.min(bottom,top))
+      hi=Math.min(1,Math.max(bottom,top))
+      if (hi<lo) continue
+    } else if (position.y<a.y-.25 || position.y>a.y+1.85) continue
+    const dot=x*dx+z*dz
+    if (lo===0 && dot>=-1e-10) continue // Moving directly away, even if just engulfed.
+    const t=THREE.MathUtils.clamp(-dot/Math.max(1e-12,dx*dx+dz*dz),lo,hi)
+    if ((x+dx*t)**2+(z+dz*t)**2 < radius**2) return true
+  }
+  return false
+}
+
 /** Presentation only. Never extrapolates beyond a server-confirmed position. */
 export class ActorMotion {
   private tracks = new Map<THREE.Object3D, { target: THREE.Vector3; route: THREE.Vector3[]; path: THREE.Vector3[]; cursor: number; speed: number; stamp: number; received: number }>()
   constructor(private readonly alignToPath=false) {}
 
   /** True when position reconciles immediately and the caller must also restore its authoritative heading. */
-  accept(object: THREE.Object3D, target: THREE.Vector3, route: THREE.Vector3[], stamp: number, animate: boolean, now = performance.now(), trace: THREE.Vector3[] = [], barriers: MotionBarrier[] = []): boolean {
+  accept(object: THREE.Object3D, target: THREE.Vector3, route: THREE.Vector3[], stamp: number, animate: boolean, now = performance.now(), trace: THREE.Vector3[] = [], barriers: MotionBarrier[] = [], flames: WalkingLimit[] = []): boolean {
     const incomingRoute = route
     let nearest = Infinity, segmentIndex = -1
     for (let i = 1; i < route.length; i++) {
@@ -28,7 +54,8 @@ export class ActorMotion {
     }
     // Selection changes and unrelated snapshots must not restart interpolation.
     if (previous.target.distanceToSquared(target) < .000001) {
-      const reconciled=this.crossesClosedDoor([object.position,...previous.path.slice(previous.cursor)],barriers)
+      const pending=[object.position,...previous.path.slice(previous.cursor)]
+      const reconciled=this.crossesClosedDoor(pending,barriers) || crossesFlame(pending,flames)
       if (reconciled) {
         object.position.copy(target); previous.path=[]; previous.cursor=0
       }
@@ -45,7 +72,8 @@ export class ActorMotion {
       ? this.pathOnNewRoute(object.position, target, trace) : null
     const path = traced ?? this.confirmedPath(object.position, target, source)
       ?? this.pathOnNewRoute(object.position, target, incomingRoute)
-    if (!path || this.crossesClosedDoor([object.position, ...path], barriers)) {
+    const points = path && [object.position, ...path]
+    if (!path || !points || this.crossesClosedDoor(points, barriers) || crossesFlame(points, flames)) {
       object.position.copy(target)
       this.tracks.set(object, { target: target.clone(), route, path: [], cursor: 0, speed: 0, stamp, received: now })
       return true

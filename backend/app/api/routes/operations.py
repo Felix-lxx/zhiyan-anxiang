@@ -151,11 +151,7 @@ def advance_engine(session: Session, drill: DrillSession) -> None:
                 append_event(session, drill, "robot.sensor_sample", agent.name, f"火点近场采样 {len(samples) + 1}：温度 {temperature}℃（规则仿真）", {"temperature": temperature, "x": live["x"], "y": live["y"]})
                 if len(samples) >= 2 and temperature >= 60 and all(e.payload.get("temperature", 0) >= 60 for e in samples[-2:]):
                     append_event(session, drill, "robot.alarm_confirmed", agent.name, "连续三次近场异常已确认，向指挥席上报并触发处置任务。", {"sample_count": len(samples) + 1, "x": live["x"], "y": live["y"]})
-    confirmation = next((e for e in events if e.event_type == "robot.alarm_confirmed"), None)
-    if confirmation:
-        for task in world["tasks"]:
-            if elapsed - confirmation.elapsed_seconds > task["deadline_seconds"] and not any(e.payload.get("task_id") == task["id"] and e.event_type in {"task.completed", "task.overdue"} for e in events):
-                append_event(session, drill, "task.overdue", "演练引擎", f"{task['title']}已超时；后续仍可补救，但不计按时完成得分。", {"task_id": task["id"], "consequence": "timeliness_credit_lost"})
+    record_overdue_tasks(session, drill, world, events, elapsed)
     configured = next((e for e in reversed(events) if e.event_type == "director.configured"), None)
     last = max((e.elapsed_seconds for e in events if e.event_type == "director.cue"), default=configured.elapsed_seconds if configured else 0)
     if configured and configured.payload.get("enabled") and elapsed - last >= 14:
@@ -435,6 +431,31 @@ def settle_map(session, drill, world, events, cut):
     return settle_schedule(runtime, session, drill, world, events, cut)
 
 
+def record_overdue_tasks(session, drill, world, events, elapsed):
+    """Settle each active deadline once, including alarms injected after the start."""
+    from app.services.map_director import incident_task
+    from app.services.task_workflow import task_start_times
+
+    # Some callers have a projected world that already includes incident tasks.
+    tasks_by_id = {task['id']: task for task in world.get('tasks', [])}
+    for event in events:
+        if event.event_type == 'map.incident':
+            tasks_by_id[event.payload['task_id']] = incident_task(event)
+    tasks = list(tasks_by_id.values())
+    starts = task_start_times(tasks, events)
+    settled = {e.payload.get('task_id') for e in events if e.event_type in {'task.completed', 'task.overdue'}}
+    for task in tasks:
+        start = starts[task['id']]
+        if start is None or task['id'] in settled:
+            continue
+        deadline = start + task['deadline_seconds']
+        if elapsed > deadline:
+            append_event(session, drill, 'task.overdue', '演练引擎',
+                         f"{task['title']}已超时，可补交核验，按时分不补计。",
+                         {'task_id': task['id'], 'deadline_at_seconds': deadline,
+                          'consequence': 'timeliness_credit_lost'}, logical_seconds=elapsed)
+
+
 def settle_patrol_at(session, drill, cut):
     """Record due patrol evidence without stopping the clock. Caller owns the drill lock."""
     world = frozen_world(session, drill)
@@ -452,6 +473,10 @@ def settle_clock(session, drill):
     session.refresh(drill, with_for_update=True)
     cut = effective_elapsed(drill)
     settle_patrol_at(session, drill, cut)
+    if world := frozen_world(session, drill):
+        history = list(session.scalars(select(DrillEvent).where(
+            DrillEvent.drill_session_id == drill.id).order_by(DrillEvent.sequence)))
+        record_overdue_tasks(session, drill, world, history, cut)
     drill.elapsed_seconds = cut
     drill.started_at = None
     # The scheduler may not have reached this instant. Settle against the
@@ -1030,6 +1055,7 @@ def snapshot(session: Session, drill: DrillSession) -> dict:
         "robot": live_robot,
         "tasks": visible_tasks,
         "journey": journey,
+        "retraining": next((e.payload.get('retraining') for e in all_events if e.event_type == 'drill.created'), None),
         "engine_version": world.get("schema_version", 2) if world else 1,
         "branch": next((e.payload for e in all_events if e.event_type == "drill.branched"), None),
         "director_enabled": next((e.payload.get("enabled", False) for e in reversed(all_events) if e.event_type == "director.configured"), False),
@@ -1063,11 +1089,29 @@ def create_drill(scene_id: str, payload: DrillCreate, identity: AuthenticatedIde
     if not validation['passed']:
         raise HTTPException(422, '场景配置已失效，请返回场景准备修复：' + '；'.join(validation['issues']))
     version = scene.versions[-1]
+    retraining = None
+    if payload.retrain_from_id:
+        baseline = require_drill(session, payload.retrain_from_id, identity.username)
+        if baseline.scene_id != scene.id or baseline.status != 'ended':
+            raise HTTPException(422, '复训需要选择本场景已结束的演练。')
+        score = session.scalar(select(DrillScore).where(DrillScore.drill_session_id == baseline.id))
+        if not score:
+            raise HTTPException(409, '原场次还没有评分，请先核对复盘记录。')
+        losses = [row for row in score.details if row.get('applicable') is not False
+                  and row.get('max_score') is not None and row['score'] < row['max_score']]
+        retraining = {'drill_id': baseline.id, 'score': score.total_score}
+        if losses:
+            row = max(losses, key=lambda item: item['max_score'] - item['score'])
+            retraining['focus'] = {key: row[key] for key in ('name', 'score', 'max_score')}
     drill = DrillSession(scene_id=scene.id, scene_version_id=version.id, name=payload.name, time_scale=payload.time_scale, participants=PARTICIPANTS, status="ready")
     session.add(drill); session.flush()
     world = capture_world(session, version, {'training_mode': payload.training_mode, 'initial_time_scale': payload.time_scale})
     session.add(RobotAgent(drill_session_id=drill.id, x=world["robot_origin"]["x"], y=world["robot_origin"]["y"], route=[]))
-    append_event(session, drill, "drill.created", "系统", "场次已创建，地图、人口与任务已冻结。", {"world": world})
+    # The comparison link belongs to the round, outside the simulated initial conditions.
+    creation = {"world": world}
+    if retraining:
+        creation['retraining'] = retraining
+    append_event(session, drill, "drill.created", "系统", "场次已创建，地图、人口与任务已冻结。", creation)
     commit_changes(session)
     return snapshot(session, drill)
 
@@ -1149,8 +1193,11 @@ def change_state(drill_id: str, payload: DrillAction, identity: AuthenticatedIde
         session.flush()
         score_drill(session, drill)
         session.flush()
-        from app.services.training_archive import archive_drill
-        archive_drill(session, drill, snapshot(session, drill), identity.username)
+        # A command transaction still needs to append its own end receipt.
+        # The direct state endpoint has no outer transaction to do that work.
+        if not session.info.get('drill_command_transaction'):
+            from app.services.training_archive import archive_drill
+            archive_drill(session, drill, snapshot(session, drill), identity.username)
     commit_changes(session)
     return snapshot(session, drill)
 
@@ -1962,6 +2009,12 @@ def comparison_findings(baseline: dict, candidate: dict) -> tuple[list[str], lis
             improvements.append(f"{label}{'增加' if higher_is_better else '减少'} {abs(delta)} 人")
         elif delta:
             regressions.append(f"{label}{'减少' if higher_is_better else '增加'} {abs(delta)} 人")
+    for key, label, unit, higher in [('timely', '按时核验', '项', True), ('fire_intensity', '结束时火势指数', '', False)]:
+        before, after = baseline.get('ending', {}).get(key), candidate.get('ending', {}).get(key)
+        if before is None or after is None or before == after:
+            continue
+        bucket = improvements if (after > before) == higher else regressions
+        bucket.append(f"{label}{'增加' if after > before else '减少'} {abs(after-before):g} {unit}".strip())
     return improvements, regressions
 
 
@@ -1983,6 +2036,13 @@ def compare_completed_drill_outcomes(
         .order_by(DrillSession.ended_at.desc())
         .limit(8)
     ))
+    # A replay opened from history can be older than the eight recent rows.
+    # Load only the explicitly selected records in addition to this bounded list.
+    selected = {key for key in (candidate_id, baseline_id) if key} - {drill.id for drill in drills}
+    if selected:
+        drills.extend(session.scalars(select(DrillSession).where(
+            DrillSession.id.in_(selected), DrillSession.scene_id == scene_id,
+            DrillSession.status == 'ended').order_by(DrillSession.ended_at.desc())))
     records = [completed_drill_index_record(session, drill) for drill in drills]
     if not baseline_id or not candidate_id:
         return {"runs": records, "comparison": None}
@@ -1993,22 +2053,34 @@ def compare_completed_drill_outcomes(
         raise HTTPException(status_code=404, detail="所选训练不存在、尚未结束，或不属于当前场景。")
     baseline = completed_drill_record(session, indexed_drills[baseline_id])
     candidate = completed_drill_record(session, indexed_drills[candidate_id])
-    from app.services.outcome_comparison import comparison_basis, assess_comparability
-    comparability = assess_comparability(comparison_basis(session, indexed_drills[baseline_id]),
-                                        comparison_basis(session, indexed_drills[candidate_id]))
-    improvements, regressions = comparison_findings(baseline, candidate)
+    from app.services.outcome_comparison import comparison_basis, assess_comparability, qualify_comparison
+    before = comparison_basis(session, indexed_drills[baseline_id])
+    after = comparison_basis(session, indexed_drills[candidate_id])
+    for run, basis in ((baseline, before), (candidate, after)):
+        run['ending'] = basis['ending'] if basis else dict(
+            blockers=['缺少冻结记录'], survey_only=False, fire_intensity=None, timely=None)
+    comparability = qualify_comparison(assess_comparability(before, after), baseline, candidate)
     score_delta = candidate["score"] - baseline["score"]
-    if score_delta > 0 and not regressions:
-        verdict = "复演整体优于基线，关键安全指标未出现退步。"
-    elif score_delta > 0:
-        verdict = "复演总分提高，但仍有退步指标需要复盘。"
-    elif score_delta == 0 and not regressions:
-        verdict = "两次训练总分持平，处置结果没有出现明显退步。"
-    else:
-        verdict = "复演尚未形成稳定提升，建议回看退步指标对应的事件证据。"
+    improvements, regressions = [], []
     if comparability['status'] != 'matched':
-        verdict = '两次训练条件尚未确认一致，暂不判定方案优劣。'
-        improvements, regressions = [], []
+        verdict = '初始条件未确认一致，暂不判定方案优劣。'
+    elif not comparability['can_rank']:
+        verdict = '结束条件未对齐，仅展示差值。提前结束不能计为效率提升。'
+    else:
+        improvements, regressions = comparison_findings(baseline, candidate)
+        if improvements and regressions:
+            verdict = '部分指标改善，仍有退步项需要复查。'
+        elif regressions:
+            verdict = '复演有退步项，请对照两轮的事件证据。'
+        elif improvements:
+            verdict = '复演有改善，所列指标未见退步。'
+        else:
+            verdict = '两轮记录的指标持平。'
+
+    def ending_delta(key: str):
+        a, b = baseline['ending'][key], candidate['ending'][key]
+        return None if a is None or b is None else round(b - a, 2)
+
     def metric_delta(key: str) -> int | None:
         before, after = baseline["summary"][key], candidate["summary"][key]
         return None if before is None or after is None else after - before
@@ -2023,6 +2095,9 @@ def compare_completed_drill_outcomes(
                 "score": score_delta,
                 "elapsed_seconds": candidate["elapsed_seconds"] - baseline["elapsed_seconds"],
                 "evacuated": metric_delta("evacuated"),
+                "counted": metric_delta("counted"),
+                "timely": ending_delta("timely"),
+                "fire_intensity": ending_delta("fire_intensity"),
                 "smoke_exposed": metric_delta("smoke_exposed"),
                 "missing": metric_delta("missing"),
                 "congested": metric_delta("congested"),

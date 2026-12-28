@@ -1,6 +1,6 @@
 """Deterministic building release waves shared by planning and execution."""
 from copy import deepcopy
-from app.services.water_resources import source_available
+from app.services.water_resources import source_available, spray_targets
 
 
 def staged_release(groups, population, resource_steps, spray_id, water_source_id=None, *, release_policy=None, routes=None):
@@ -104,4 +104,7 @@ def suppression_blocker(data, water_source_id=None):
         return '当前供水与已批准方案不一致，请重新比较并确认水源后放行。'
     if not environment.get('water_suppression'):
         return '供水或喷水作用尚未生效，暂停后续放行，请核对水源与处置回执。'
+    _, others = spray_targets(data['simulation'].get('fire', {}), vehicle['service'])
+    if others:
+        return f'另有 {others} 处火情未受喷水压制，暂停后续放行，请核对火点和撤离路线。'
     return None
