@@ -1,11 +1,36 @@
 @echo off
-setlocal
-cd /d "%~dp0"
-if exist "backend\.venv\Scripts\python.exe" (
-  "backend\.venv\Scripts\python.exe" -X utf8 scripts\start.py %*
-) else (
-  python -X utf8 scripts\start.py %*
-)
+setlocal EnableExtensions DisableDelayedExpansion
+pushd "%~dp0" || exit /b 1
+set "PYTHONUTF8=1"
+set "PYTHONUNBUFFERED=1"
+set "PYTHONNOUSERSITE=1"
+set "ZHIYAN_PY=backend\.venv\Scripts\python.exe"
+if not exist "%ZHIYAN_PY%" goto system_python
+"%ZHIYAN_PY%" -c "import sys;sys.exit(sys.version_info < (3,11))" >nul 2>&1
+if errorlevel 1 goto system_python
+"%ZHIYAN_PY%" -X utf8 -u "scripts\start.py" %*
+goto finished
+
+:system_python
+py -3 -c "import sys;sys.exit(sys.version_info < (3,11))" >nul 2>&1
+if errorlevel 1 goto path_python
+py -3 -X utf8 -u "scripts\start.py" %*
+goto finished
+
+:path_python
+python -c "import sys;sys.exit(sys.version_info < (3,11))" >nul 2>&1
+if errorlevel 1 goto missing_python
+python -X utf8 -u "scripts\start.py" %*
+goto finished
+
+:missing_python
+echo Python 3.11 or newer is required. Check the Python installation and PATH.
+set "status=1"
+goto done
+
+:finished
 set "status=%ERRORLEVEL%"
+:done
+popd
 if not "%status%"=="0" if "%~1"=="" pause
 exit /b %status%

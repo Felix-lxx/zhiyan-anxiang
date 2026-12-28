@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { SurveyProjection } from '../domain/patrol'
 import type { TrainingAction, TrainingJourney } from '../domain/training'
 import AppIcon from './AppIcon.vue'
 
-const props = defineProps<{ journey: TrainingJourney; status: string; busy: boolean }>()
+const props = defineProps<{ journey: TrainingJourney; patrol?: SurveyProjection; status: string; busy: boolean }>()
 const emit = defineEmits<{ action: [action: TrainingAction]; ask: [] }>()
 const phases = [
   { id: 'prepare', label: '简报' }, { id: 'detect', label: '确认' },
@@ -11,6 +12,15 @@ const phases = [
 ]
 const isReady = computed(() => props.status === 'ready')
 const isEnded = computed(() => props.status === 'ended')
+const patrolTip=computed(()=>{
+  const patrol=props.patrol
+  if(!patrol || props.journey.briefing.mode!=='teaching' || isEnded.value)return ''
+  if(isReady.value)return '点击「开始巡检」后车辆会自动出发。打开「巡检」可以查看走过的路线和探测范围。'
+  if(patrol.state==='surveying')return '先观察车辆自动采样，连续命中达到要求后，核查任务才会开放。无需手动派车。'
+  if(patrol.state==='detected')return '点「查看核查任务」。单人练习选「总控代办此任务」，回执到达后填写处置结果，再提交核验证据。'
+  if(patrol.state==='resolved')return '已收到核验证据。点击「结束巡检」后，可在复盘中对照发现和处置时刻。'
+  return ''
+})
 function navigate(kind: TrainingAction['kind'], label: string, target_id: string | null = null) {
   emit('action', { id: kind, kind, label, target_id, detail: '', severity: 'normal' })
 }
@@ -24,6 +34,7 @@ function navigate(kind: TrainingAction['kind'], label: string, target_id: string
     <section class="training-journey__current" aria-label="当前任务">
       <h3>{{ journey.title }}</h3>
       <p>{{ isReady ? journey.briefing.objective : journey.summary }}</p>
+      <p v-if="patrolTip" class="patrol-tip"><strong>操作提示</strong> {{patrolTip}}</p>
       <button class="training-journey__ask" type="button" :disabled="busy" @click="emit('ask')"><AppIcon name="brain" :size="18"/>询问当前任务与依据</button>
       <p v-if="journey.paused" class="training-journey__pause">时钟已暂停。可以查看对象和审阅方案；继续后人员移动与处置计时恢复。</p>
       <button v-if="journey.paused" :disabled="busy" type="button" @click="navigate('resume', '继续训练')"><AppIcon name="play" />继续训练</button>
@@ -101,4 +112,5 @@ function navigate(kind: TrainingAction['kind'], label: string, target_id: string
 .training-journey__completion ul,.training-journey__brief>ul:not([class]) { padding-left:22px; }
 .training-journey__links { display:flex; gap:8px; flex-wrap:wrap; margin-top:18px; }
 .training-journey button:focus-visible,.training-journey summary:focus-visible { outline:2px solid var(--text-primary); outline-offset:3px; }
+.training-journey__current .patrol-tip{padding:12px;border-left:3px solid #85c5ab;background:#214b40;color:#edf7ef;font-size:16px;line-height:1.65}
 </style>

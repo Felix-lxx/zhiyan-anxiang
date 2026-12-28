@@ -15,8 +15,16 @@ def resolve_focus(data, selection):
     elif kind == 'road':
         candidates, type_label = sim.get('road_network', {}).get('edges', []), '道路'
     elif kind == 'object':
+        indoor = sim.get('environment', {}).get('indoor') or {}
+        devices = {device['id']: device for device in indoor.get('devices', [])}
+        for layout in indoor.get('equipment_layouts', []):
+            valve = layout.get('gas_valve')
+            if valve and key and valve.get('id') == key and key in devices:
+                state = devices[key].get('state')
+                detail = {'closed': '已关闭，演练回执已核验', 'open': '打开，尚未核验关闭'}.get(state, '状态待核对')
+                return {'kind': kind, 'id': key, 'label': valve['label'], 'type': 'gas_valve', 'detail': detail}
         candidates = [*sim.get('world', {}).get('objects', []), *sim.get('vehicles', []),
-                      *(sim.get('environment', {}).get('indoor') or {}).get('doors', [])]
+                      *indoor.get('doors', [])]
         type_label = '场景对象'
     elif kind == 'robot':
         robot = data.get('robot')
@@ -32,7 +40,7 @@ def resolve_focus(data, selection):
     elif kind == 'replay':
         return {'kind': kind, 'label': f"历史时刻 {data['elapsed_seconds']}秒", 'type': '只读历史快照',
                 'detail': '依据指定时刻的快照，不引用后续现场结果'}
-    item = next((item for item in candidates if item.get('id') == key), None)
+    item = next((item for item in candidates if key and item.get('id') == key), None)
     if item is None:
         raise HTTPException(422, '关注对象不属于本时刻场景或已不可用，请重新选择对象。')
     return {'kind': kind, 'id': key, 'label': str(item.get('label') or item.get('name') or key)[:200],
@@ -52,6 +60,6 @@ def retrieval_terms(question, selection, data):
         return ['通道堵塞', '路线调整']
     if kind == 'robot':
         return ['机器人', '到位广播', '任务核验']
-    return {'fire_hydrant': ['消火栓', '水源', '供水'], 'charging_shed': ['充电棚', '断电'],
+    return {'gas_valve': ['厨房', '燃气阀', '任务核验'], 'fire_hydrant': ['消火栓', '水源', '供水'], 'charging_shed': ['充电棚', '断电'],
             'firetruck': ['消防车', '供水'], 'building': ['居民疏散', '房门'],
             'residential_door': ['房门', '控烟']}.get(object_type, [])

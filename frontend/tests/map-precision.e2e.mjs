@@ -46,6 +46,11 @@ try{
   await page.reload()
   await page.getByRole('button',{name:new RegExp('^'+name+'，')}).click()
   assert.equal(await page.locator('#object-x').inputValue(),'11.25')
+  const marker=page.getByRole('button',{name:new RegExp('^'+name+'，')})
+  await marker.press('ArrowRight')
+  await page.getByRole('button',{name:'撤销上次移动'}).click()
+  await page.getByText('已撤销移动，原坐标已恢复。').waitFor()
+  assert.deepEqual((await request(root+'/map-objects')).find(x=>x.id===object.id).geometry,{x:11.25,y:11.75})
   const node=(await request(root+'/road-network')).nodes[0]
   originalNode={x:node.x,y:node.y}
   nodePath=root+'/road-network/nodes/'+node.id

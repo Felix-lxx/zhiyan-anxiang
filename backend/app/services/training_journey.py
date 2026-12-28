@@ -29,6 +29,9 @@ def build_briefing(world: dict) -> dict:
         "completion_conditions": ["居民实际到达集合点", "到场居民逐人清点", "重点人员完成护送", "处置任务提交有效证据", "运行中指令完成或明确取消"],
         "measures": ["到达与清点人数", "重点人员护送结果", "累计烟气暴露", "处置与核验时刻"],
     }
+    if world.get('ignition_mode') == 'map':
+        briefing.update(objective='按现场事件评估通路，安排居民疏散和老人接应，完成处置与集合清点。',
+                        fire_location=source.get('name', '等待地图事件'))
     if world.get('ignition_mode') == 'patrol_timeout':
         briefing.update(objective='通过全区巡检发现室外隐患，确认后核验处置结果。超过时限则进入火灾处置。',
                         fire_location='等待巡检确认',
@@ -53,6 +56,17 @@ def project_journey(*, world: dict | None, status: str, elapsed: int,
     event_types = {e.event_type for e in events}
     alarm = "robot.alarm_confirmed" in event_types
     patrol = simulation.get('patrol')
+    if world.get('ignition_mode') == 'map' and not alarm and status in {'running', 'paused'}:
+        scheduled = world.get('map_schedule', [])
+        title = (f"第 {scheduled[0]['placement']['at_s']} 秒触发首个事件" if scheduled else '等待你在地图上触发事件')
+        return dict(version=1, as_of_seconds=elapsed, phase='detect', title=title, paused=status=='paused',
+                    briefing=briefing, briefing_origin='frozen',
+                    summary=f"现场 {len(people)} 人，打开「现场布置」可点火、放人或封路。",
+                    actions=[dict(id='map', label='打开现场布置', detail='点地图选择位置，随时追加突发事件。',
+                                  kind='map', target_id=None, severity='normal')], additional_action_count=0,
+                    waiting=[], completion={'ready':False,'blockers':[title]}, resources={
+                        'staff_available':len(world.get('response_staff', [])), 'staff_total':len(world.get('response_staff', [])),
+                        'robot_state':(robot or {}).get('state'), 'vehicles':[]})
     if patrol and not alarm:
         state = patrol['state']
         titles = {'ready':'开始限时巡检', 'surveying':'巡检车正在查找隐患', 'detected':'隐患已确认，等待核验',
@@ -78,7 +92,7 @@ def project_journey(*, world: dict | None, status: str, elapsed: int,
     assigned = {h.get("resident_id") for h in simulation.get("helpers", [])
                 if h.get("state") not in {"completed", "cancelled"}}
     need_help = [p for p in unassisted if p["id"] in remaining_ids and p["id"] not in assigned]
-    not_ordered = [p for p in remaining if p.get("release_at", 10**9) >= 10**9 and p.get("indoor_stage") == "room"]
+    not_ordered = [p for p in remaining if p.get("release_at", 10**9) >= 10**9 and (p.get("indoor_stage") == "room" or p.get("map_group"))]
     resident_orders = {rid for e in events if e.event_type == "resident.command"
                        for rid in e.payload.get("resident_ids", [])}
     not_ordered = [p for p in not_ordered if p["id"] not in resident_orders]

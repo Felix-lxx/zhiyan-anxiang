@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { drawingRatio, usesSoftwareRendering } from './renderProfile'
 import { releaseLighting } from './releaseLighting'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
@@ -71,6 +72,8 @@ function lightKitchen(scene: T.Scene) {
 
 export class Tour {
   private renderer = new T.WebGLRenderer({antialias:true, powerPreference:'high-performance'})
+  private readonly software = usesSoftwareRendering(this.renderer)
+  private readonly bufferSize = new T.Vector2()
   private shading?: ContactShading
   private outside = new T.Scene()
   private site = new T.Scene()
@@ -79,7 +82,7 @@ export class Tour {
   private bakedSky = new T.Color(0x03120c)
   private inside = new T.Scene()
   private studio = new T.Scene()
-  private environment: T.WebGLRenderTarget
+  private environment?: T.WebGLRenderTarget
   private flame = lightKitchen(this.inside)
   private camera: T.PerspectiveCamera | T.OrthographicCamera = new T.PerspectiveCamera()
   private controls: OrbitControls
@@ -110,12 +113,10 @@ export class Tour {
   constructor(private host: HTMLElement, private progress: (t:number) => void, private textureStatus: (text:string)=>void,
     private onFree: (free:boolean)=>void) {
     const r = this.renderer
-    const pixelRatio = Math.min(1.55, Math.max(1, Math.sqrt(2100000 / (innerWidth*innerHeight))))
-    if (r.extensions.has('EXT_color_buffer_float') && !matchMedia('(pointer:coarse)').matches) {
+    if (!this.software && r.extensions.has('EXT_color_buffer_float') && !matchMedia('(pointer:coarse)').matches) {
       this.shading = new ContactShading()
     }
-    r.setPixelRatio(pixelRatio)
-    r.shadowMap.enabled = true
+    r.shadowMap.enabled = !this.software
     r.shadowMap.type = T.PCFShadowMap
     r.toneMapping = T.AgXToneMapping
     host.appendChild(r.domElement)
@@ -124,12 +125,17 @@ export class Tour {
     this.controls.dampingFactor = .12
     this.controls.addEventListener('change', () => { this.dirty = true })
     this.navigation = new TourNavigation(r.domElement,()=>this.freeCamera(),()=>{ this.dirty=true })
-    const env = new RoomEnvironment()
-    const pmrem = new T.PMREMGenerator(r)
-    this.environment = pmrem.fromScene(env, .04)
-    pmrem.dispose()
-    env.dispose()
-    for (const s of [this.outside, this.inside, this.studio]) s.environment = this.environment.texture
+    if (!this.software) {
+      const env = new RoomEnvironment()
+      const pmrem = new T.PMREMGenerator(r)
+      try {
+        this.environment = pmrem.fromScene(env, .04)
+        for (const scene of [this.outside, this.inside, this.studio]) scene.environment = this.environment.texture
+      } finally {
+        pmrem.dispose()
+        env.dispose()
+      }
+    }
     this.outside.environmentIntensity = .095
     this.inside.environmentIntensity = .048
     this.studio.environmentIntensity = .49
@@ -182,10 +188,8 @@ export class Tour {
       }).catch(() => { /* The full 3D scene is also the fallback for the entrance. */ })
     const [court,truck,patrol] = await Promise.all([load('court'),load('truck'),load('patrol'),load('canopy'),color])
     signal.throwIfAborted()
-    status('正在计算材质和阴影')
-    this.ready = true
-    await this.select('overview')
-    this.render()
+    status('正在准备机位')
+    // The caller selects the requested camera, which can be an indoor view.
     void this.upgrade({court,truck,patrol})
   }
 
@@ -255,6 +259,7 @@ export class Tour {
       this.camera.position.set(x,y,z)
       c.target.copy(this.camera.position).addScaledVector(new V(dx,dy,dz),indoor ? 1.6 : 5)
     }
+    this.ready = true
     this.setInteractive(true)
     this.resize()
     this.seek(this.seconds)
@@ -298,7 +303,14 @@ export class Tour {
   private resize() {
     const w = this.host.clientWidth, h = this.host.clientHeight
     if (!w || !h) return
-    this.renderer.setSize(w,h)
+    const limit = Math.min(1.55, Math.max(1, Math.sqrt(2100000 / (w * h))))
+    const ratio = drawingRatio(w, h, this.software ? 1 : limit, limit, this.software)
+    this.renderer.getSize(this.bufferSize)
+    if (w !== this.bufferSize.x || h !== this.bufferSize.y || ratio !== this.renderer.getPixelRatio()) {
+      this.renderer.setDrawingBufferSize(w, h, ratio)
+      this.renderer.domElement.style.width = w + 'px'
+      this.renderer.domElement.style.height = h + 'px'
+    }
     const aspect = w/h
     const camera = this.camera
     if (camera instanceof T.OrthographicCamera) {
@@ -471,7 +483,7 @@ export class Tour {
       releaseAsset(scene)
     }
     this.shading?.dispose()
-    this.environment.dispose()
+    this.environment?.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
     this.renderer.domElement.remove()

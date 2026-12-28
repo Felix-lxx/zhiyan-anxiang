@@ -160,6 +160,48 @@ test('building annotations reuse textures and release removed state without chan
  }finally{visual.dispose();if(originalDocument===undefined)delete globalThis.document;else globalThis.document=originalDocument}
 })
 
+test('software rendering limits only the drawing buffer and tolerates masked GPU info', async () => {
+  const { drawingRatio, usesSoftwareRendering } = await load('renderProfile')
+  const renderer = (name, masked = false) => ({ getContext: () => ({
+    getExtension: () => masked ? null : {UNMASKED_RENDERER_WEBGL: 1},
+    RENDERER: 2, getParameter: key => key === (masked ? 2 : 1) ? name : '',
+  }) })
+  assert.ok(usesSoftwareRendering(renderer('ANGLE (Google, Vulkan SwiftShader Device)')))
+  assert.ok(usesSoftwareRendering(renderer('llvmpipe', true)))
+  assert.equal(usesSoftwareRendering(renderer('Intel(R) UHD Graphics')), false)
+  assert.equal(usesSoftwareRendering(renderer('WebGL 2', true)), false)
+  const ratio = drawingRatio(1920, 1080, 2, 1, true)
+  assert.ok(Math.abs(1920 * 1080 * ratio ** 2 - 420000) < .01)
+  assert.equal(drawingRatio(1920, 1080, 2, 1.5, false), 1.5)
+  assert.equal(drawingRatio(0, 0, 1, 1.5, true), 1)
+})
+
+test('low detail defers physical map downloads until an upgrade and never repeats them', t => {
+  const original = globalThis.document
+  const context = new Proxy({}, { get: () => () => {}, set: () => true })
+  globalThis.document = { createElement: () => ({ getContext: () => context }) }
+  const urls = []
+  t.mock.method(THREE.ImageLoader.prototype, 'load', url => urls.push(url))
+  const materials = new SceneMaterials()
+  try {
+    materials.setQuality('low')
+    const surface = materials.surface('plaster', 0xeeeeee)
+    assert.equal(urls.length, 1)
+    assert.match(urls[0], /_diff_/)
+    assert.equal(surface.normalMap, null)
+    materials.setQuality('medium')
+    assert.equal(urls.length, 3)
+    assert.ok(surface.normalMap && surface.roughnessMap)
+    materials.setQuality('low')
+    materials.setQuality('high')
+    assert.equal(urls.length, 3)
+  } finally {
+    materials.dispose()
+    if (original === undefined) delete globalThis.document
+    else globalThis.document = original
+  }
+})
+
 test('building facade clones follow quality changes and release their materials once', t => {
   const originalDocument = globalThis.document
   const context = new Proxy({}, { get: () => () => {}, set: () => true })

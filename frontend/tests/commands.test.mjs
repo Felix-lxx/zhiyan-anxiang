@@ -46,3 +46,17 @@ test('confirmed preview carries the exact event sequence through retries', async
   assert.equal(calls[0].payload.expected_sequence, 7)
   assert.equal(calls[0].payload.kind, 'robot.command')
 })
+
+test('only server-linked receipts reference the matching event, keeping replay sequence', async () => {
+  const {eventJournal}=await import(moduleUrl(fs.readFileSync(new URL('../src/domain/eventJournal.ts', import.meta.url),'utf8')))
+  const action={id:'a',actor:'robot',sequence:8,event_type:'robot.target',message:'目标已接收'}
+  const receipt={...action,id:'b',actor:'admin',sequence:9,event_type:'command.accepted',payload:{event_ids:['a']}}
+  const other={...action,id:'c',sequence:10}
+  const rows=eventJournal([other,receipt,action])
+  assert.equal(rows[0].message,action.message)
+  assert.equal(rows[1].source,'指令回执')
+  assert.match(rows[1].message,/#8/)
+  assert.equal(rows[2].source,'现场记录')
+  assert.deepEqual(rows.map(r=>r.sequence),[10,9,8])
+  assert.equal(receipt.message,action.message)
+})

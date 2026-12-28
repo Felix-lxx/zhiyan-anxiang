@@ -31,7 +31,11 @@ export class VehicleVisuals {
   private motion = new ActorMotion(true)
   private requests = new Set<AbortController>()
   private disposed = false
-  constructor(private register: (object: THREE.Object3D) => void, private dirty: () => void) {}
+  constructor(
+    private register: (object: THREE.Object3D) => void,
+    private dirty: () => void,
+    private requestDetail: (root: THREE.Group, load: () => void) => void = (_, load) => load(),
+  ) {}
 
   update(vehicles: Vehicle[], elapsed: number, running: boolean) {
     const present = new Set(vehicles.map(vehicle => vehicle.id))
@@ -40,7 +44,9 @@ export class VehicleVisuals {
       let root = this.models.get(vehicle.id)
       if (!root) {
         root = this.create(vehicle); this.models.set(vehicle.id, root); this.layer.add(root)
-        void this.load(root, vehicle)
+        const model = root
+        model.userData.assetStatus = 'deferred'
+        this.requestDetail(model, () => { void this.load(model, model.userData.vehicle ?? vehicle) })
       }
       root.visible = true;root.userData.vehicle=vehicle
       const equipment=root.userData.fireEquipment as ReturnType<typeof createFiretruckEquipment>|undefined

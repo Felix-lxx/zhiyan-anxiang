@@ -8,6 +8,7 @@ import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.j
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 type PersonRig = {
+  senior?:boolean; hair?:THREE.MeshStandardMaterial; originalHair?:THREE.Color;
   model: THREE.Group; mixer: THREE.AnimationMixer; idle: THREE.AnimationAction;
   walk: THREE.AnimationAction; run?: THREE.AnimationAction; action: THREE.AnimationAction; speed: number;
   arm?: THREE.Object3D; armPose?: THREE.Quaternion;
@@ -94,6 +95,7 @@ export class ActorAssets {
       const palette = [0x527780, 0x836652, 0x66735d, 0x675d78, 0x8a5145, 0x536681]
       const skinPalette=[0xc58f6e,0xb77f5d,0xd6a184,0xac765a]
       const clonedMaterials = new Map<string, THREE.Material>()
+      let hair:THREE.MeshStandardMaterial|undefined
       body.traverse(child => {
         if (!(child instanceof THREE.Mesh)) return
         child.castShadow = true; child.receiveShadow = true
@@ -108,6 +110,7 @@ export class ActorAssets {
             fabric.metalness = 0; fabric.roughness = .88
             if (!helper && isShirt) fabric.color.setHex(palette[seed % palette.length]!)
             if (vulnerable && !root.userData.compositeNeeds && source.name === 'Hair') fabric.color.setHex(0xaaa69d)
+            if (source.name === 'Hair') hair=fabric
             if (!helper && /skin/i.test(source.name)) fabric.color.setHex(skinPalette[seed%skinPalette.length]!)
             material = fabric; clonedMaterials.set(key, material)
           }
@@ -154,7 +157,8 @@ export class ActorAssets {
           poses:[hip.quaternion.clone(),knee.quaternion.clone(),foot.quaternion.clone()],
           ...(foot!==shoe?{shoe,shoePosition:shoe.position.clone()}:{})})
       }
-      this.people.set(root, { model, mixer, idle, walk, run, action: idle, speed: 0, arm, forearm, legs })
+      this.people.set(root, { model, mixer, idle, walk, run, action: idle, speed: 0, arm, forearm, legs,
+        hair,originalHair:hair?.color.clone() })
       this.mountPerson(root, model)
       this.track(model); root.userData.assetModelStatus = 'ready'
       this.changed(this.pending ? 'loading' : this.failed ? 'fallback' : 'ready')
@@ -184,6 +188,13 @@ export class ActorAssets {
     const lod = root.userData.actorLod as THREE.LOD
     if (camera) lod.update(camera)
     if (!root.visible || !rig.model.visible) return false
+    if(rig.senior!==root.userData.senior){
+      rig.senior=root.userData.senior
+      if(rig.hair&&rig.originalHair){
+        if(rig.senior)rig.hair.color.setHex(0xaaa9a4)
+        else rig.hair.color.copy(rig.originalHair)
+      }
+    }
     if (rig.arm && rig.armPose) rig.arm.quaternion.copy(rig.armPose)
     if (rig.forearm && rig.forearmPose) rig.forearm.quaternion.copy(rig.forearmPose)
     for(const leg of rig.legs){
@@ -204,17 +215,20 @@ export class ActorAssets {
     rig.run?.setEffectiveTimeScale(THREE.MathUtils.clamp(rig.speed / 2.4, .6, 1.4))
     // Simulation pause / reduced motion freezes both idle breathing and locomotion.
     rig.mixer.update(active ? delta : 0)
-    rig.model.rotation.x = (root.userData.exposed ? -.1 : root.userData.vulnerable ? -.045 : 0)-THREE.MathUtils.clamp((root.userData.groundSlope??0)*.08,-.05,.05)
+    const held=root.userData.crowdHold
+    rig.model.rotation.x = (held ? -.23 : root.userData.exposed ? -.1 : root.userData.senior?-.065:root.userData.vulnerable ? -.045 : 0)-THREE.MathUtils.clamp((root.userData.groundSlope??0)*.08,-.05,.05)
     if (rig.arm) {
       rig.armPose = rig.arm.quaternion.clone()
-      if (root.userData.exposed) rig.arm.rotateX(-.65)
+      if (held) {rig.arm.rotateX(-.48);rig.arm.rotateZ(-.35)}
+      else if (root.userData.exposed) rig.arm.rotateX(-.65)
       else if (root.userData.behaviorState === 'escorting') { rig.arm.rotateZ(-.18); rig.arm.rotateX(-.25) }
       else if (root.userData.behaviorState === 'at_door') { rig.arm.rotateZ(-.2); rig.arm.rotateX(-.65) }
       else if (root.userData.compositeNeeds && root.userData.vulnerable && root.userData.assisted) { rig.arm.rotateZ(-.1); rig.arm.rotateX(-.2) }
     }
     if (rig.forearm) {
       rig.forearmPose = rig.forearm.quaternion.clone()
-      if (root.userData.exposed) rig.forearm.rotateX(-.85)
+      if (held) rig.forearm.rotateX(-1.12)
+      else if (root.userData.exposed) rig.forearm.rotateX(-.85)
       else if (root.userData.behaviorState === 'at_door') rig.forearm.rotateX(-.6)
     }
     for(const leg of rig.legs){

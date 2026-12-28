@@ -212,7 +212,7 @@ SPEECH_TTS_SPEAKER=Vivian
 - 对话引用场次时刻、可见事件及已发布知识版本。深度回答列出事实、假设、候选差异、适用条件与待核实项。外发前去除住户姓名、联系方式、精确住址、隐藏隐患及令牌。模型输出只解释或形成草案。模型不可用时保留本地计算和离线解读，不能把本地结果标成远程模型回复。
 
 ### 6.4 千问语音输入与播报
-
+  
 语音识别按 ASR 实施。使用 [Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) 和 [Qwen3-TTS-12Hz-0.6B-CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)。按 [ASR 官方实现](https://github.com/QwenLM/Qwen3-ASR) 与 [TTS 官方实现](https://github.com/QwenLM/Qwen3-TTS) 分离推理依赖，锁定版本、模型修订、文件校验和、许可及缓存位置。提供准备、启动、自检和停止脚本，支持预下载后断网运行。先实测本机显存，必要时分时加载、排队或转 CPU，避免语音与决策模型互相挤占导致演练停顿。
 
 - 沿用 `audio/recorder.ts`、`SpeechInput.vue` 和 `GET /speech/status`、`POST /speech/transcribe`。保留 16 kHz、16 位小端单声道 PCM、30 秒上限。修改 `api/routes/speech.py` 中写死的 `xfyun_iat_v1` 回执。转写只填草稿，用户确认后才发送。道路名、楼层、人数及否定词高亮待核对，禁止语音直接批准、封路或派车。

@@ -26,6 +26,12 @@ def task_start_times(tasks, history):
             by_hazard.setdefault(event.payload.get('hazard_id', 'hazard-1'), event.elapsed_seconds)
     result = {}
     for task in tasks:
+        if task.get('trigger') == 'drill_start':
+            result[task['id']] = next((e.elapsed_seconds for e in history if e.event_type == 'drill.started'), None)
+            continue
+        if task.get('trigger') == 'map_incident':
+            result[task['id']] = task['triggered_at']
+            continue
         hid = task.get('hazard_id')
         result[task['id']] = ((by_hazard.get(hid) if hid else first_hazard)
                               if task.get('trigger') == 'hazard_check' else alarm)

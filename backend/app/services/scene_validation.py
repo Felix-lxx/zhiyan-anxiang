@@ -24,6 +24,7 @@ FIELDS = {
     'tasks': ('案例标准处置任务', 'scenario-tasks', 3),
     'ground_point': ('隐患位置', 'fire-source', 2),
     'patrol': ('巡检参数', 'fire-source', 2),
+    'placements': ('地图布置', 'map-composer', 2),
     'detection_deadline_s': ('发现时限', 'fire-source', 2),
 }
 
@@ -48,7 +49,9 @@ def validate_configuration(session, scene, parameter_override=None):
         if missing:
             issue('tasks', '缺少标准处置任务：' + '、'.join(item[1] for item in missing) + '。请在决策任务中补齐后发布。')
         parameters = {**version.parameters, **(parameter_override or {})}
-        schemas = {'kitchen_fire': KitchenParametersUpdate, 'outdoor_patrol': CustomPatrolParameters,
+        from app.schemas.map_director import CustomDrillParameters
+        custom = contract.code == 'outdoor_patrol' and parameters.get('fire_source_type') == 'custom'
+        schemas = {'kitchen_fire': KitchenParametersUpdate, 'outdoor_patrol': CustomDrillParameters if custom else CustomPatrolParameters,
                    'night_charging_shed_fire': ChargingShedParametersUpdate}
         try:
             validated = schemas[contract.code].model_validate(parameters)
@@ -68,7 +71,13 @@ def validate_configuration(session, scene, parameter_override=None):
                 issue('population_profile', str(exc))
         if parameters.get('fire_source_type') not in contract.source_types:
             issue('fire_source_type', '起火类型与当前案例不一致，请返回参数页重新保存。')
-        if contract.code == 'outdoor_patrol':
+        if custom:
+            from app.services.custom_layout import validate_layout
+            try:
+                validate_layout(session, version.community_version_id, parameters)
+            except InvalidFireSource as exc:
+                issue('placements', str(exc))
+        elif contract.code == 'outdoor_patrol':
             if not details:
                 from app.services.patrol_world import InsufficientObservations, validate_patrol_location
                 try:

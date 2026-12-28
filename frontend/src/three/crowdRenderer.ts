@@ -10,7 +10,7 @@ export class CrowdRenderer {
   private lastSelection = -Infinity
   private preferred = ''
   private activeBudget = 0
-  constructor(readonly actors: THREE.Group[], private makeDetail: () => THREE.Group) {
+  constructor(readonly actors: THREE.Group[], private makeDetail: () => THREE.Group, capacity=actors.length) {
     const geometries = [
       new THREE.CapsuleGeometry(.2, .42, 2, 6), new THREE.SphereGeometry(.14, 6, 5),
       new THREE.BoxGeometry(.14, .65, .18), new THREE.BoxGeometry(.14, .65, .18),
@@ -20,7 +20,8 @@ export class CrowdRenderer {
       const material = index === 4
         ? new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: .8, depthWrite: false })
         : new THREE.MeshStandardMaterial({ roughness: .9 })
-      const mesh = new THREE.InstancedMesh(geometry, material, actors.length)
+      const mesh = new THREE.InstancedMesh(geometry, material, capacity)
+      mesh.count = actors.length
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       mesh.frustumCulled = false // Bounds follow moving instances; no stale bind-pose sphere.
       mesh.userData.crowd = this
@@ -55,7 +56,7 @@ export class CrowdRenderer {
     }
     const detailed = new Set(this.detailSlots.filter(s => s.actor).map(s => s.actor))
     for (const slot of this.detailSlots) if (slot.actor) {
-      for (const key of ['exposed', 'crowded', 'behaviorState', 'vulnerable', 'assisted', 'groundSlope','walkedDistance','locomotionBlend']) slot.model.userData[key] = slot.actor.userData[key]
+      for (const key of ['exposed', 'crowded', 'crowdHold', 'senior', 'behaviorState', 'vulnerable', 'assisted', 'groundSlope','walkedDistance','locomotionBlend']) slot.model.userData[key] = slot.actor.userData[key]
       animate(slot.model, slot.actor)
     }
     for (let i = 0; i < this.actors.length; i++) {
@@ -69,20 +70,31 @@ export class CrowdRenderer {
         const t = this.transform
         t.position.copy(actor.position); t.quaternion.copy(actor.quaternion)
         t.scale.setScalar(actor.visible && (index === 4 || !detailed.has(actor)) ? 1 : 0)
-        if (index === 0) { t.position.y += 1.1; t.scale.z *= .7 }
-        if (index === 1) t.position.y += 1.7
+        const held=actor.userData.crowdHold
+        if (index === 0) {
+          t.position.y += held?.98:1.1; t.scale.z *= .7
+          if(held){t.translateZ(-.13);t.rotateX(-.37)}
+        }
+        if (index === 1) {
+          t.position.y += held?1.51:1.7
+          if(held)t.translateZ(-.33)
+        }
         if (index === 2 || index === 3) {
           t.translateX(index === 2 ? -.1 : .1); t.position.y += .43
           t.rotateX(index === 2 ? phase : -phase)
         }
-        if (index === 4) { t.position.y += .03; t.rotation.set(-Math.PI / 2, 0, 0) }
+        if (index === 4) {
+          t.position.y += .03; t.rotation.set(-Math.PI / 2, 0, 0)
+          if(held)t.scale.multiplyScalar(1.72)
+        }
         t.updateMatrix(); part.setMatrixAt(i, t.matrix)
-        this.color.setHex(index === 4 ? selectedActor ? 0xffffff : danger ? 0xff4d2e : crowded ? 0xffc45d : actor.userData.vulnerable ? 0xf3be62 : 0x8ed0c2
+        this.color.setHex(index === 4 ? selectedActor ? 0xffffff : held ? 0xff694d : danger ? 0xff4d2e : crowded ? 0xffc45d : actor.userData.vulnerable ? 0xf3be62 : 0x8ed0c2
           : index === 1 ? 0xc49674 : index >= 2 ? 0x34433e : [0x718478, 0x93674d, 0x576c83, 0x857383][i % 4]!)
         part.setColorAt(i, this.color)
       })
     }
     for (const part of this.parts) {
+      part.count = this.actors.length
       part.instanceMatrix.needsUpdate = true
       // Raycasting also uses aggregate bounds, independently of frustum culling.
       // Recompute on the next click, otherwise moved crowds can become unselectable.

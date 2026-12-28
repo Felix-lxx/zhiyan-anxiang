@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { eventJournal } from '../domain/eventJournal'
 import ScoreBasis from './ScoreBasis.vue'
 import type { DrillIndex, DrillEvent, DrillTask, Resident, Simulation, Robot, Drill, BranchComparison, SpatialIntent, SpatialPreview, CommandReceipt } from '../domain/drill'
 import { createApiClient, type ReportFormat } from '../api/client'
@@ -23,6 +24,8 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Community } from '../domain/models'
+import MapBoard from './MapBoard.vue'
+import { liveSite, title as mapTitle, type Placement, type DirectorSimulation } from '../domain/mapDirector'
 import DigitalTwinArena, { type AssistantSceneContext } from './DigitalTwinArena.vue'
 import AppIcon from './AppIcon.vue'
 import TaskWorkflow from './TaskWorkflow.vue'
@@ -147,6 +150,50 @@ async function inspectIndoor(doorId?:string) {
 }
 type DirectorPanel = DirectorDrawerName | 'assistant' | 'guide' | 'comparison' | 'branch-evidence'
 const activePanel = ref<DirectorPanel>('none')
+const mapBoard = ref<InstanceType<typeof MapBoard>|null>(null)
+const mapOpen = ref(false), flatMap = ref(false)
+const mapSimulation = computed<DirectorSimulation|undefined>(()=>current.value?.simulation)
+const mapEnabled=computed(()=>mapSimulation.value?.world?.scenario_contract?.code==='outdoor_patrol'&&
+  ['running','paused'].includes(current.value?.status??''))
+const mapSite=computed(()=>mapOpen.value&&mapSimulation.value?liveSite(mapSimulation.value):null)
+watch(mapEnabled,enabled=>{if(!enabled)mapOpen.value=false})
+watch(activePanel,panel=>{if(panel!=='none')mapOpen.value=false})
+function openMap(){
+  if(!mapEnabled.value||replay.value)return
+  closeFloatingPanels();directorMode.value='observe';mapOpen.value=true
+}
+let mapQueue=Promise.resolve()
+function applyMapAction(p:Placement){
+  const drillId=current.value?.id
+  // Capture the drill at click time and send the clicks in order. Switching
+  // panels need not interrupt an action. Switching drills must never redirect it.
+  const result=mapQueue.then(async()=>{
+    if(!drillId||drillId!==current.value?.id||desiredDrillId!==drillId)
+      throw new Error('场次已经切换，未提交旧场次的操作。')
+    return submitMapAction(p)
+  })
+  mapQueue=result.then(()=>undefined,()=>undefined)
+  return result
+}
+async function submitMapAction(p:Placement){
+  if(!mapEnabled.value||replay.value)throw new Error('请先返回正在推演或暂停的自定义场次。')
+  if(busy.value)throw new Error('上一条指令正在提交，请稍后重试。')
+  const ok=await requestDrill('/map','POST',p)
+  if(!ok)throw new Error(error.value||'操作尚未确认，请核对现场状态。')
+  if(p.kind==='elder')return '已放置 '+p.count+' 位老人'
+  if(p.kind==='block'||p.kind==='reopen')return '已'+(p.kind==='block'?'封锁':'恢复')+' '+p.edge_ids.length+' 段道路'
+  const incidents=mapSimulation.value?.world?.map_incidents
+  const last=incidents?.[incidents.length-1]
+  return mapTitle(p)+'已发生'+(last?.kind===p.kind?' · '+last.location:'')
+}
+function openMapTasks(id?:string){
+  if(id&&current.value?.tasks.some(t=>t.id===id))void inspectTask(id)
+  else toggleDrawer('missions')
+}
+function locateMapPerson(id:string){
+  closeFloatingPanels()
+  void nextTick(()=>arena.value?.focusResident(id))
+}
 let panelGeneration = 0
 watch(activePanel, () => { panelGeneration++ }, { flush: 'sync' })
 const drawer = computed<DirectorDrawerName>({
@@ -160,6 +207,7 @@ const showParallel = computed({ get: () => activePanel.value === 'comparison', s
 const soundEnabled = ref(false), effectsEnabled = ref(true)
 const guideOpen = computed({ get: () => activePanel.value === 'guide', set: value => { if (value) activePanel.value = 'guide'; else if (activePanel.value === 'guide') activePanel.value = 'none' } })
 const directorMode = ref<'observe' | 'command' | 'replay'>(route.query.mode === 'replay' ? 'replay' : 'observe')
+const journal=computed(()=>eventJournal(displayed.value?.events??[]))
 const timelineEvents = computed(() => (displayed.value?.events ?? []).filter(event => event.event_type !== 'command.accepted').sort((a,b)=>a.sequence-b.sequence).slice(-7))
 async function openReplay() { closeFloatingPanels(); directorMode.value='replay'; void router.replace({query:{scene:selectedSceneId.value,drill:current.value?.id,mode:'replay'}}); await seekReplay(replay.value?.at_seconds ?? current.value?.elapsed_seconds ?? 0) }
 function exitReplay() { directorMode.value='observe'; leaveReplay(); void router.replace({query:{scene:selectedSceneId.value,drill:current.value?.id}}) }
@@ -340,6 +388,7 @@ function selectDrill(drill: Drill): void {
   if (drill.status === 'ended') { desiredDrillId = drill.id; stopLive?.(); stopLive = undefined; socketState.value = 'live' }
   else connectSocket(drill.id)
   if (directorMode.value === 'replay') void seekReplay(historyAt)
+  else if (mapEnabled.value&&mapSimulation.value?.world?.ignition_mode==='map')openMap()
   else if (drill.journey) drawer.value = 'training'
 }
 async function loadParticipantInvite(): Promise<void> {
@@ -384,7 +433,12 @@ async function requestDrill(path: string, method: 'POST' | 'PATCH', body?: unkno
 }
 async function act(action: 'start' | 'pause' | 'resume' | 'end'): Promise<void> {
   if (action === 'end') { endConfirmationOpen.value = true; return }
-  leaveReplay(); await requestDrill('/state', 'PATCH', { action }, action === 'start' ? '演练时钟已启动，机器人开始自动巡检；现场状态将每秒更新' : action === 'pause' ? '演练已暂停，居民与机器人保持当前位置' : '演练已继续，居民与机器人按已下达指令继续执行')
+  const custom=mapSimulation.value?.world?.ignition_mode==='map'
+  leaveReplay()
+  const ok=await requestDrill('/state','PATCH',{action},action==='start' ?
+    (custom?'演练已开始，可以继续在现场布置':'演练时钟已启动，机器人开始自动巡检；现场状态将每秒更新') :
+    action==='pause'?'演练已暂停，居民与机器人保持当前位置':'演练已继续，居民与机器人按已下达指令继续执行')
+  if(ok&&custom&&action==='start')openMap()
 }
 async function confirmEnd(): Promise<void> { leaveReplay(); if (await requestDrill('/state', 'PATCH', { action: 'end' })) { endConfirmationOpen.value = false; await openReplay() } }
 async function inject(event_type: 'channel_blocked' | 'hydrant_failure' | 'resident_missing', context: { x?: number; y?: number; target?: string; road_edge_id?: string; hydrant_id?:string } = {}): Promise<void> { await requestDrill('/inject', 'POST', { event_type, ...context }, '扰动已写入现场，路线、人员与评分证据正在同步更新') }
@@ -512,8 +566,12 @@ async function submitCommunityNotice(payload:HouseholdNotice){
   await requestDrill('/participant-actions','POST',{role:'物业/网格员',...payload},message)
 }
 function locateCommunityResident(id:string){closeFloatingPanels();arena.value?.focusResident(id)}
-function closeFloatingPanels(): void { panelGeneration++; focusedTaskId.value=undefined; activePanel.value = 'none'; branchEvidence.value = null; clearSpatialPreview() }
+function closeFloatingPanels(): void { mapOpen.value=false;panelGeneration++; focusedTaskId.value=undefined; activePanel.value = 'none'; branchEvidence.value = null; clearSpatialPreview() }
 function toggleAssistant(): void { const next = !assistantOpen.value; closeFloatingPanels(); assistantOpen.value = next }
+function analyzeSelection(context:AssistantFocusContext){
+  openAssistant(context)
+  void nextTick(()=>assistant.value?.showChat('请分析'+context.label+'当前的状态和下一步需要核验的事项。'))
+}
 function openAssistant(context?: AssistantFocusContext | null): void { if (context !== undefined) assistantFocus.value = context; closeFloatingPanels(); assistantOpen.value = true }
 function openTraining(): void {
   closeFloatingPanels(); coachOpen.value = false
@@ -531,6 +589,7 @@ async function trainingAction(action: TrainingAction): Promise<void> {
   if (!current.value || replay.value || busy.value) return
   switch (action.kind) {
     case 'households': closeFloatingPanels();drawer.value='training';await nextTick();document.querySelector('.community-operations')?.scrollIntoView({block:'start'});break
+    case 'map': openMap(); break
     case 'start': await act('start'); break
     case 'resume': await act('resume'); break
     case 'finish': await act('end'); break
@@ -703,10 +762,13 @@ onBeforeUnmount(() => { playback.close(); desiredDrillId = ''; stopLive?.(); cle
       <UiToast v-if="directorMode==='replay'&&error" class="atlas-replay-error" :message="error" tone="danger" @dismiss="error=''"/>
       <SceneAssistant @building-focus="focusReleasedBuilding" ref="assistant" :key="current.id" :open="assistantOpen" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill-id="current.id" :drill-name="current.name" :drill-status="current.status" :busy="busy" @state-action="act" :live-seconds="current.elapsed_seconds" :at-seconds="directorMode === 'replay' ? replayAt : replay?.at_seconds ?? null" :focus-context="assistantFocus" :agent-feed="agentFeed" :connection="socketState" @plan-preview="people=>routePreview=people" @close="closeAssistant" @navigate="assistantNavigate" />
       <DirectorTopbar v-show="directorMode!=='replay'" :name="current.name" :subtitle="(current.engine_version ?? 1) >= 2 ? '场景配置已冻结 · 三维现场实时运行' : '历史场次 · 固定主案例模型'" :socket-state="socketState" :status-label="statusLabel" :display-clock="displayClock" :drill-status="current.status" :busy="busy" :coach-open="drawer==='training'||coachVisible" :replay="Boolean(replay)" @back="emit('back')" @toggle-coach="drawer==='training'?closeFloatingPanels():openTraining()" @action="act" @create="createDrill" />
-      <section v-show="directorMode!=='replay'" class="director-stage">
-        <nav class="atlas-director-modes" aria-label="导演台模式"><button :aria-pressed="directorMode==='observe'" @click="directorMode='observe';closeFloatingPanels()"><AppIcon name="eye"/>观察</button><button :aria-pressed="directorMode==='command'" @click="directorMode='command';closeFloatingPanels()"><AppIcon name="robot"/>指挥</button><button @click="openReplay"><AppIcon name="history"/>复盘</button></nav>
+      <section v-show="directorMode!=='replay'" class="director-stage" :class="{'has-live-map':mapOpen}">
+        <nav class="atlas-director-modes" aria-label="导演台模式"><button :aria-pressed="directorMode==='observe'" @click="directorMode='observe';closeFloatingPanels()"><AppIcon name="eye"/>观察</button><button v-if="mapEnabled" class="director-map-button" @click="openMap"><AppIcon name="map"/>布置</button><button :aria-pressed="directorMode==='command'" @click="directorMode='command';closeFloatingPanels()"><AppIcon name="robot"/>指挥</button><button @click="openReplay"><AppIcon name="history"/>复盘</button></nav>
         <GuidedExercise v-if="coachOpen" v-show="coachVisible" @close="closeCoach" :drill="displayed" :busy="busy" :replay="Boolean(replay)" @indoor="arena?.showIndoor()" @start="act('start')" @resume="act('resume')" @finish="act('end')" @retry="createDrill" @live="leaveReplay" @tasks="toggleDrawer('missions')" @compare="toggleDrawer('branches')" @dispatch="dispatchTask" @assign="assignTask" @locate="locateTask" @broadcast="robot('broadcast')" @assist="ids => commandResidents({ residentIds: ids, exit: 'north', action: 'priority_assist' })" @evacuate="(ids, exit) => commandResidents({ residentIds: ids, exit, action: 'evacuate' })" @focus="id => arena?.focusResident(id)" @task="taskAction" @block="id => inject('channel_blocked', { road_edge_id: id })" @reopen="reopenRoad" @seek="seekReplay"><SpatialTrainingLab v-if="(current.engine_version ?? 1) >= 3" ref="trainingLab" :drill="displayed" :api-base-url="apiBaseUrl" :access-token="accessToken" :replay="Boolean(replay)" @updated="updateFromLab" @forked="forkFromLab" @select="ids => arena?.selectResidents(ids)" @preview="people => routePreview = people as Resident[]" @focus="id => arena?.focusResident(id)" @compare="compareEditable" /><section v-else class="training-upgrade"><h2>当前场次使用历史模型</h2><p>新建连续空间训练，启用楼内行走、路线预览、集合核验与历史重做；原场次不会删除或改写。</p><button :disabled="busy" @click="createDrill">新建连续空间训练</button></section></GuidedExercise>
-<DigitalTwinArena :building-signals="buildingReleaseSignals(agentFeed,current.id,current.state_version,Boolean(replay)||socketState!=='live')" :key="current.id" ref="arena" :patrol-evidence="patrolEvidence" :route-preview="routePreview" :robot-route-preview="spatialPreview && ['robot', 'vehicle'].includes(spatialPreview.kind) ? spatialPreview.route_points : []" :operation-preview="spatialPreview" :operation-busy="spatialPreviewBusy || Boolean(spatialPreview && busy)" @selection="ids => trainingLab?.selectIds(ids)" @context-selection="updateAssistantContext" @ask-assistant="openAssistant" :status="replay ? 'paused' : current.status" :elapsed-seconds="displayed.elapsed_seconds" :robot="displayed.robot" :simulation="displayed.simulation" :events="displayed.events" :interactive="!replay && current.status === 'running' && !busy" :effects-enabled="effectsEnabled" :camera-enabled="cameraEnabled && !replay" :high-contrast="highContrast" @inject="inject" @robot-command="robot" @preview-action="previewSpatialAction" @confirm-action="confirmSpatialAction" @cancel-action="clearSpatialPreview" @reopen-road="reopenRoad" @dispatch-vehicle="openVehicleDispatch" @inspect-device="inspectDevice" @inspect-indoor="inspectIndoor" @indoor-focus="value=>{indoorFocus=value;selectedIndoorZone=value.zoneId}" @indoor-zone="inspectIndoorZone" />
+        <MapBoard v-if="mapOpen&&mapSite&&mapSimulation" ref="mapBoard" v-model:flat="flatMap" :site="mapSite"
+          :view="arena?.mapView" :simulation="mapSimulation" :elapsed="current.elapsed_seconds" :status="current.status"
+          :execute="applyMapAction" @close="closeFloatingPanels" @tasks="openMapTasks" @person="locateMapPerson"/>
+<DigitalTwinArena :map-editing="mapOpen" :map-flat="mapOpen&&flatMap" @map-press="(x,y)=>mapBoard?.press(x,y)" @map-fallback="flatMap=true" :building-signals="buildingReleaseSignals(agentFeed,current.id,current.state_version,Boolean(replay)||socketState!=='live')" :key="current.id" ref="arena" :patrol-evidence="patrolEvidence" :route-preview="routePreview" :robot-route-preview="spatialPreview && ['robot', 'vehicle'].includes(spatialPreview.kind) ? spatialPreview.route_points : []" :operation-preview="spatialPreview" :operation-busy="spatialPreviewBusy || Boolean(spatialPreview && busy)" @selection="ids => trainingLab?.selectIds(ids)" @context-selection="updateAssistantContext" @ask-assistant="analyzeSelection" :status="replay ? 'paused' : current.status" :elapsed-seconds="displayed.elapsed_seconds" :robot="displayed.robot" :simulation="displayed.simulation" :events="displayed.events" :interactive="!mapOpen && !replay && current.status === 'running' && !busy" :effects-enabled="effectsEnabled" :camera-enabled="cameraEnabled && !replay && !mapOpen" :high-contrast="highContrast" @inject="inject" @robot-command="robot" @preview-action="previewSpatialAction" @confirm-action="confirmSpatialAction" @cancel-action="clearSpatialPreview" @reopen-road="reopenRoad" @dispatch-vehicle="openVehicleDispatch" @inspect-device="inspectDevice" @inspect-indoor="inspectIndoor" @indoor-focus="value=>{indoorFocus=value;selectedIndoorZone=value.zoneId}" @indoor-zone="inspectIndoorZone" />
         <aside class="director-metrics" aria-label="现场关键态势">
           <div><span>火势指数</span><strong>{{ displayed.simulation.fire.intensity }}</strong></div>
           <div><span>烟气暴露</span><strong>{{ displayed.simulation.summary.smoke_exposed ?? 0 }}<small>人</small></strong></div>
@@ -723,7 +785,7 @@ onBeforeUnmount(() => { playback.close(); desiredDrillId = ''; stopLive?.(); cle
           <div v-if="drawer==='training'" class="director-training-body">
             <button v-if="focusedHouseholdId" type="button" class="task-list-back" @click="returnFromHousehold">{{householdBack?.kind==='indoor'?'返回楼内现场，继续核对户门':'返回目标计划，查看后续执行'}}</button>
             <CommunityOperations :focus-household-id="focusedHouseholdId" v-if="displayed.simulation.community" :key="current.id" :community="displayed.simulation.community" :staff="displayed.simulation.environment.response_staff" :running="!replay && current.status==='running'" :busy="busy" :can-report="!replay" can-locate can-visit @notice="submitCommunityNotice" @locate="locateCommunityResident" @task="inspectTask"/>
-            <TrainingJourneyPanel v-if="current.journey && !replay" :journey="current.journey" :status="current.status" :busy="busy" @action="trainingAction" @ask="askTraining" />
+            <TrainingJourneyPanel :patrol="current.simulation.patrol" v-if="current.journey && !replay" :journey="current.journey" :status="current.status" :busy="busy" @action="trainingAction" @ask="askTraining" />
           </div>
           <PatrolEvidence v-else-if="drawer==='patrol' && displayed.simulation.patrol" :simulation="displayed.simulation" :drill-id="current.id" :at="displayed.elapsed_seconds" :api-base-url="apiBaseUrl" :access-token="accessToken" :historical="Boolean(replay)" :max-at="current.elapsed_seconds" :final-patrol="current.simulation.patrol"
             :can-resume="!busy&&current.status==='running'&&displayed.elapsed_seconds<displayed.simulation.patrol.deadline_s"
@@ -753,7 +815,7 @@ onBeforeUnmount(() => { playback.close(); desiredDrillId = ''; stopLive?.(); cle
             </article>
             <p v-if="!displayed.tasks.length">此时尚无已触发任务。</p>
           </div>
-          <ol v-else-if="drawer === 'events'" class="director-event-list"><li v-for="event in displayed.events" :key="event.id"><button type="button" :aria-label="'回放 ' + formatClock(event.elapsed_seconds) + event.message" @click="seekReplay(event.elapsed_seconds)"><time :datetime="`PT${event.elapsed_seconds}S`">{{ formatClock(event.elapsed_seconds) }}</time></button><div><strong>{{ event.message }}</strong><span>{{ event.actor }}</span><small v-if="event.payload?.blocked_edge_id">道路：{{ event.payload.blocked_edge_name }}</small><small v-if="event.payload?.impact">预计 30 秒后：拥堵 {{ event.payload.impact.congested_before }}→{{ event.payload.impact.congested_after }}，暴露 {{ event.payload.impact.smoke_exposed_before }}→{{ event.payload.impact.smoke_exposed_after }}</small></div></li></ol>
+          <ol v-else-if="drawer === 'events'" class="director-event-list"><li v-for="event in journal" :key="event.id"><button type="button" :aria-label="'回放 ' + formatClock(event.elapsed_seconds) + event.message" @click="seekReplay(event.elapsed_seconds)"><time :datetime="`PT${event.elapsed_seconds}S`">{{ formatClock(event.elapsed_seconds) }}</time></button><div><strong>{{ event.message }}</strong><span>{{ event.source }} #{{ event.sequence }} · {{ event.actor }}</span><small v-if="event.payload?.blocked_edge_id">道路：{{ event.payload.blocked_edge_name }}</small><small v-if="event.payload?.impact">预计 30 秒后：拥堵 {{ event.payload.impact.congested_before }}→{{ event.payload.impact.congested_after }}，暴露 {{ event.payload.impact.smoke_exposed_before }}→{{ event.payload.impact.smoke_exposed_after }}</small></div></li></ol>
           <div v-else-if="drawer === 'branches'" class="branch-launcher"><button v-if="current.branch" @click="compareEditable">查看本分支与原训练的实际差异</button><p>从同一历史时刻比较三种既定疏散策略。此功能是规则预测，不是独立可编辑世界。</p><label>方案 A<select v-model="branchForm.baseline_strategy"><option value="south_standard">南门常规疏散</option><option value="north_priority">北门重点优先</option><option value="dual_exit">双出口分流</option></select></label><label>方案 B<select v-model="branchForm.alternative_strategy"><option value="north_priority">北门重点优先</option><option value="dual_exit">双出口分流</option><option value="south_standard">南门常规疏散</option></select></label><button type="button" :disabled="busy || branchForm.baseline_strategy === branchForm.alternative_strategy" @click="compareBranches">查看两种结果</button></div>
           <div v-else-if="drawer === 'report'" class="score-drawer"><ProfessionalReview v-if="current.status==='ended'" :key="current.id" :drill-id="current.id" :api-base-url="apiBaseUrl" :access-token="accessToken" @seek="seekReplay"/><strong>{{ (current.score ?? current.score_preview).total_score }}</strong><span>/ 100 · {{ current.score ? '最终得分' : '当前过程评分' }}</span><p>{{ (current.engine_version ?? 1) >= 2 ? '按疏散结果、人员风险、核验任务与响应时效计分；不按点击次数加分。' : '历史版本评分，保留当时的统计口径。新开一轮使用场景驱动模型。' }}</p><ScoreBasis :score="current.score ?? current.score_preview"/><ol><li v-for="item in (current.score ?? current.score_preview).details" :key="item.name"><div><span>{{ item.name }}</span><b>{{item.max_score===0?'不适用':item.score+'/'+(item.max_score??'—')}}</b></div><progress v-if="item.max_score" :value="item.score" :max="item.max_score" :aria-label="item.name + '得分'"></progress><small>{{ item.evidence }}</small><button v-if="item.at_seconds !== undefined" type="button" @click="seekReplay(item.at_seconds)">回到相关事件</button></li></ol><button type="button" @click="seekReplay(0)">从头回放本场</button><ReportExport label="导出证据报告" :disabled="!current.score" :exporting="exportingReport" @export="downloadReport"/></div>
           <nav v-else-if="drawer === 'more'" class="director-more-menu" aria-label="更多现场工具">

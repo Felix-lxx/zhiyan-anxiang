@@ -4,6 +4,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator, field_serializer
 
 from app.models.domain import SceneStatus
+from app.schemas.map_director import CustomDrillParameters
 
 
 class ScenarioCapabilitiesRead(BaseModel):
@@ -42,6 +43,8 @@ class SceneTemplateRead(BaseModel):
 class SceneCreate(BaseModel):
     template_id: str
     name: str = Field(min_length=2, max_length=120)
+    layout: CustomDrillParameters | None = None
+    community_version_id: str | None = None
 
 
 class SceneVersionRead(BaseModel):

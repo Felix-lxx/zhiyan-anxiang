@@ -66,6 +66,10 @@ class ExistingDrillRuntime:
 
     def apply(self, session, drill, command, identity):
         ops = self.operations
+        if command.kind == 'map.apply':
+            from app.schemas.map_director import MapPlacement
+            from app.services.map_director import apply_live
+            return translate(apply_live, ops, session, drill, MapPlacement.model_validate(command.arguments), identity)
         if command.kind == 'indoor.door.set':
             from app.services.indoor_commands import set_door
             return set_door(self, session, drill, command.arguments, identity)

@@ -58,6 +58,7 @@ class CommandRuntime(Protocol):
 
 
 LABELS = {
+    'map.apply': '导演地图操作已生效',
     'indoor.door.set': '室内房门状态已更新',
     'state': '演练状态已更新', 'event.inject': '现场扰动已生效', 'road.reopen': '道路通行已恢复',
     'residents.assign': '居民撤离指令', 'robot.command': '机器人指令', 'vehicle.command': '应急车辆调度',
@@ -137,7 +138,7 @@ class DrillCommandApplication:
         before = runtime.snapshot(session, drill)
         if payload.expected_sequence is not None and payload.expected_sequence != before['latest_event_sequence']:
             intervening = [event for event in before['events'] if event['sequence'] > payload.expected_sequence]
-            only_samples = (payload.kind in {'event.inject', 'road.reopen'} and len(intervening) > 0
+            only_samples = (payload.kind in {'event.inject', 'road.reopen', 'map.apply'} and len(intervening) > 0
                 and len(intervening) == before['latest_event_sequence'] - payload.expected_sequence
                 and all(event['event_type'] == 'patrol.sampled' for event in intervening))
             if not only_samples:

@@ -127,6 +127,14 @@ def action_plan(world, state, vehicle, action, resident_id=None, water_source_id
         base['water_sources'] = connection_options(world, state, vehicle)
         obstacles = [o for o in world["objects"] if o["type"] == "building"]
         origin = world["fire_origin"]; position = (vehicle["x"], vehicle["y"])
+        candidates = [src for src in state['fire'].get('sources', []) if src['intensity'] > 0
+                      and clear_segment(position, src['origin'][:2], obstacles)]
+        if candidates:
+            source = min(candidates, key=lambda s: math.dist(position, s['origin'][:2]))
+            origin = dict(x=source['origin'][0], y=source['origin'][1])
+            base['hazard_id'] = source['hazard_id']
+        elif state['fire'].get('sources'):
+            return denied('当前火点均被楼体遮挡，请调整车辆位置或核对楼内处置任务。')
         if water_source_id and not any(item['id'] == water_source_id for item in base['water_sources']):
             return denied('所选水源不属于本场冻结场景，请重新选择。')
         water = [item for item in base['water_sources'] if item['can_connect'] and

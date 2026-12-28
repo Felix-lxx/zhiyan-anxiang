@@ -13,7 +13,7 @@ watch([()=>props.task.id,()=>props.draftScope],()=>{
   try{evidence.value=props.draftScope?localStorage.getItem(`zhiyan_task_draft:${props.draftScope}:${props.task.id}`)??'':''}catch{evidence.value=''}
 },{immediate:true})
 watch(evidence,value=>{try{if(props.draftScope)localStorage.setItem(`zhiyan_task_draft:${props.draftScope}:${props.task.id}`,value)}catch{/* Submission retains the visible text if local storage is unavailable. */}})
-const label = computed(() => props.task.status==='verifying'&&props.task.action_report_required?(props.task.action_reported_at!=null?'待提交核验':'现场操作与报告'):({ waiting: '等待火情确认', pending: '待接收', executing: '前往目标', verifying: '处置与核验', completed: '已完成' }[props.task.status] ?? '历史任务'))
+const label = computed(() => props.task.status==='verifying'&&props.task.action_report_required?(props.task.action_reported_at!=null?'待提交核验':'现场操作与报告'):({ waiting: props.task.trigger==='hazard_check'?'等待巡检发现隐患':'等待火情确认', pending: '待接收', executing: '前往目标', verifying: '处置与核验', completed: '已完成' }[props.task.status] ?? '历史任务'))
 const urgency = computed(() => props.task.status === 'completed' ? 'done' : props.task.overdue ? 'overdue' : (props.task.remaining_seconds ?? Number.POSITIVE_INFINITY) <= 10 ? 'critical' : (props.task.remaining_seconds ?? Number.POSITIVE_INFINITY) <= 30 ? 'warning' : 'normal')
 const visibleBlockers=computed(()=>(props.task.blockers??[]).filter(reason=>!(props.task.operation?.phase==='working'&&/^处置还需 \d+ 秒$/.test(reason))))
 </script>
@@ -25,6 +25,9 @@ const visibleBlockers=computed(()=>(props.task.blockers??[]).filter(reason=>!(pr
     <header><span>{{ task.responsible_role ?? '历史处置任务' }}</span><strong :data-overdue="task.overdue || task.completed_on_time===false">{{ task.status === 'completed' ? (task.completed_on_time===false?'超时核验':'已核验') : task.overdue ? '已超时 · 可补救' : `${task.remaining_seconds ?? task.deadline_seconds} 秒` }}</strong></header>
     <h3>{{ task.title }}</h3><p>{{ task.target }}</p>
     <div class="task-workflow__state"><AppIcon :name="task.status === 'completed' ? 'tasks' : 'target'" /><span>{{ label }}<template v-if="task.assignee"> · {{ task.assignee }}</template></span></div>
+    <p v-if="task.trigger==='hazard_check' && director && running && !readonly" class="patrol-task-tip">
+      {{task.status==='waiting'?'巡检车正在自动采样，发现隐患后才能接收任务。':task.status==='pending'?'单人练习请点「总控代办此任务」，多人练习由责任岗位接收。':task.status==='executing'?'核对隐患位置，确认到位后点「回执已到达目标」。':task.status==='verifying'?'填写至少 6 字的现场处置结果。满足下方条件后点「提交核验证据」。':'回执已记录，请查看当前训练任务以继续。'}}
+    </p>
     <ol v-if="task.kind" class="task-workflow__steps" aria-label="任务处置步骤"><li :data-done="!['waiting','pending'].includes(task.status)">接收</li><li :data-done="['verifying','completed'].includes(task.status)">到位</li><li v-if="task.action_report_required" :data-done="task.action_reported_at!=null">动作报告</li><li :data-done="task.status === 'completed'">核验</li></ol>
     <p v-if="task.staff_id">作业岗位：{{task.staff_name??'夜班值守岗位'}}。{{task.action_reported_at!=null||task.status==='completed'?'岗位已释放；责任与证据记录保留。':task.action_report_required?'完成动作报告后释放，核验仍由当前责任人提交。':'完成核验或撤回接收后释放。'}}</p><p v-if="task.evidence" class="task-workflow__evidence">结果证据：{{ task.evidence }}</p>
     <div v-if="task.operation && task.status==='verifying'" class="task-workflow__operation" aria-live="polite">

@@ -25,7 +25,18 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
     parameters.setdefault('training_mode', 'assessment')
     parameters['initial_time_scale'] = float(parameters.get('initial_time_scale') if parameters.get('initial_time_scale') is not None else 1)
     patrol = None
-    if contract.code == 'outdoor_patrol':
+    custom = contract.code == 'outdoor_patrol' and parameters.get('fire_source_type') == 'custom'
+    if custom:
+        from app.services.custom_layout import validate_layout
+        # The scene's editable fields are separate from the run's clock policy.
+        parameters.update(validate_layout(session, version.community_version_id,
+                                          {k:v for k,v in parameters.items() if k not in {'training_mode','initial_time_scale'}}))
+        parameters['initial_blocked_edge_ids'] = list(dict.fromkeys(
+            eid for mark in parameters['placements'] if mark['kind'] == 'block' for eid in mark['edge_ids']))
+        parameters['fire_source'] = {'schema_version': 1, 'source_type': 'custom',
+                                     'location': {'kind': 'ground', 'community_version_id': version.community_version_id}}
+        source_object = None
+    elif contract.code == 'outdoor_patrol':
         from app.services.patrol_world import freeze_patrol, validate_patrol_location
         config, site = validate_patrol_location(session, version.community_version_id, parameters)
         patrol = freeze_patrol(config, site)
@@ -52,7 +63,9 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
         x, y = float(obj.geometry.get("x", 50)), float(obj.geometry.get("y", 50))
         entry = min(nodes, key=lambda n: math.dist((x, y), (n["x"], n["y"]))) if nodes else {"x": x, "y": y}
         objects.append({"id": obj.id, "name": obj.name, "type": obj.object_type.value, "x": x, "y": y, "entry": {"x": entry["x"], "y": entry["y"]}, "width": max(2, min(20, float(obj.properties.get("width", 5)))), "depth": max(2, min(20, float(obj.properties.get("depth", 3)))), "floors": max(1, min(20, int(obj.properties.get("floors", 6)))), "properties": deepcopy(obj.properties)})
-    if patrol:
+    if custom:
+        source = {'name': '等待地图事件', 'x': 50., 'y': 50., 'entry': {'x': 50., 'y': 50.}}
+    elif patrol:
         origin = by_id[patrol['origin_node_id']]
         px, py = origin['x'], origin['y']
         source = {'name': '室外巡检隐患', 'x': px, 'y': py, 'entry': {'x': px, 'y': py}}
@@ -72,12 +85,14 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
     home = min(buildings, key=lambda obj: (obj['name'], obj['id'])) if patrol else (
         source if kitchen else min(buildings, key=lambda o: math.dist((source["x"], source["y"]), (o["x"], o["y"]))) if buildings else source)
     station = source if patrol else next((o for o in objects if o["type"] == "micro_fire_station"), home)
-    count = max(1, min(1000, int(parameters.get("resident_count", 18))))
+    count = max(0 if custom else 1, min(1000, int(parameters.get("resident_count", 18))))
     residents = [{"id": f"resident-{i + 1}", "label": f"居民 {i + 1:02d}", "vulnerable": i in {2, 7, 14}, "building_id": home.get("id"), "x": home["entry"]["x"] + (i % 5 - 2) * .28, "y": home["entry"]["y"] + ((i // 5) % 12 - 5.5) * .25} for i in range(count)]
     tasks = []
     # An explicitly schematic indoor model. Only newly created worlds opt in;
     # existing frozen worlds retain their original replay behaviour.
     for i, resident in enumerate(residents):
+        if custom:
+            resident['vulnerable'] = False
         building = home if kitchen else buildings[i % len(buildings)] if buildings else home
         floor = (parameters['fire_floor'] - 1 + i) % building['floors'] + 1 if kitchen else (i // max(1, len(buildings))) % building.get("floors", 1) + 1
         resident.update(building_id=building.get("id"), floor=floor, indoor_stage="room", current_floor=float(floor),
@@ -112,6 +127,9 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
     from app.services.response_staff import roster
     # Freeze identifiable resource slots along with the world, not on each command.
     response_staff = roster({"robot_origin": station["entry"]})
+    if custom:
+        response_staff = [{**response_staff[0], 'id': f'escort-{i+1}', 'name': f'模拟值守员 {i+1}'}
+                          for i in range(parameters['duty_staff_count'])]
     world = add_spatial_layout({"scenario_contract": contract.payload(), "response_staff": response_staff, "scene_version_id": version.id, "community_version_id": version.community_version_id, "parameters": parameters, "objects": objects, "residents": residents, "fire_source": fire_source, "fire_origin": deepcopy(fire_source["position"]), "robot_origin": station["entry"], "inspection_target": deepcopy(fire_source["access_position"]), "broadcast_target": home["entry"], "tasks": tasks, "road_network": {"nodes": nodes, "edges": edges}}, home)
     if patrol:
         world.update(patrol=patrol, ignition_mode='patrol_timeout')
@@ -144,6 +162,9 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
             tasks[0]['title'] = '核查楼门告警及室内处置结果'
         elif config.hazard_type=='charging_shed':
             tasks[0]['title'] = '核查车棚告警及处置结果'
+    if custom:
+        from app.services.custom_layout import freeze_layout
+        freeze_layout(world)
     from app.services.community_training import freeze_community
     freeze_community(world)
     from app.services.task_workflow import freeze_workflow
@@ -151,7 +172,7 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
     from app.services.water_resources import freeze_resources, vehicle_obstacles
     world['water_resources'] = freeze_resources(world)
     world['road_network']['vehicle_obstacles'] = vehicle_obstacles(world)
-    if not kitchen:
+    if not kitchen and not custom:
         # This case models an exterior plume, not infiltration into apartments.
         # Freeze that domain explicitly; old worlds keep the radial model.
         world['outdoor_smoke_domain'] = 'exterior_v1'

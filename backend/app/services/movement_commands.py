@@ -15,15 +15,18 @@ def assign_residents(runtime, session, drill, payload, identity):
     if drill.status != 'running':
         raise CommandRejected(409, '只有运行中的演练可以指挥居民。')
     world = frozen_world(session, drill)
-    valid_ids = {p['id'] for p in world['residents']} if world else {f'resident-{i}' for i in range(1, 19)}
     if set(payload.forbidden_edge_ids) - {e['id'] for e in (world or {}).get('road_network', {}).get('edges', [])}:
         raise CommandRejected(422, '禁行路段不属于本场冻结路网。')
-    if not set(payload.resident_ids).issubset(valid_ids):
-        raise CommandRejected(422, '包含无效居民编号。')
     events = list(session.scalars(select(DrillEvent).where(DrillEvent.drill_session_id == drill.id).order_by(DrillEvent.sequence)))
     exit_name = '北门' if payload.exit == 'north' else '南门'
     action_name = '重点护送' if payload.action == 'priority_assist' else '分流疏散'
     before = runtime.simulation(session, drill, events, runtime.elapsed(drill))
+    if set(payload.resident_ids) - {p['id'] for p in before['residents']}:
+        raise CommandRejected(422, '包含无效居民编号。')
+    if payload.action != 'priority_assist' and any(
+            p['id'] in payload.resident_ids and p.get('needs_escort') and not p.get('assisted')
+            for p in before['residents']):
+        raise CommandRejected(409, '这位老人需要陪同，请为其安排重点护送。')
     if payload.action!='priority_assist' and any(
         p['id'] in payload.resident_ids and 'child' in p.get('traits',[]) and not p.get('assisted')
         for p in before['residents']):
@@ -33,9 +36,9 @@ def assign_residents(runtime, session, drill, payload, identity):
     if world and world.get('community_training'):
         confirmed = {h['id'] for h in (before.get('community') or {}).get('households', []) if h['notification_state']=='confirmed'}
         waiting = [p['label'] for p in before['residents'] if p['id'] in payload.resident_ids
-                   and p.get('household_id') not in confirmed and p['status']!='evacuated']
+                   and p.get('household_id') not in confirmed and not p.get('map_group') and p['status']!='evacuated']
         waiting_ids = {p['id'] for p in before['residents'] if p['id'] in payload.resident_ids
-                       and p.get('household_id') not in confirmed and p['status'] != 'evacuated'}
+                       and p.get('household_id') not in confirmed and not p.get('map_group') and p['status'] != 'evacuated'}
         if waiting and not receipt_gated:
             raise CommandRejected(409, '请先在当前任务中核实住户收到通知：'+'、'.join(waiting[:5]))
     from app.services.agent_claims import manual_takeover, staff_assignments

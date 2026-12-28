@@ -3,6 +3,7 @@ import type { MapObjectType, RoadEdgeStatus, MapObject, RoadNode, RoadEdge, Reac
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import type { Community } from '../domain/models'
+import SiteIllustration from './SiteIllustration.vue'
 import AppIcon from './AppIcon.vue'
 import UiConfirmDialog from './ui/UiConfirmDialog.vue'
 import { createApiClient } from '../api/client'
@@ -92,6 +93,35 @@ const selectedNode = computed(() => nodes.value.find((item) => item.id === selec
 const connectionStart = computed(() => nodes.value.find((item) => item.id === connectionStartId.value) ?? null)
 const currentVersion = computed(() => props.community.versions[props.community.versions.length - 1]?.name ?? '初始社区版本')
 const gridStep = 2
+const lastMove = ref<{id:string;origin:CanvasPoint}|null>(null)
+const site=computed(()=>({
+  bounds_m:[100,100] as [number,number],nodes:nodes.value,edges:edges.value,
+  objects:objects.value.map(o=>{
+    const size=(key:string,fallback:number)=>Math.max(2,Math.min(20,Number(o.properties[key])||fallback))
+    return {id:o.id,name:o.name,type:o.object_type,...o.geometry,width:size('width',5),depth:size('depth',3)}
+  })
+}))
+function labelAbove(item:MapObject){
+  const y=item.geometry.y+Number(item.properties.depth??3)/2
+  return y>92 || objects.value.some(other=>other.id!==item.id && Math.abs(other.geometry.x-item.geometry.x)<7 &&
+    other.geometry.y>=y && other.geometry.y-y<7)
+}
+const placementPreview=computed(()=>{
+  if(activeLayer.value!=='objects'||(!draftPoint.value&&!selectedObject.value))return null
+  const {x,y,object_type}=form.value
+  if(!Number.isFinite(x)||!Number.isFinite(y))return null
+  const {width,depth}=buildingForm.value
+  if(selectedObject.value && x===selectedObject.value.geometry.x && y===selectedObject.value.geometry.y &&
+      (object_type!=='building'||(width===Number(selectedObject.value.properties.width??5)&&depth===Number(selectedObject.value.properties.depth??3))))return null
+  return {x,y,width:object_type==='building'?width:5,depth:object_type==='building'?depth:3}
+})
+async function undoMove(){
+  const move=lastMove.value, item=selectedObject.value
+  if(!move||item?.id!==move.id||isSaving.value)return
+  const origin={...item.geometry}
+  item.geometry={...move.origin}
+  await persistObjectPosition(item.id,origin,true)
+}
 
 const planningIssues = computed<PlanningIssue[]>(() => {
   const issues: PlanningIssue[] = []
@@ -136,6 +166,7 @@ function clearMessages(): void { actionError.value = ''; actionNotice.value = ''
 function setLayer(layer: 'objects' | 'network'): void { activeLayer.value = layer; setTool('select'); draftPoint.value = null }
 function setTool(tool: CanvasTool): void {
   canvasTool.value = tool; draftPoint.value = null; connectionStartId.value = null; clearMessages()
+  if (tool === 'place-object') resetObjectForm()
   if (tool === 'place-object') actionNotice.value = `在图上点击放置${typeLabel(placementType.value)}，坐标将自动吸附。`
   if (tool === 'place-node') networkNotice.value = '在图上点击确定道路节点位置。'
   if (tool === 'connect') networkNotice.value = '依次点击两个道路节点，预览连线后填写道路参数。'
@@ -198,6 +229,8 @@ async function saveObject(): Promise<void> {
   try {
     const editing = selectedObject.value
     const saved = editing ? await api.patch<MapObject>(mapUrl(editing.id), objectPayload()) : await api.post<MapObject>(mapUrl(), objectPayload())
+    if(editing && (editing.geometry.x!==saved.geometry.x||editing.geometry.y!==saved.geometry.y))
+      lastMove.value={id:saved.id,origin:{...editing.geometry}}
     objects.value = editing ? objects.value.map((item) => item.id === saved.id ? saved : item) : [...objects.value, saved]
     selectObject(saved); canvasTool.value = 'select'; actionNotice.value = editing ? '对象属性与位置已保存。' : '对象已放置，可直接拖动调整。'
   } catch (error) { actionError.value = error instanceof Error ? error.message : '地图对象保存失败，请稍后重试。' }
@@ -231,12 +264,15 @@ async function changeEdgeStatus(edge: RoadEdge, status: RoadEdgeStatus): Promise
   finally { isNetworkSaving.value = false }
 }
 
-async function persistObjectPosition(id: string, origin: CanvasPoint): Promise<void> {
+async function persistObjectPosition(id: string, origin: CanvasPoint, undo=false): Promise<void> {
   const item = objects.value.find((entry) => entry.id === id); if (!item) return
+  isSaving.value=true
   try {
     const saved = await api.patch<MapObject>(mapUrl(id), { geometry: item.geometry }); objects.value = objects.value.map((entry) => entry.id === id ? saved : entry); if (selectedObjectId.value === id) selectObject(saved)
-    actionNotice.value = `${saved.name}已移动到 X ${saved.geometry.x}、Y ${saved.geometry.y}。`
+    lastMove.value=undo?null:{id,origin}
+    actionNotice.value = undo?'已撤销移动，原坐标已恢复。':`${saved.name}已移动到 X ${saved.geometry.x}、Y ${saved.geometry.y}。`
   } catch (error) { item.geometry = origin; if (selectedObjectId.value === id) { form.value.x = origin.x; form.value.y = origin.y }; actionError.value = `${error instanceof Error ? error.message : '位置保存失败。'} 已恢复原位置。` }
+  finally {isSaving.value=false}
 }
 async function persistNodePosition(id: string, origin: CanvasPoint): Promise<void> {
   const node = nodes.value.find((entry) => entry.id === id); if (!node) return
@@ -246,7 +282,7 @@ async function persistNodePosition(id: string, origin: CanvasPoint): Promise<voi
   } catch (error) { node.x = origin.x; node.y = origin.y; if (selectedNodeId.value === id) { nodeForm.value.x = origin.x; nodeForm.value.y = origin.y }; networkError.value = `${error instanceof Error ? error.message : '节点位置保存失败。'} 已恢复原位置。` }
 }
 function startDrag(kind: 'object' | 'node', id: string, event: PointerEvent): void {
-  if (canvasTool.value !== 'select' || event.button !== 0) return
+  if (isSaving.value || canvasTool.value !== 'select' || event.button !== 0) return
   event.preventDefault(); event.stopPropagation()
   if (kind === 'object') { const item = objects.value.find((entry) => entry.id === id); if (!item) return; selectObject(item); dragState.value = { kind, id, origin: { ...item.geometry }, pointerId: event.pointerId, moved: false } }
   else { const node = nodes.value.find((entry) => entry.id === id); if (!node) return; selectNode(node); dragState.value = { kind, id, origin: { x: node.x, y: node.y }, pointerId: event.pointerId, moved: false } }
@@ -255,6 +291,7 @@ function startDrag(kind: 'object' | 'node', id: string, event: PointerEvent): vo
 function handleCanvasPointerMove(event: PointerEvent): void {
   pointerPoint.value = pointFromEvent(event); const dragging = dragState.value; if (!dragging) return
   dragging.moved = dragging.moved || Math.hypot(pointerPoint.value.x - dragging.origin.x, pointerPoint.value.y - dragging.origin.y) >= gridStep
+  if(!dragging.moved || dragging.pointerId!==event.pointerId)return
   if (dragging.kind === 'object') { const item = objects.value.find((entry) => entry.id === dragging.id); if (item) { item.geometry = { ...pointerPoint.value }; form.value.x = item.geometry.x; form.value.y = item.geometry.y } }
   else { const node = nodes.value.find((entry) => entry.id === dragging.id); if (node) { node.x = pointerPoint.value.x; node.y = pointerPoint.value.y; nodeForm.value.x = node.x; nodeForm.value.y = node.y } }
 }
@@ -270,15 +307,17 @@ function handleObjectClick(mapObject: MapObject): void {
 }
 async function nudge(kind: 'object' | 'node', id: string, event: KeyboardEvent): Promise<void> {
   const delta: Record<string, CanvasPoint> = { ArrowLeft: { x: -gridStep, y: 0 }, ArrowRight: { x: gridStep, y: 0 }, ArrowUp: { x: 0, y: -gridStep }, ArrowDown: { x: 0, y: gridStep } }
-  if (!delta[event.key] || canvasTool.value !== 'select') return
+  if (isSaving.value || !delta[event.key] || canvasTool.value !== 'select') return
   event.preventDefault(); const change = delta[event.key]
   if (kind === 'object') { const item = objects.value.find((entry) => entry.id === id); if (!item) return; const origin = { ...item.geometry }; item.geometry = { x: clamp(origin.x + change.x), y: clamp(origin.y + change.y) }; await persistObjectPosition(id, origin) }
   else { const node = nodes.value.find((entry) => entry.id === id); if (!node) return; const origin = { x: node.x, y: node.y }; node.x = clamp(origin.x + change.x); node.y = clamp(origin.y + change.y); await persistNodePosition(id, origin) }
 }
 function handleCanvasClick(event: MouseEvent): void {
   if ((event.target as HTMLElement).closest('.map-marker,.road-node,.network-hit-line,.map-diagnostic-pin')) return
+  if(!['place-object','place-node'].includes(canvasTool.value))return
   const point = pointFromEvent(event); draftPoint.value = point
   if (canvasTool.value === 'place-object' && activeLayer.value === 'objects') {
+    if(selectedObject.value){resetObjectForm();draftPoint.value=point}
     selectedObjectId.value = null; form.value = { object_type: placementType.value, name: `${typeLabel(placementType.value)} ${objects.value.filter((item) => item.object_type === placementType.value).length + 1}`, x: point.x, y: point.y, note: '' }
     actionNotice.value = `已吸附到 X ${point.x}、Y ${point.y}，确认名称后保存。`; void nextTick(() => objectNameInput.value?.select())
   } else if (canvasTool.value === 'place-node' && activeLayer.value === 'network') {
@@ -349,7 +388,7 @@ onMounted(async () => { await Promise.all([loadObjects(),loadNetwork()]);await l
     <section class="workspace-content" aria-labelledby="map-title">
       <div class="map-heading">
         <div><h1 id="map-title">{{ community.name }} · 社区地图</h1><p>{{ community.address || '未登记地址' }} · {{ currentVersion }}</p></div>
-        <p class="map-heading__note">直接在画布上布置对象、连接道路。所有位置变更实时保存到当前社区版本。</p>
+        <p class="map-heading__note">拖动和方向键移动会即时写入「{{currentVersion}}」。新增对象和属性修改需确认保存，已创建的演练场次保持原样。</p>
       </div>
 
       <div class="map-workbench">
@@ -364,37 +403,66 @@ onMounted(async () => { await Promise.all([loadObjects(),loadNetwork()]);await l
             <template v-else><button type="button" :aria-pressed="canvasTool === 'place-node'" @click="setTool('place-node')"><AppIcon name="plus" />放置节点</button><button type="button" :disabled="nodes.length < 2" :aria-pressed="canvasTool === 'connect'" @click="setTool('connect')"><AppIcon name="route" />连接两点</button></template>
             <span class="map-coordinate-readout">X {{ pointerPoint.x }} · Y {{ pointerPoint.y }} · 吸附 {{ gridStep }}</span>
           </div>
+          <div class="map-key">
+            <strong>↑ 北</strong><span>每格 10 × 10 米</span><span style="--ink:#668a9c">住宅</span><span style="--ink:#ac7c36">车棚</span><span style="--ink:#b85145">消防站</span><span style="--ink:#198064">出口</span><span style="--ink:#745085">集合点</span><span style="--ink:#ab4040">消火栓</span><span style="--ink:#83918c">道路</span><span style="--ink:#d79235">受限</span><span style="--ink:#b94839">封闭</span>
+          </div>
           <label v-if="nearbyObjects.length > 1" class="map-nearby-picker">此处 {{nearbyObjects.length}} 个相近对象
             <select :value="selectedObjectId" @change="selectNearby"><option v-for="item in nearbyObjects" :key="item.id" :value="item.id">{{item.name}}</option></select>
             <span>选择具体对象后可拖动或用方向键移动，坐标保持真实位置。</span>
           </label>
 
+          <div class="map-sheet">
+            <div class="map-index">
+              <strong>{{activeLayer==='objects'?'地图对象':'道路节点'}} · {{activeLayer==='objects'?objects.length:nodes.length}}</strong>
+              <button v-for="item in activeLayer==='objects'?objects:[]" :key="item.id" type="button" :aria-pressed="selectedObjectId===item.id" @click="setTool('select');selectObject(item)">
+                <i :class="'map-marker--'+item.object_type"></i>{{item.name}}<small>X {{item.geometry.x}} · Y {{item.geometry.y}}</small>
+              </button>
+              <button v-for="n in activeLayer==='network'?nodes:[]" :key="n.id" type="button" :aria-pressed="selectedNodeId===n.id" @click="setTool('select');selectNode(n)">{{n.name}}</button>
+            </div>
           <div v-if="(activeLayer === 'objects' && isLoading) || (activeLayer === 'network' && isNetworkLoading)" class="map-canvas map-canvas--state">正在读取社区空间数据…</div>
           <div v-else-if="(activeLayer === 'objects' && loadError) || (activeLayer === 'network' && networkError && !nodes.length)" class="map-canvas map-canvas--state map-canvas--error" role="alert"><p>{{ activeLayer === 'objects' ? loadError : networkError }}</p><button class="secondary-button" type="button" @click="activeLayer === 'objects' ? loadObjects() : loadNetwork()">重新加载</button></div>
           <div v-else ref="canvasRef" class="map-canvas map-canvas--interactive" :data-tool="canvasTool" @click="handleCanvasClick" @pointermove="handleCanvasPointerMove" @pointerup="finishDrag" @pointercancel="finishDrag">
+            <svg class="map-plan" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              <SiteIllustration :site="site" :selected="selectedObjectId" grid/>
+              <rect v-if="placementPreview" :x="placementPreview.x-placementPreview.width/2" :y="placementPreview.y-placementPreview.depth/2"
+                :width="placementPreview.width" :height="placementPreview.depth" fill="#ffcf7277" stroke="#9b551c" stroke-dasharray=".8 .4" stroke-width=".4"/>
+            </svg>
             <svg v-if="activeLayer === 'network'" class="network-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               <g v-for="edge in edges" :key="edge.id" @click.stop="selectEdge(edge)"><line class="network-hit-line" :x1="nodeById(edge.start_node_id)?.x" :y1="nodeById(edge.start_node_id)?.y" :x2="nodeById(edge.end_node_id)?.x" :y2="nodeById(edge.end_node_id)?.y" /><line :class="[`network-line--${edge.status}`, { 'network-line--selected': edge.id === selectedEdgeId }]" :x1="nodeById(edge.start_node_id)?.x" :y1="nodeById(edge.start_node_id)?.y" :x2="nodeById(edge.end_node_id)?.x" :y2="nodeById(edge.end_node_id)?.y" /></g>
               <line v-if="connectionStart" class="network-line--draft" :x1="connectionStart.x" :y1="connectionStart.y" :x2="pointerPoint.x" :y2="pointerPoint.y" />
             </svg>
             <p v-if="activeLayer === 'objects' && !objects.length && !draftPoint" class="map-empty-copy">选择上方对象类型，点击“放置到图上”，再在画布中确定位置。</p>
             <p v-if="activeLayer === 'network' && !nodes.length && !draftPoint" class="map-empty-copy">点击“放置节点”，先标出路口、楼门或疏散出口。</p>
-            <button v-for="group in objectMarkerGroups" :key="group.object.id" class="map-marker" :class="`map-marker--${group.object.object_type}`" :data-selected="group.object.id === selectedObjectId" :data-short="group.members.length>1 ? group.members.length+'处' : compactObjectLabel(group.object)" :data-dragging="dragState?.kind === 'object' && dragState.id === group.object.id" :style="{ left: `${group.object.geometry.x}%`, top: `${group.object.geometry.y}%` }" type="button" :aria-label="group.members.length>1 ? `${group.object.name}附近${group.members.length}个对象，选择后可切换具体对象` : `${group.object.name}，拖动或使用方向键调整位置`" @pointerdown="(group.members.length===1 || selectedObjectId===group.object.id) && startDrag('object', group.object.id, $event)" @click.stop="handleObjectClick(group.object)" @keydown="nudge('object', group.object.id, $event)"><span>{{ typeLabel(group.object.object_type) }}</span><strong>{{ group.object.name }}</strong></button>
+            <button v-for="group in objectMarkerGroups" :key="group.object.id" class="map-marker" :data-above="labelAbove(group.object)" :title="group.members.map(o=>o.name).join('、')" :class="`map-marker--${group.object.object_type}`" :data-selected="group.object.id === selectedObjectId" :data-short="group.members.length>1 ? group.members.length+'处' : compactObjectLabel(group.object)" :data-dragging="dragState?.kind === 'object' && dragState.id === group.object.id" :style="{ left: `${group.object.geometry.x}%`, top: `${group.object.geometry.y}%`, '--offset': (Number(group.object.properties.depth??3)/2 * canvasSize.height/100+3)+'px' }" type="button" :aria-label="group.members.length>1 ? `${group.object.name}附近${group.members.length}个对象，选择后可切换具体对象` : `${group.object.name}，拖动或使用方向键调整位置`" @pointerdown="(group.members.length===1 || selectedObjectId===group.object.id) && startDrag('object', group.object.id, $event)" @click.stop="handleObjectClick(group.object)" @keydown="nudge('object', group.object.id, $event)"><span>{{ typeLabel(group.object.object_type) }}</span>
+              <AppIcon v-if="['fire_hydrant','fire_lane','assembly_point','exit','road'].includes(group.object.object_type)"
+                :name="group.object.object_type==='fire_hydrant'?'hydrant':group.object.object_type==='assembly_point'?'people':group.object.object_type==='exit'?'door':'route'" :size="18"/>
+              <strong>{{ group.object.name }}</strong></button>
             <button v-for="node in activeLayer === 'network' ? nodes : []" :key="node.id" class="road-node" :class="{ 'road-node--exit': node.is_exit, 'road-node--isolated': reachability?.unreachable_node_ids.includes(node.id) }" :data-selected="node.id === selectedNodeId || node.id === connectionStartId" :data-short="node.is_exit ? '门' : '点'" :data-dragging="dragState?.kind === 'node' && dragState.id === node.id" :style="{ left: `${node.x}%`, top: `${node.y}%` }" type="button" :aria-label="`${node.name}${node.is_exit ? '，疏散出口' : ''}`" @pointerdown="startDrag('node', node.id, $event)" @click.stop="handleNodeClick(node)" @keydown="nudge('node', node.id, $event)"><span>{{ node.is_exit ? '出口' : '节点' }}</span><strong>{{ node.name }}</strong></button>
-            <div v-if="draftPoint" class="map-draft-marker" :style="{ left: `${draftPoint.x}%`, top: `${draftPoint.y}%` }"><span>待保存</span></div>
+            <div v-if="draftPoint || placementPreview" class="map-draft-marker" :style="{ left: `${placementPreview?.x??draftPoint?.x}%`, top: `${placementPreview?.y??draftPoint?.y}%` }"><span>待保存</span></div>
             <button v-for="issue in planningIssues.filter((item) => item.layer === activeLayer && item.point)" :key="issue.id" class="map-diagnostic-pin" :data-tone="issue.tone" :style="{ left: `${issue.point?.x}%`, top: `${issue.point?.y}%` }" type="button" :aria-label="issue.title" @click.stop="focusIssue(issue)">!</button>
             <aside v-if="diagnosticsOpen" class="map-diagnostics" aria-label="规划检查结果"><div><strong>规划检查</strong><button type="button" aria-label="关闭规划检查" @click="diagnosticsOpen = false"><AppIcon name="close" /></button></div><p v-if="!planningIssues.length">当前未发现基础空间配置问题。</p><button v-for="issue in planningIssues" v-else :key="issue.id" type="button" :data-tone="issue.tone" @click="focusIssue(issue)"><strong>{{ issue.title }}</strong><span>{{ issue.detail }}</span></button></aside>
+          </div>
           </div>
           <p class="map-stage__caption"><strong>{{ canvasTool === 'select' ? '操作：拖动对象调整位置；方向键可微调。' : canvasTool === 'connect' ? (connectionStart ? `已选择 ${connectionStart.name}，请点击终点。` : '依次点击两个节点创建道路。') : '点击画布确定位置，坐标自动吸附。' }}</strong><span>{{ activeLayer === 'objects' ? `${objects.length} 个对象` : `${nodes.length} 个节点 · ${edges.length} 条道路` }}</span></p>
         </section>
 
         <aside v-if="activeLayer === 'objects'" class="map-inspector" aria-labelledby="inspector-title">
           <div class="map-inspector__heading"><h2 id="inspector-title">{{ selectedObject ? '对象属性' : draftPoint ? '确认放置' : '空间对象' }}</h2><button v-if="selectedObject || draftPoint" class="text-action" type="button" :disabled="isSaving || isDeleting" @click="resetObjectForm">取消选择</button></div>
-          <p>{{ selectedObject ? '属性修改与拖拽位置保存到同一社区版本。' : draftPoint ? '核对名称和位置后保存。' : '从画布上选择对象，或使用放置工具新增。' }}</p>
+          <div v-if="!selectedObject && !draftPoint" class="map-lesson">
+            <strong>{{canvasTool==='place-object'?'点一下地图上的空地':'先点选一栋住宅'}}</strong>
+            <p>{{canvasTool==='place-object'?'橙色虚线显示放置范围。确认位置和名称后再保存。':'试着点击楼顶，查看建筑尺寸和坐标。想增加设施？选好类型后点「放置到图上」。'}}</p>
+          </div>
+          <p v-else>{{ selectedObject ? '已选中 '+selectedObject.name+' · '+typeLabel(selectedObject.object_type) : draftPoint ? '核对名称和位置后保存。' : '从画布上选择对象，或使用放置工具新增。' }}</p>
+          <button v-if="selectedObject && lastMove?.id===selectedObject.id" type="button" class="secondary-button" :disabled="isSaving" @click="undoMove">撤销上次移动</button>
+          <details class="map-tips"><summary>如何放置和移动对象？</summary>
+            <p>例如在路边增加消火栓，先选「消火栓」，点「放置到图上」，再点道路旁空地。核对待保存位置和名称后点「确认放置对象」，取消选择可放弃预览。</p>
+            <p>选「选择与拖动」后拖动标记或按方向键移动，每步 2 米。也可编辑坐标预览，再保存对象属性。路口和道路请在「道路网络」单独编辑。</p>
+          </details>
           <form class="map-object-form" @submit.prevent="saveObject">
             <label for="object-type">对象类型</label><select id="object-type" v-model="form.object_type"><option v-for="type in objectTypes" :key="type.value" :value="type.value">{{ type.label }}</option></select>
             <label for="object-name">对象名称</label><input id="object-name" ref="objectNameInput" v-model="form.name" required minlength="2" maxlength="120" placeholder="例如：1 号住宅楼" />
             <div class="coordinate-fields"><div><label for="object-x">横坐标 X</label><input id="object-x" v-model.number="form.x" type="number" required min="0" max="100" step="any" /></div><div><label for="object-y">纵坐标 Y</label><input id="object-y" v-model.number="form.y" type="number" required min="0" max="100" step="any" /></div></div>
-            <p class="form-hint">坐标可精确输入，也可直接拖动图上对象。</p>
+            <p class="form-hint">左上角为原点，X 向右、Y 向下，单位为米。坐标表示对象中心。</p>
             <label for="object-note">现场备注 <span>可选</span></label><textarea id="object-note" v-model="form.note" rows="3" maxlength="500" placeholder="例如：六层住宅，东侧有疏散楼梯。"></textarea>
             <details v-if="form.object_type==='building'" class="map-building-properties"><summary>住宅尺寸与房间表</summary>
               <label>楼层数<input v-model.number="buildingForm.floors" type="number" min="1" max="20" step="1" required/></label>

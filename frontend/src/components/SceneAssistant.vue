@@ -393,7 +393,7 @@ onBeforeUnmount(() => { for (const [element, wasInert] of inertSiblings) element
         <p class="scene-assistant__notice">{{pendingText?'回答正在逐段生成，可随时停止；完整回答核对后显示引用。':'先核对现场和资料；有新内容时会直接显示。'}}</p>
       </section>
       </div>
-      <div v-if="error" class="scene-assistant__error" role="alert"><p>{{ error }}</p><button type="button" :disabled="pending" @click="send(lastQuestion)">重试本次问题</button></div>
+      <div v-if="error" class="scene-assistant__error" role="alert"><p>{{ error }}</p><button v-if="error.includes('关注对象不属于')" type="button" @click="error='';emit('close')">返回场景重选对象</button><button v-else type="button" :disabled="pending" @click="send(lastQuestion)">重试本次问题</button></div>
     </div>
     <div v-show="activeView==='plan'" class="scene-assistant__log" aria-label="目标计划工作区">
       <AgentPlanWorkspace :embedding-available="embeddingAvailable" @household="id=>navigate({kind:'households',household_id:id,label:'核实住户通知'})" @building-focus="id=>emit('buildingFocus',id)" @passage="id=>navigate({kind:'focus',object_kind:'passage',edge_id:id,label:'定位放行通道'})"

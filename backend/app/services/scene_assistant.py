@@ -158,6 +158,13 @@ def offline_reply(question: str, context: dict) -> tuple[str, list[dict]]:
         return (RECEIPT_RULES + "[S11]\n本场未提供逐户收到通知记录，不能据任务接收或到位推断住户已收到通知。",
                 [{'kind': 'missions', 'label': '查看责任任务与回执'}, {'kind': 'rollcall', 'label': '查看集合清点'}]
                 if context['spatial_supported'] else [{'kind': 'missions', 'label': '查看历史任务记录'}])
+    focus = context.get('selection') or {}
+    if focus.get('type') == 'gas_valve' and any(word in question for word in
+            (focus['label'], '燃气阀', '这个', '此对象', '下一步', '它')):
+        action = '查看该时刻的任务记录' if context['historical'] else '查看处置任务'
+        return (f"{focus['label']}当前状态为{focus['detail']}。[S6]\n"
+                "请在「切断厨房燃气」任务中核对目标楼层、到位回执与核验证据。定位目标不会改变阀门状态。",
+                [{'kind': 'missions', 'label': action}])
     if context.get('indoor') and any(word in question for word in ('厨房', '房门', '烟气', '楼层')):
         indoor = context['indoor']
         zones = '；'.join(f"{zone['name']}烟气{round(zone['smoke_density']*100)}%" for zone in indoor['zones'][:4])

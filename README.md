@@ -4,7 +4,9 @@
 
 ## 联合演练与专业复盘
 
-本机双击 `start.cmd`，进入 [智演安巷工作台](http://127.0.0.1:5173/)。[使用手册](docs/guides/联合演练使用手册.md) · [演练与验收记录](docs/reports/联合演练验收与修复记录.md) · [联合演练 PDF](docs/reports/联合演练样本/ZA-2330E3F892E187B3.pdf) · [实机录像](docs/reports/联合演练样本/E-replay.mp4)
+本机双击 `start.cmd`，进入 [智演安巷工作台](http://127.0.0.1:5173/)。若默认端口已占用，请使用启动窗口显示的地址。重复双击会优先连接同一配置下已启动的工作台。[使用手册](docs/guides/联合演练使用手册.md) · [演练与验收记录](docs/reports/联合演练验收与修复记录.md) · [联合演练 PDF](docs/reports/联合演练样本/ZA-2330E3F892E187B3.pdf) · [实机录像](docs/reports/联合演练样本/E-replay.mp4)
+
+在「自定义巡检」中选择「自由布置」，可直接在三维或平面地图上点火、放老人、划线封路。演练中打开「布置」可临时触发事故。原来的路线配置位于「盲巡设置」。[操作与验收清单](docs/guides/自定义演练-操作与验收清单.md) · [建模清单与重建方法](model/scripts/incidents/README.md)
 
 ![联合演练第 34 秒的救护车与工作台](docs/reports/联合演练样本/E-workbench.png)
 

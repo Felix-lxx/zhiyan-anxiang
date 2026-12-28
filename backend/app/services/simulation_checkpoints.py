@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from threading import RLock
 
-ENGINE_REVISION = 16
+ENGINE_REVISION = 17
 _states = OrderedDict()
 _lock = RLock()
 

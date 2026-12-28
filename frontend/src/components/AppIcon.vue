@@ -2,6 +2,20 @@
 const props = withDefaults(defineProps<{ name: string; size?: number; strokeWidth?: number }>(), { size: 20, strokeWidth: 1.8 })
 
 const paths: Record<string, string[]> = {
+  elder: ['M14 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0M5 14l2-4 4-2 2 5h4M11 8l-2 7-4 6M9 15l4 2v4M16 15v-1a2 2 0 0 1 4 0v7'],
+  undo: ['m9 5-6 6 6 6M4 11h9a7 7 0 0 1 7 7v1'],
+  redo: ['m15 5 6 6-6 6M20 11h-9a7 7 0 0 0-7 7v1'],
+  move: ['M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3'],
+  tree: ['M12 2 6 10h3l-5 7h16l-5-7h3ZM12 17v5'],
+  collapse: ['M4 20V4h7l-2 6 3 2-3 8zM16 6l5 2-4 12h-5l3-7-2-3zM2 21h20'],
+  burst: ['M12 2l2.4 6.1 6-2.5-3 6 4.6 4-6.6.3-.8 6-4.2-5.2L4 20l2.2-6.5L2 10l6.6-.8Z'],
+  bolt: ['M14 2 4 14h7l-1 8 10-13h-7Z'],
+  map: ['m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2ZM9 3v16m6-14v16'],
+  cube: ['m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10'],
+  minus: ['M5 12h14'],
+  bin: ['M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7'],
+  hydrant: ['M7 21V7a5 5 0 0 1 10 0v14M5 7h14M4 21h16M7 11H3v5h4m10-5h4v5h-4','M14 13a2 2 0 1 1-4 0 2 2 0 1 1 4 0'],
+  people: ['M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21v-2a7 5 0 0 1 14 0v2M16 4a4 4 0 0 1 0 8m2 3q4 1 4 6'],
   door: ['M4 21V3h13v18M7 21V5l7-2v18M11 12h.01M2 21h18'],
   book: ['M3 4h6a4 4 0 0 1 3 2 4 4 0 0 1 3-2h6v15h-6a4 4 0 0 0-3 2 4 4 0 0 0-3-2H3V4Z','M12 6v15'],
   microphone: ['M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0V5Z', 'M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8'],

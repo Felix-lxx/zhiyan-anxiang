@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.routes.auth import AuthenticatedIdentity, get_current_identity
 from app.core.database import get_db
 from app.models.domain import Scene, MapObject, MapObjectType
+from app.schemas.map_director import CustomDrillParameters
 from app.schemas.scene import ChargingShedParametersUpdate, CustomPatrolParameters, KitchenParametersUpdate, SceneCreate, SceneRead, SceneTemplateRead, SimulationPreviewRead, ScenarioCapabilitiesRead, FireSourceCandidateRead
 from app.services.communities import get_community_or_none
 from app.services.scenes import create_scene, list_scenes, list_templates, update_scene_parameters
@@ -14,7 +15,7 @@ from app.services.fire_sources import InvalidFireSource
 from app.services.command_lock import serialized_command
 
 router = APIRouter(tags=["scenes"])
-SceneParameters = CustomPatrolParameters | ChargingShedParametersUpdate | KitchenParametersUpdate
+SceneParameters = CustomDrillParameters | CustomPatrolParameters | ChargingShedParametersUpdate | KitchenParametersUpdate
 
 def owned_community(session: Session, community_id: str, username: str):
     community = get_community_or_none(session, community_id)
@@ -41,9 +42,13 @@ def get_scenes(community_id: str, identity: AuthenticatedIdentity = Depends(get_
 def post_scene(community_id: str, payload: SceneCreate, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     try:
         community = owned_community(session, community_id, identity.username)
-        scene = create_scene(session, community=community, template_id=payload.template_id, name=payload.name)
+        scene = create_scene(session, community=community, template_id=payload.template_id, name=payload.name,
+                             layout=payload.layout.model_dump() if payload.layout else None,
+                             community_version_id=payload.community_version_id)
         if scene is None: raise HTTPException(status_code=422, detail="模板不存在或社区尚无可用版本。")
         return serialize(scene)
+    except InvalidFireSource as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ScenarioUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except HTTPException: raise
@@ -101,14 +106,35 @@ def get_fire_sources(scene_id: str, identity: AuthenticatedIdentity = Depends(ge
     return result
 
 
-@router.get('/scenes/{scene_id}/patrol-map')
-def get_patrol_map(scene_id: str, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+@router.get('/communities/{community_id}/exercise-map')
+def get_exercise_map(community_id: str, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    from app.services.map_objects import current_version
+    from app.services.custom_layout import exercise_map
+    version = current_version(owned_community(session, community_id, identity.username))
+    if not version:
+        raise HTTPException(404, '请先建立社区底图。')
+    return exercise_map(session, version.id)
+
+
+@router.get('/scenes/{scene_id}/exercise-map')
+def get_scene_exercise_map(scene_id: str, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    from app.services.custom_layout import exercise_map
+    return exercise_map(session, _map_version(scene_id, identity, session))
+
+
+def _map_version(scene_id, identity, session):
     scene = session.get(Scene, scene_id)
     if not scene or scene_contract(scene).code != 'outdoor_patrol' or not scene.versions:
         raise HTTPException(404, '该场景没有可用巡检底图。')
     owned_community(session, scene.community_id, identity.username)
+    return scene.versions[-1].community_version_id
+
+
+@router.get('/scenes/{scene_id}/patrol-map')
+def get_patrol_map(scene_id: str, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     from app.services.patrol_world import read_patrol_map
-    return read_patrol_map(session, scene.versions[-1].community_version_id)
+    version_id = _map_version(scene_id, identity, session)
+    return {**read_patrol_map(session, version_id), 'community_version_id': version_id}
 
 
 @router.post('/scenes/{scene_id}/repair-tasks', response_model=SceneRead)
@@ -166,6 +192,9 @@ def build_preview(session: Session, scene: Scene, minute: int, parameter_overrid
             for index, (kind, at, info) in enumerate(patrol_records(patrol, [], elapsed), start=1)]
         events = [SimpleNamespace(**event) for event in records]
         world = observed_patrol_world(world, patrol, events, elapsed, designer=True)
+    elif world.get('ignition_mode') == 'map':
+        from app.services.map_director import preview_schedule
+        events, records = preview_schedule(world, elapsed)
     else:
         records = []
     simulation = simulate_residents(world["road_network"], records, elapsed, world=world)
@@ -174,8 +203,8 @@ def build_preview(session: Session, scene: Scene, minute: int, parameter_overrid
     if patrol:
         simulation['patrol'] = project_patrol(patrol, events, elapsed, 'running', instructor=True)
     intensity, radius = simulation["fire"]["intensity"], simulation["fire"]["smoke_radius"]
-    fire = '未起火' if patrol and intensity == 0 else '初起' if intensity < 35 else '发展' if intensity < 70 else '猛烈'
-    smoke = '无火灾烟气' if patrol and radius == 0 else '轻微' if radius < 15 else '中等' if radius < 30 else '浓厚'
+    fire = '未起火' if intensity == 0 else '初起' if intensity < 35 else '发展' if intensity < 70 else '猛烈'
+    smoke = '无火灾烟气' if radius == 0 else '轻微' if radius < 15 else '中等' if radius < 30 else '浓厚'
     risk = "关注" if intensity < 35 else "警戒" if intensity < 70 else "高风险"
     affected = [obj["name"] for obj in world["objects"] if radius > 0 and math.dist((obj["x"], obj["y"]), (world["fire_origin"]["x"], world["fire_origin"]["y"])) <= radius]
     lane = parameters.get("south_lane_status", "restricted")

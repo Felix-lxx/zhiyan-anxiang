@@ -38,16 +38,26 @@ def list_scenes(session: Session, community_id: str) -> list[Scene]:
     return list(session.scalars(statement))
 
 
-def create_scene(session: Session, *, community: Community, template_id: str, name: str) -> Scene | None:
+def create_scene(session: Session, *, community: Community, template_id: str, name: str,
+                 layout: dict | None = None, community_version_id: str | None = None) -> Scene | None:
     template = session.get(SceneTemplate, template_id)
     version = current_version(community)
     if template is None or version is None:
         return None
     require_available(contract_for(template.code))
+    if layout is not None:
+        from app.services.custom_layout import validate_layout
+        from app.services.fire_sources import InvalidFireSource
+        if template.code != 'outdoor_patrol':
+            raise InvalidFireSource('自由布置仅适用于自定义巡检。')
+        if community_version_id and version.id != community_version_id:
+            raise InvalidFireSource('社区底图已更新，请重新打开场景准备后再布置。')
+        parameters = validate_layout(session, version.id, layout)
+    else:
+        parameters = initial_parameters(session, version.id, template.defaults)
     scene = Scene(community_id=community.id, template_id=template.id, name=name, status=SceneStatus.DRAFT)
     session.add(scene)
     session.flush()
-    parameters = initial_parameters(session, version.id, template.defaults)
     scene_version = SceneVersion(scene_id=scene.id, community_version_id=version.id, version_number=1, status=SceneStatus.DRAFT, parameters=parameters)
     session.add(scene_version); session.flush()
     from app.services.scenario_tasks import ensure_standard_tasks
@@ -65,12 +75,18 @@ def update_scene_parameters(session: Session, *, scene: Scene, parameters: dict)
     if version is None:
         return None
     contract = scene_contract(scene)
-    expected_type = contract.source_types[0]
-    if parameters.get('fire_source_type', 'charging_shed') != expected_type:
+    expected_type = parameters.get('fire_source_type', 'charging_shed')
+    if expected_type not in contract.source_types:
         from app.services.fire_sources import InvalidFireSource
         raise InvalidFireSource('参数类型与案例不一致，请重新选择案例。')
-    merged_parameters = {**version.parameters, **parameters, 'fire_source_type': expected_type}
-    if expected_type == 'outdoor_point':
+    previous = version.parameters
+    if (previous.get('fire_source_type') == 'custom') != (expected_type == 'custom'):
+        previous = {}
+    merged_parameters = {**previous, **parameters, 'fire_source_type': expected_type}
+    if expected_type == 'custom':
+        from app.services.custom_layout import validate_layout
+        merged_parameters = validate_layout(session, version.community_version_id, merged_parameters)
+    elif expected_type == 'outdoor_point':
         from app.services.patrol_world import validate_patrol_location
         validate_patrol_location(session, version.community_version_id, merged_parameters)
     else:

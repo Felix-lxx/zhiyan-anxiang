@@ -43,7 +43,7 @@ html .operations-center--immersive>.director-stage .twin-object-nav select { wid
 /* One flow owns tools and the lower utilities: expansion consumes scroll space,
    never the cutaway button or the legend. The group itself passes scene clicks through. */
 html .operations-center--immersive>.director-stage .scene-spatial-controls {
-  position:absolute; z-index:8; inset:var(--scene-tools-top) auto var(--scene-bottom) 16px;
+  position:absolute; z-index:8; inset:var(--scene-tools-top) auto 12px 12px;
   display:flex; flex-direction:column; gap:12px; width:min(560px,calc(100% - 32px)); min-height:0;
   pointer-events:none;
 }
@@ -70,6 +70,7 @@ html .operations-center--immersive>.director-stage .twin-stage--indoor .spatial-
 html .operations-center--immersive>.director-stage .twin-stage--indoor .spatial-tool-rack :is(.resident-command-inline,.spatial-event-group) { grid-column:1/-1; }
 html .operations-center--immersive>.director-stage .twin-stage--indoor .scene-spatial-footer { flex:0 1 auto; margin-left:auto; }
 html .operations-center--immersive>.director-stage .scene-spatial-footer { display:flex; align-items:flex-start; gap:12px; flex:0 0 auto; margin-top:auto; }
+html .operations-center--immersive>.director-stage .twin-stage__legend :is(span,small){font-size:16px;line-height:1.5}
 html .operations-center--immersive>.director-stage .twin-stage__legend { position:relative; inset:auto; flex:1; min-width:0; width:auto; max-width:none; max-height:112px; overflow:auto; padding:8px; pointer-events:auto; }
 html .operations-center--immersive>.director-stage .indoor-toggle { position:relative; inset:auto; flex:0 0 auto; min-height:44px; pointer-events:auto; }
 html .operations-center--immersive>.director-stage .director-rail { position:absolute; inset:auto 20px var(--scene-bottom) auto; display:flex; width:auto; height:56px; max-height:none; }

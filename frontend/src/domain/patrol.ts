@@ -1,7 +1,12 @@
 export type PointM = [number, number]
-export interface SurveyObject {floors?:number;rooms?:Array<{key:string;label:string}>;id:string;name:string;type:string;x:number;y:number;width:number;depth:number}
+export interface SurveyObject {floors?:number;rooms?:Array<{key:string;label:string;x?:number;y?:number}>;id:string;name:string;type:string;x:number;y:number;width:number;depth:number;entry?:{x:number;y:number}}
+export interface SiteApproach {
+  id:string;kind:string;width_meters:number;end_node_id?:string
+  start:{x:number;y:number;height:number};end:{x:number;y:number;height:number}
+}
 export interface SurveySite {
   bounds_m:PointM
+  walkways?:SiteApproach[]
   objects:SurveyObject[]
   nodes: Array<{id:string;name:string;x:number;y:number;is_exit:boolean}>
   edges: Array<{id:string;name:string;start_node_id:string;end_node_id:string;status:string;width_meters:number}>
@@ -69,7 +74,7 @@ export function surveyMapView(site:SurveySite,start_time:string,closures:string[
   const objects=site.objects.map(o=>{
     const distance=(p:{x:number;y:number})=>(o.x-p.x)**2+(o.y-p.y)**2
     const nearest=site.nodes.reduce<{x:number;y:number}>((a,b)=>distance(a)<distance(b)?a:b,site.nodes[0]??o)
-    return {...o,floors:o.floors??1,entry:xy(nearest)}
+    return {...o,floors:o.floors??1,entry:o.entry??xy(nearest)}
   })
   const edges=site.edges.flatMap(e=>{
     const a=byId.get(e.start_node_id),b=byId.get(e.end_node_id)

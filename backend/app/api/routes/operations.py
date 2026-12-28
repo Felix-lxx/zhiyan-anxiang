@@ -37,6 +37,7 @@ from app.services.command_ledger import ledger_feedback, synchronize_records
 from app.services.command_lock import command_elapsed, serialized_command, timed_command
 from app.services.realtime import live_snapshots, snapshot_patch, state_version
 from app.services.patrol_runtime import event_payload, patrol_records, project_patrol
+from app.services.map_director import observed_patrol_world, project_history, settle_schedule
 from app.services.history_export import ReportFormat, report_response
 from app.services.debrief import review_sections
 from app.services.state_store import load_snapshot, persist_snapshot
@@ -92,14 +93,18 @@ def validate_feedback(session: Session, drill: DrillSession, payload: Participan
     if payload.action == "resident_counted":
         if payload.role not in {"居民代表", "物业/网格员"}:
             raise HTTPException(403, "清点由居民代表或物业提交。")
-        if not payload.resident_ids or not set(payload.resident_ids).issubset({p["id"] for p in world["residents"]}):
+        if not payload.resident_ids:
             raise HTTPException(422, "请明确选择本次已核验的居民，不能一键清除所有失联。")
         if world.get("schema_version", 2) >= 3:
             events = list(session.scalars(select(DrillEvent).where(DrillEvent.drill_session_id == drill.id)))
             state = simulation_state(drill, events, session=session)
+            if set(payload.resident_ids) - {p['id'] for p in state['residents']}:
+                raise HTTPException(422, '清点名单中包含不在当前场次的人员。')
             invalid = [p["label"] for p in state["residents"] if p["id"] in payload.resident_ids and p["status"] != "evacuated"]
             if invalid:
                 raise HTTPException(409, "尚未到达集合点，不能清点："+"、".join(invalid))
+        elif set(payload.resident_ids) - {p['id'] for p in world['residents']}:
+            raise HTTPException(422, '清点名单中包含不在当前场次的人员。')
 
 
 @serialized_command
@@ -124,7 +129,9 @@ def advance_engine(session: Session, drill: DrillSession) -> None:
             # provenance. No claim that the outdoor robot entered the kitchen.
             append_event(session, drill, 'robot.alarm_confirmed', '楼内烟感', '室内烟感已确认厨房火情，触发燃气、房门和疏散任务。', {'source': 'indoor_detector', 'zone_id': source_zone['id']})
             types.add('robot.alarm_confirmed')
-    if world.get('patrol'):
+    if world.get('ignition_mode') == 'map':
+        events.extend(settle_map(session, drill, world, events, elapsed))
+    elif world.get('patrol'):
         events.extend(settle_patrol(session, drill, world, events, elapsed))
     elif agent and "robot.inspection_started" not in types:
         target = world["inspection_target"]
@@ -288,7 +295,8 @@ def participant_task_action(drill_id: str, task_id: str, code: str, payload: Tas
 @serialized_command
 def director_task_action(drill_id: str, task_id: str, payload: TaskAction, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     drill = require_drill(session, drill_id, identity.username)
-    task = next((t for t in (frozen_world(session, drill) or {}).get("tasks", []) if t["id"] == task_id), None)
+    tasks = snapshot(session, drill)['tasks'] if task_id.startswith('incident-') else (frozen_world(session, drill) or {}).get('tasks', [])
+    task = next((t for t in tasks if t['id'] == task_id), None)
     if not task:
         raise HTTPException(404, "未找到任务。")
     return perform_task(session, drill, task_id, payload, {"participant_id": "director:" + identity.username, "name": "总控代办：" + identity.username, "role": task["responsible_role"]})
@@ -421,13 +429,22 @@ def settle_patrol(session, drill, world, events, elapsed):
     return recorded
 
 
+def settle_map(session, drill, world, events, cut):
+    runtime = SimpleNamespace(append_event=append_event, simulation_state=simulation_state,
+                              replan_robot_queue=replan_robot_queue, replan_vehicle_fleet=replan_vehicle_fleet)
+    return settle_schedule(runtime, session, drill, world, events, cut)
+
+
 def settle_patrol_at(session, drill, cut):
     """Record due patrol evidence without stopping the clock. Caller owns the drill lock."""
     world = frozen_world(session, drill)
-    if world and world.get('patrol'):
+    if world and (world.get('patrol') or world.get('map_schedule')):
         history = list(session.scalars(select(DrillEvent).where(
             DrillEvent.drill_session_id == drill.id).order_by(DrillEvent.sequence)))
-        settle_patrol(session, drill, world, history, cut)
+        if world.get('map_schedule'):
+            settle_map(session, drill, world, history, cut)
+        else:
+            settle_patrol(session, drill, world, history, cut)
 
 
 def settle_clock(session, drill):
@@ -463,7 +480,7 @@ def plan_robot_route(
         evidence = [{"sequence": event.sequence, "elapsed_seconds": event.elapsed_seconds, "event_type": event.event_type, "payload": event.payload} for event in events]
         live_network = simulate_residents(network, evidence, elapsed, world=world)["road_network"]
         live_network["fire_origin"] = network.get("fire_origin", world["fire_origin"])
-        if world.get('patrol'):
+        if world.get('patrol') or world.get('ignition_mode') == 'map':
             fire = simulation_state(drill, events, elapsed, session=session)
             live_network['fire_origin'] = fire['world']['fire_origin']
             live_network['fire_radius_m'] = fire['fire']['smoke_radius']
@@ -626,7 +643,7 @@ def calculate_score_data(session: Session, drill: DrillSession, events: list[Dri
             from app.services.patrol_score import score_patrol
             return score_patrol(history, sim['patrol'])
         from app.services.scoring import score_frozen_world
-        return score_frozen_world(world, history, sim)
+        return score_frozen_world(sim.get('world') or world, history, sim)
     events = events if events is not None else list(session.scalars(select(DrillEvent).where(DrillEvent.drill_session_id == drill.id)))
     event_types = {event.event_type for event in events}
     completed_tasks = {event.payload.get("task_id") for event in events if event.event_type == "task.completed"}
@@ -718,6 +735,8 @@ def simulation_state(
     patrol = world.pop('patrol', None) if world else None
     if patrol:
         world = observed_patrol_world(world, patrol, events, elapsed)
+    if world and world.get('scenario_contract', {}).get('code') == 'outdoor_patrol':
+        project_history(world, events, elapsed)
     # Continuous worlds reconstruct their own roads from frozen inputs. Do not
     # load and deep-copy the same world again to build an unused legacy graph.
     if world and world.get('schema_version', 0) >= 3:
@@ -734,27 +753,6 @@ def simulation_state(
     if patrol:
         simulation['patrol'] = {**project_patrol(patrol, events, elapsed, drill.status), 'objects': world['objects']}
     return simulation
-
-
-def observed_patrol_world(world, patrol, events, elapsed, *, designer=False):
-    ignition = next((e for e in sorted(events,key=lambda e:(e.elapsed_seconds,e.sequence))
-                     if e.event_type=='fire.ignited' and e.elapsed_seconds<=elapsed),None)
-    if ignition or (designer and patrol.get('indoor_environment')):
-        x,y,h = ignition.payload.get('origin',patrol['hazard']['target']) if ignition else patrol['hazard']['origin']
-        world['fire_origin'] = {'x':x,'y':y}
-        world['fire_source']['position'] = dict(world['fire_origin'])
-        world['fire_source']['ignition_position'] = dict(world['fire_origin'])
-        world['training_briefing']['fire_location'] = f'起火点 ({x:.2f}, {y:.2f})'
-        if patrol.get('indoor_environment'):
-            world['indoor_environment'] = patrol['indoor_environment']
-            world['fire_source'] = patrol['fire_source']
-            world['fire_origin']['height'] = h
-            location = patrol['fire_source']['location']
-            world['parameters'].update(fire_source_type='kitchen',fire_floor=location['floor'],fire_room=location['room'],
-                                      fire_source_object_id=location['object_id'])
-            world['training_briefing']['fire_location'] = patrol['fire_source']['name']
-            world.pop('outdoor_smoke_domain',None)
-    return world
 
 
 def vehicle_state(session: Session, drill: DrillSession):
@@ -820,7 +818,7 @@ def preview_vehicle(drill_id: str, payload: VehicleCommand, identity: Authentica
     if vehicle is None:
         raise HTTPException(404, "本场次尚无可调度车辆或路网。")
     if payload.command in ACTION_LABELS:
-        plan = action_plan(frozen_world(session, drill), state, vehicle, payload.command, payload.resident_id, payload.water_source_id)
+        plan = action_plan(state.get('world') or frozen_world(session, drill), state, vehicle, payload.command, payload.resident_id, payload.water_source_id)
         return {**plan, "planned_duration_seconds": plan["duration_seconds"], "kind": "vehicle", "title": f"{vehicle['name']} · {ACTION_LABELS[payload.command]}",
                 "expected_sequence": max((e.sequence for e in events), default=0), "route_points": plan.get("hose_points", plan.get("pickup_points", [])), "rescue_action": payload.command}
     if payload.command != "dispatch" or not payload.target_node_id:
@@ -854,7 +852,7 @@ def command_vehicle(drill_id: str, payload: VehicleCommand, identity: Authentica
             manual_takeover(session, drill.id, 'vehicle.command', payload.model_dump(), effective_elapsed(drill))
     active = vehicle["state"] in {"moving", "blocked", "yielding"}
     if payload.command in ACTION_LABELS:
-        plan = action_plan(frozen_world(session, drill), state, vehicle, payload.command, payload.resident_id, payload.water_source_id)
+        plan = action_plan(state.get('world') or frozen_world(session, drill), state, vehicle, payload.command, payload.resident_id, payload.water_source_id)
         if not plan["can_apply"]: raise HTTPException(409, plan["notice"])
         take_over_owned_vehicle()
         append_event(session, drill, "vehicle.action_started", identity.username, f"{vehicle['name']}开始{ACTION_LABELS[payload.command]}。",
@@ -1139,6 +1137,8 @@ def change_state(drill_id: str, payload: DrillAction, identity: AuthenticatedIde
     append_event(session, drill, event_names[payload.action], "演练总控/导演", {"start": "演练统一时钟已启动。", "pause": "演练已暂停。", "resume": "演练已继续。", "end": "演练已结束并冻结事件。"}[payload.action])
     if payload.action == 'start' and world and world.get('patrol'):
         settle_patrol(session, drill, world, [], 0)
+    if payload.action == 'start' and world and world.get('map_schedule'):
+        settle_map(session, drill, world, [], 0)
     if payload.action == "end":
         session.flush()
         # Freeze the agent result from the same authoritative world and command

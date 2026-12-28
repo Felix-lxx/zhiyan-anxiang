@@ -39,12 +39,15 @@ function agedTimber(mat: THREE.MeshStandardMaterial) {
   }
 }
 
-export async function loadBlenderAsset(name: Asset, signal: AbortSignal): Promise<GLTF> {
-  if (!/^[a-z0-9]+$/.test(name)) throw new Error('无效模型名')
+export type IncidentAsset = 'power' | 'barricade' | 'collapse' | 'burnout'
+export type FailureAsset = `${Extract<Asset, `block${number}`>}-fall`
+export async function loadBlenderAsset(name: Asset | IncidentAsset | FailureAsset, signal: AbortSignal): Promise<GLTF> {
+  if (!/^[a-z0-9]+(?:-fall)?$/.test(name)) throw new Error('无效模型名')
+  const folder = name.endsWith('-fall') || ['power','barricade','collapse','burnout'].includes(name) ? 'incidents' : 'blender'
   const [{ GLTFLoader }, { MeshoptDecoder }, response] = await Promise.all([
     import('three/examples/jsm/loaders/GLTFLoader.js'),
     import('three/examples/jsm/libs/meshopt_decoder.module.js'),
-    fetch(`${import.meta.env.BASE_URL}assets/blender/${name}.glb`, { signal }),
+    fetch(`${import.meta.env.BASE_URL}assets/${folder}/${name}.glb`, { signal }),
   ])
   if (!response.ok) throw new Error(`${name} · HTTP ${response.status}`)
   const manager = new THREE.LoadingManager()
@@ -149,7 +152,7 @@ export class BlenderLibrary {
       request = loadBlenderAsset(name, this.abort.signal)
       this.sources.set(name, request)
     }
-    void request.then(asset => {
+    return request.then(asset => {
       if (this.abort.signal.aborted) return
       const model = asset.scene.clone(true)
       if (place(model) === false) return

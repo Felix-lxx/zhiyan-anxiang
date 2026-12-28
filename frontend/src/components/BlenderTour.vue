@@ -53,8 +53,13 @@ function play(value:boolean) {
 async function select(next: View, at?: number, run=true, drive=false) {
   if (loading.value) return
   play(false)
+  const name=[...tabs,...places,...kitchen].find(([id])=>id===next)?.[1]
+  loading.value=free.value && view.value===next?'正在返回机位…':'正在切换'+(name??'机位')+'…'
   if (kitchenView(next) && !kitchenView(view.value)) loading.value = '正在载入南巷厨房'
   try {
+    // Paint the disabled controls before the first frame of a heavy scene.
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
+    if (!host.value) return
     if (!tour) {
       tour = new Tour(host.value!, t => {time.value=t}, label => {textureStatus.value=label}, active => {free.value=active})
       await tour.init(label => {loading.value=label})
@@ -65,6 +70,7 @@ async function select(next: View, at?: number, run=true, drive=false) {
     view.value = next
     if (at !== undefined) tour.seek(at)
     play(run)
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
   } catch (cause) { report(cause) }
   finally { loading.value=''; starting.value=false }
 }
@@ -136,7 +142,8 @@ onBeforeUnmount(() => { window.removeEventListener('keydown',keyboard); tour?.di
       <span>WASD 移动 · 拖动转向</span>
       <span v-if="free">Q / E 升降 · Shift 加速</span>
       <span>中键上下拖动 / 滚轮缩放</span>
-      <span v-if="free">右键平移 · F 返回机位</span>
+      <span v-if="free">右键平移</span>
+      <button v-if="free" type="button" @click="toggleCamera">找回主体 · F 返回机位</button>
     </aside>
     <footer v-if="!loading&&!native&&!error">
       <div class="angles">
@@ -213,4 +220,10 @@ output{font:12px ui-monospace,monospace;white-space:nowrap;color:#d5e7e0}
 .minimal .hide{opacity:.32}
 .minimal .hide:hover{opacity:1}
 @media(max-width:820px){.hd{display:none}header{top:10px;left:12px;right:12px}nav{top:55px;max-width:100%;overflow:auto}nav button{padding:8px 6px;font-size:12px}.native{top:104px;height:calc(100% - 218px)}.angles{flex-wrap:wrap}.angles button{padding:6px 9px}footer{bottom:12px}.transport{gap:4px;font-size:12px}.transport span{min-width:auto}.status{width:max-content;max-width:85vw}}
+.guide,.transport,.angles,.status{background:#071e19f5}
+.guide,.guide b,.transport,.angles button,output{font-size:16px}
+.guide button{pointer-events:auto;color:#0a3027;background:#a0efcf;font-weight:700;margin-top:6px}
+.transport button,.angles button,.mode{min-height:44px}
+@media(max-width:1180px){.guide{display:none}.guide.free{display:grid;bottom:158px;right:12px;font-size:14px}}
+@media(max-width:820px){.guide.free{bottom:176px;padding:4px}.guide.free :is(span,b){display:none}.guide button{margin:0}.transport,.angles button,output{font-size:14px}.transport{flex-wrap:wrap}.transport input{min-width:60px}.transport span{flex:1}}
 </style>

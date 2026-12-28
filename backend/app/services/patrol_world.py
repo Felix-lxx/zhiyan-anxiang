@@ -36,7 +36,7 @@ def effective_edges(edges, parameters):
     return result
 
 
-def read_patrol_map(session, version_id):
+def read_patrol_map(session, version_id, *, room_centers=False):
     objects = []
     for obj in session.scalars(select(MapObject).where(MapObject.community_version_id == version_id).order_by(MapObject.id)):
         objects.append({'id': obj.id, 'name': obj.name, 'type': obj.object_type.value, 'x': float(obj.geometry['x']),
@@ -53,7 +53,9 @@ def read_patrol_map(session, version_id):
             building = session.get(MapObject,obj['id'])
             try:
                 rooms = kitchen_rooms({**obj,'properties':building.properties}, max(.4,float(building.properties.get('stair_width',1.2))))
-                obj['rooms'] = [{'key':k,'label':r['label']} for k,r in rooms.items()]
+                obj['rooms'] = [{'key':k,'label':r['label'],
+                                 **({'x':r['x'],'y':r['y']} if room_centers else {})}
+                                for k,r in rooms.items()]
             except (ValueError,TypeError,KeyError):
                 obj['rooms'] = []
     return {'bounds_m': BOUNDS, 'objects': objects, 'nodes': nodes, 'edges': edges}

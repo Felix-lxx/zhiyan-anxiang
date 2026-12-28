@@ -24,6 +24,8 @@ export class SceneMaterials {
     return clone
   }
 
+  private pendingDetails = new Set<() => void>()
+
   private photograph(kind: PhotographicSurface, channel: 'diff'|'nor_gl'|'rough', x: number, y: number, fallback?: HTMLCanvasElement) {
     const key = `${kind}:${channel}:${x}:${y}`
     const cached = this.physicalMaps.get(key)
@@ -35,12 +37,14 @@ export class SceneMaterials {
     if (fallback) texture.needsUpdate = true
     this.physicalMaps.set(key, texture)
     const url = `${import.meta.env.BASE_URL}assets/surfaces/${surfaceAssets[kind]}_${channel}_1k.jpg`
-    new THREE.ImageLoader().load(url, image => {
+    const load = () => new THREE.ImageLoader().load(url, image => {
       if (this.closed) return
       // WebGL immutable storage cannot resize a 256px fallback with a 1K
       // sub-image upload. Release its GPU allocation before replacing pixels.
       texture.dispose(); texture.image = image; texture.needsUpdate = true; this.changed()
     }, undefined, () => { /* Keep the operational procedural fallback. */ })
+    if (channel === 'diff' || this.highDetail) load()
+    else this.pendingDetails.add(load)
     return texture
   }
 
@@ -70,7 +74,12 @@ export class SceneMaterials {
   }
 
   setQuality(quality: 'low'|'medium'|'high') {
+    if (this.highDetail === (quality !== 'low')) return
     this.highDetail = quality !== 'low'
+    if (this.highDetail) {
+      this.pendingDetails.forEach(load => load())
+      this.pendingDetails.clear()
+    }
     for (const [material, maps] of this.physicalMaterials) {
       material.normalMap = this.highDetail ? maps.normal : null
       material.roughnessMap = this.highDetail ? maps.roughness : null
@@ -164,6 +173,7 @@ export class SceneMaterials {
 
   dispose() {
     this.closed = true
+    this.pendingDetails.clear()
     this.kitchenMaps.clear()
     const ownedMaterials = new Set([...this.materials.values(), ...this.physicalMaterials.keys()])
     ownedMaterials.forEach(material => material.dispose())

@@ -58,6 +58,15 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
     from app.services.vehicle_traffic import TrafficTimeline
     traffic_at = TrafficTimeline(history).at
     people = []
+    auto = bool(world.get('ignition_mode') == 'map' and world['parameters'].get('auto_evacuate'))
+    alarm_at = next((e['elapsed_seconds'] for e in history if e['event_type']=='robot.alarm_confirmed'), None)
+    additions = {p['id']: (i,p) for i,p in enumerate(world['residents']) if p.get('live_placement')}
+
+    def walker(i, resident):
+        return {**deepcopy(resident), "node_id": resident["start_node_id"], "edge_id": None,
+                "edge_progress": 0., "exit": "north" if i % 2 == 0 else "south", "status": "waiting",
+                "release_at": 10**9, "assisted": False, "smoke_exposure": 0., "congestion": 0.,
+                "travelled": 0., "queue_seconds": 0., "counted": False, "forced_exit": False}
     by_id = {p["id"]: p for p in people}
     helpers = {}
     now, index, revision, flow_revision = 0., 0, 0, 0
@@ -83,10 +92,16 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
             by_id = {p["id"]: p for p in people}
             now, index = saved_time, saved_index
             revision, flow_revision = checkpoint["revision"], checkpoint["flow_revision"]
-            route_cache = {tuple(key): deepcopy(value) for key, value in checkpoint["routes"]}
+            # JSON round trips the forbidden-road tuple inside each cache key
+            # as a list. Restore that tuple as well as the outer key on restart.
+            route_cache = {
+                tuple(tuple(item) if isinstance(item, list) else item for item in key):
+                    None if path is None else [tuple(step) for step in path]
+                for key, path in checkpoint["routes"]
+            }
             for eid, status in checkpoint["edge_statuses"].items(): edges[eid]["status"] = status
     if not restored:
-        people = [{**deepcopy(p), "node_id": p["start_node_id"], "edge_id": None, "edge_progress": 0., "exit": "north" if i % 2 == 0 else "south", "status": "waiting", "release_at": 10**9, "assisted": False, "smoke_exposure": 0., "congestion": 0., "travelled": 0., "queue_seconds": 0., "counted": False, "forced_exit": False} for i, p in enumerate(world["residents"])]
+        people = [walker(i,p) for i,p in enumerate(world["residents"]) if not p.get('live_placement')]
         by_id = {p["id"]: p for p in people}
     staff = staff_roster(world)
     for actor in [*people, *helpers.values()]:
@@ -109,7 +124,13 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         for source in sources:
             r = source['smoke_radius']
             if r>0:
-                depth = r-math.dist(point,source['origin'][:len(point)])
+                # Map incidents advect with the selected wind. The dense core
+                # follows their active front for exposure and route selection.
+                centre = source.get('burn_center', source['origin'])
+                distance = math.dist(point, centre[:len(point)])
+                depth = r-distance
+                if distance < source.get('flame_radius', 0):
+                    depth = r
                 value = max(value,depth/r if relative else depth)
         return value
 
@@ -233,7 +254,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         slot = next((s for s in staff if s.get("available", True) and s["id"] not in busy
                      and (assigned_staff is None or s['id'] == assigned_staff)), None)
         if slot is None: return
-        outdoor = [n for n in nodes.values() if n["kind"] == "outdoor"]
+        outdoor = [n for n in nodes.values() if n["kind"] == "outdoor" and not n.get('map_access')]
         origin = slot.get("origin", world["robot_origin"])
         start = min(outdoor, key=lambda n: math.dist(xyz(n), xyz(origin))) if outdoor else next(n for n in nodes.values() if n["kind"] == "door" and n.get("building_id") == person.get("building_id"))
         previous = next((h for h in reversed(list(helpers.values())) if h.get("staff_id") == slot["id"] and h["state"] == "completed"), None)
@@ -257,6 +278,27 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         anchor = actor.get("edge_from") if retreating(actor) else actor.get("edge_to") if actor.get("edge_id") else actor["node_id"]
         return route(anchor, goal, avoided(actor)) if goal else None
 
+    def respond_to_alarm():
+        # The visual exercise can run by itself. An explicit order takes
+        # precedence, and escort jobs still reserve and walk actual staff.
+        for person in people:
+            if person['status'] in {'evacuated','missing'} or person.get('forced_exit') or person.get('rescue_holds'):
+                continue
+            if person.get('auto_route_revision') != revision:
+                choices = []
+                for direction, hub in graph['destinations'].items():
+                    path = suffix(person, hub)
+                    if path is not None:
+                        choices.append((sum(edges[eid]['length'] for eid, _ in path), direction))
+                if choices:
+                    person['exit'] = min(choices)[1]
+                person['auto_route_revision'] = revision
+            if person.get('needs_escort') and not person['assisted']:
+                if person['id'] not in helpers:
+                    helper_for(person, '自动接应 · '+person['label'])
+                person['awaiting_escort'] = person['id'] not in helpers
+            person['release_at'] = min(person['release_at'], now)
+
     while True:
         if flow_dirty:
             flow_revision += 1
@@ -264,7 +306,24 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
             flow_dirty = False
         while index < len(history) and history[index]["elapsed_seconds"] <= now:
             event = history[index]; payload, kind = event["payload"], event["event_type"]
-            if kind in {"inject.channel_blocked", "road.reopened"}:
+            if kind == 'map.placed':
+                for pid in payload['resident_ids']:
+                    if pid in additions and pid not in by_id:
+                        person = walker(*additions[pid])
+                        by_id[pid] = person
+                        people.append(person)
+                        record_motion(person, now)
+            elif kind == 'map.incident':
+                for pid in payload['affected_ids']:
+                    if pid in by_id and by_id[pid]['status'] != 'evacuated':
+                        p = by_id[pid]
+                        p.setdefault('rescue_holds', {})[payload['task_id']] = payload['title']
+                        p['status'] = 'waiting'
+            elif kind == 'task.completed' and payload.get('task_id','').startswith('incident-'):
+                for p in people:
+                    if p.get('rescue_holds'):
+                        p['rescue_holds'].pop(payload['task_id'], None)
+            elif kind in {"inject.channel_blocked", "road.reopened"}:
                 edge = edges.get(payload.get("blocked_edge_id"))
                 if edge:
                     edge["status"] = "blocked" if kind.startswith("inject") or edge["id"] in invalid_edges else "open"
@@ -350,6 +409,8 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                     p = by_id.get(pid)
                     if p and p["status"] == "evacuated": p.update(counted=True, counted_at_seconds=now)
             index += 1
+        if auto and alarm_at is not None and now >= alarm_at:
+            respond_to_alarm()
         if now >= elapsed: break
         dt = min(.5, elapsed-now, history[index]["elapsed_seconds"]-now if index < len(history) else .5)
         fire, env = environment_at(now)
@@ -366,6 +427,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         # environment; those retain the original half-second capacity rules.
         stationary = (
             not world.get('indoor_environment') and fire["smoke_radius"] >= 48
+            and not (auto and alarm_at is not None and now >= alarm_at and any(p.get('awaiting_escort') for p in people))
             and not env.get("water_suppression")
             and not any(h["state"] == "approaching" or h.get("edge_id") for h in helpers.values())
             and all(not p.get("edge_id") and (
@@ -409,13 +471,15 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 if person["status"] == "evacuated": continue
                 density = exposure_density(person)
                 accumulate_exposure(person, density, dt, now)
+                if person.get('rescue_holds'):
+                    continue
                 helper = helpers.get(person["id"])
                 # Finish (or retreat out of) the occupied segment before waiting
                 # for assistance; freezing inside it can block the approaching helper.
                 if person.get('awaiting_escort') and not person.get('edge_id'):
                     person['status'] = 'waiting'
                     continue
-                if 'child' in person.get('traits',[]) and not person.get('assisted'):
+                if ('child' in person.get('traits',[]) or person.get('needs_escort')) and not person.get('assisted'):
                     continue
                 if person["status"] == "missing" or (helper and helper["state"] in {"approaching", "blocked"} and not person.get('edge_id')) or now < preparation_end(person): continue
                 goal = destination(person)
@@ -587,6 +651,14 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         if person.get('awaiting_escort') and not person.get('edge_id') and person['status'] not in {'evacuated', 'missing'}:
             person['behavior'] = '已接到通知，等待护送批次或人工重新安排'
         if person.get("yielding_vehicle") and person.get("waiting_for_edge") in traffic_at(elapsed): person["behavior"] = "应急车辆通行管控，在路段入口等待放行"
+        if person.get('map_group') and helper and helper['state'] in {'approaching', 'blocked'}:
+            person['behavior'] = '等待值守员前来会合' if helper['state']=='approaching' else '接应路线受阻，请恢复道路'
+        if person.get('rescue_holds'):
+            person['behavior'] = '、'.join(person['rescue_holds'].values())+'影响，原地等待救援核验'
+            person['route_points'] = points[:1]
+            person['route_edge_ids'] = []
+            person['route_reachable'] = False
+            person['remaining_seconds'] = 9999
     for helper in helpers.values():
         if helper.get('purpose') == 'household_visit':
             goal = visit_goal(helper)

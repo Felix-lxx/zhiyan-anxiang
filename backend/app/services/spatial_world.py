@@ -22,7 +22,8 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
     roads["obstacles"] = obstacles
     active_building = home.get("id")
     kitchen = world['parameters'].get('fire_source_type') == 'kitchen'
-    has_layout = kitchen or world['parameters'].get('patrol_indoor_layout')
+    custom = world['parameters'].get('fire_source_type') == 'custom'
+    has_layout = kitchen or custom or world['parameters'].get('patrol_indoor_layout')
     dwellings = []
     stairwells = {}
     if has_layout:
@@ -148,7 +149,7 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
         building_people.sort(key=lambda p: (not p.get('requested_room'), 'requested_room' not in p))
         for index, person in enumerate(building_people):
             floor = max(1, min(floors, person["floor"]))
-            if room_geometry:
+            if room_geometry and not custom:
                 first_side = world['parameters'].get('fire_room', 'east')
                 preferred = first_side if building.get('properties', {}).get('room_layout') or (index//floors)%2 == 0 else ('west' if first_side == 'east' else 'east')
                 order = sorted(room_geometry, key=lambda key: key != preferred)

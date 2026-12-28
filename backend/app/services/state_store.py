@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.operations import DrillSession, DrillStateSnapshot
+from app.models.operations import DrillEvent, DrillSession, DrillStateSnapshot
 from app.services.snapshot_codec import encode_snapshot, decode_snapshot
 
 
@@ -95,6 +95,20 @@ def load_snapshot(session: Session, drill_id: str, version: str | None = None) -
         world = frozen_world(session, drill) if drill else None
         if not world:
             return None  # Rebuild rather than expose a partially restored snapshot.
+        if world.get('scenario_contract', {}).get('code') == 'outdoor_patrol':
+            # The immutable layout excludes live occupants, incidents and their
+            # tasks. Restore exactly this receipt prefix, including same-second
+            # actions on a paused drill, before returning it to sockets/replays.
+            from app.services.map_director import observed_patrol_world, project_history
+            events = list(session.scalars(select(DrillEvent).where(
+                DrillEvent.drill_session_id == drill_id,
+                DrillEvent.sequence <= record.event_sequence,
+                DrillEvent.event_type.in_(('map.placed','map.incident','task.completed','fire.ignited')),
+            ).order_by(DrillEvent.sequence)))
+            patrol = world.pop('patrol', None)
+            if patrol:
+                observed_patrol_world(world, patrol, events, record.elapsed_seconds)
+            project_history(world, events, record.elapsed_seconds)
         payload["simulation"]["world"] = world
     return payload
 

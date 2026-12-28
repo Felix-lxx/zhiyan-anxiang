@@ -16,7 +16,7 @@ export class CommunitySiteVisuals {
   private closed=false
   private quality:'low'|'medium'|'high'='high'
 
-  constructor(input:SiteInput,materials:SceneMaterials,private changed:()=>void) {
+  constructor(input:SiteInput,materials:SceneMaterials,private changed:()=>void,private showAllTrees=false) {
     this.group.name='community-site-context'
     this.plan=planCommunitySite(input)
     this.group.userData.sitePlan=this.plan
@@ -131,7 +131,7 @@ export class CommunitySiteVisuals {
     this.details.visible=this.quality!=='low'
     let trees=0
     this.group.traverse(object=>{
-      if(object.name==='community-tree')object.visible=this.quality==='high'||trees++<(this.quality==='medium'?24:14)
+      if(object.name==='community-tree')object.visible=this.showAllTrees||this.quality==='high'||trees++<(this.quality==='medium'?24:14)
       if(object instanceof THREE.Mesh)object.castShadow=this.quality!=='low'
     })
   }
