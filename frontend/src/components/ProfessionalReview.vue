@@ -37,7 +37,7 @@ const label = computed(() => {
     case 'pending': return '已排队，等待深度模型分析。'
     case 'running': return '正在核对本场轨迹、事件和统计证据…'
     case 'failed': return result.value.failure === 'verification'
-      ? '回答未通过数据或格式核验，本版未发布。' : '模型未返回完整结论，本版未发布。'
+      ? '回答未通过数据或格式核验，本版未发布。' : '模型未返回完整结论。评分和事件记录已保存，可重试分析。'
     default: return '正在读取本场分析…'
   }
 })

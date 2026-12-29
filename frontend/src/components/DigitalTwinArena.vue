@@ -19,7 +19,7 @@ import { SceneMaterials, displayHeight as legacyDisplayHeight } from '../three/s
 import { createPerson, createPatrolRobot, posePerson } from '../three/actors'
 import { CrowdRenderer } from '../three/crowdRenderer'
 import { ActorAssets, type ActorAssetStatus } from '../three/actorAssets'
-import { ActorMotion } from '../three/actorMotion'
+import { ActorMotion, recordTrailVertex } from '../three/actorMotion'
 import { helperIdentity, helperPresentation, meetingRoute, presentHelpers, type HelperState } from '../three/helperPresentation'
 import { closeSky, detailVisibility } from '../three/sceneDetail'
 import { responseCamera, sprayCamera, type ResponseView } from '../three/responseCamera'
@@ -485,6 +485,9 @@ function displayHeight(height=0):number { return props.simulation?.world?.spatia
 function floorHeight(floor:number):number { return props.simulation?.world?.spatial_units?.height_mode==='meters'?(floor-1)*3.2+(props.simulation.world.spatial_units.ground_floor_height_meters??.18):floor*1.92 }
 function worldPoint(x: number, y: number, height = 0): THREE.Vector3 {
   return new THREE.Vector3(x - 50, displayHeight(height), y - 50)
+}
+function motionPoint(p: { x:number; y:number; height:number; at_seconds:number }) {
+  return Object.assign(worldPoint(p.x,p.y,p.height), { at_seconds:p.at_seconds })
 }
 
 function material(color: number, roughness = 0.82, emissive = 0): THREE.MeshStandardMaterial {
@@ -1513,7 +1516,7 @@ function animate(time = 0): void {
   if(fireLight)fireLight.visible=showFireSource.value
   if(fireCore)fireCore.visible=showFireSource.value
   for(const mesh of [...residentMeshes.values(),...helperMeshes.values()]) {
-    const distance = actorMotion.step(mesh, delta, activelyAnimating)
+    const distance = actorMotion.step(mesh, delta, activelyAnimating, residentTrails.get(mesh.name))
     mesh.userData.frameDistance = distance; mesh.userData.moved = distance > .00001
     const moving=activelyAnimating && distance > .00001
     if (crowdRenderer && residentMeshes.has(mesh.name)) continue
@@ -1681,26 +1684,34 @@ function updateCameraFollow(): void {
   }
 }
 
-function updateResidentTrail(resident: Resident, position: THREE.Vector3): void {
-  const points = residentTrails.get(resident.id) ?? []
-  const last = points[points.length - 1]
-  if (!last || last.distanceToSquared(position) > .04) {
-    points.push(position.clone().add(new THREE.Vector3(0, .08, 0)))
-    if (points.length > (qualityFactor === 1 ? 42 : 24)) points.shift()
+function updateResidentTrail(resident: Resident, position: THREE.Vector3, reset: boolean, trace: THREE.Vector3[]): void {
+  let points = residentTrails.get(resident.id)
+  if (!points || reset) {
+    // On a seek, snap or disconnection never connect the former position to
+    // the new one. Only the confirmed trace can establish a continuous trail.
+    points = trace.length && trace[trace.length-1]!.distanceToSquared(position)<.000001 ? trace.slice(-42) : []
     residentTrails.set(resident.id, points)
   }
+  recordTrailVertex(points, position)
+  const limit = qualityFactor === 1 ? 42 : 24
+  if (points.length > limit) points.splice(0, points.length-limit)
   const shouldShow = resident.id === activeResident.value?.id || selectedResidents.value.includes(resident.id) || (resident.smoke_exposure ?? 0) > 5
   let line = residentTrailLines.get(resident.id)
   if (points.length > 1 && !line) {
     line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x67dfcf, transparent: true, opacity: .78, depthWrite: false }))
+    line.position.y = .08
     residentTrailLayer.add(line); residentTrailLines.set(resident.id, line)
   }
   if (!line) return
-  if (last !== points[points.length - 1]) { line.geometry.dispose(); line.geometry = new THREE.BufferGeometry().setFromPoints(points) }
+  if (line.userData.tail !== points[points.length - 1]) {
+    line.geometry.dispose()
+    line.geometry = new THREE.BufferGeometry().setFromPoints(points)
+    line.userData.tail = points[points.length - 1]
+  }
   const trailMaterial = line.material as THREE.LineBasicMaterial
   trailMaterial.color.setHex((resident.smoke_exposure ?? 0) > 5 ? 0xff6248 : resident.assisted ? 0x6aa9ff : 0x67dfcf)
   trailMaterial.opacity = shouldShow ? .88 : .16
-  line.visible = resident.status !== 'waiting' || shouldShow
+  line.visible = points.length > 1 && (resident.status !== 'waiting' || shouldShow)
 }
 
 function updateHelperLink(helper: NonNullable<Simulation['helpers']>[number], helperMesh: THREE.Group): void {
@@ -1899,7 +1910,7 @@ function updateEntities(): void {
     const next=worldPoint(helper.x, helper.y, helper.height ?? 0)
     const route = (helper.walk_path ?? helper.route_points ?? []).map(point => worldPoint(point.x, point.y, point.height))
     actorMotion.accept(mesh, next, route, props.elapsedSeconds, props.status === 'running', performance.now(),
-      (helper.motion_trace ?? []).map(p => worldPoint(p.x, p.y, p.height)), closedDoors, flameLimits)
+      (helper.motion_trace ?? []).map(motionPoint), closedDoors, flameLimits)
     mesh.userData.behaviorState = helper.state
     mesh.userData.crowded = (helper.congestion ?? 0) > 55
     mesh.userData.targetPosition=next;mesh.visible = indoorActorVisible(helper)
@@ -1935,8 +1946,9 @@ function updateEntities(): void {
       if(robotGroup.userData.scan)robotGroup.userData.scan.visible=!survey.value&&['sensing','inspecting','scanning','verifying'].includes(props.robot.state)
     }
     if (!props.robot && selected.value?.action === 'robot')selected.value=null
-    if(props.robot)rebuildRoute()
   }
+  // Dispatch previews use this layer even in a custom exercise with no patrol robot.
+  rebuildRoute()
 
   const crowdIncident=new Set(props.simulation?.world?.map_incidents?.flatMap(event=>
     event.kind==='stampede'&&!event.resolved?event.affected_ids:[])??[])
@@ -1947,8 +1959,9 @@ function updateEntities(): void {
       mesh.userData.senior=customView.value&&resident.traits?.includes('elder')
       mesh.userData.vulnerable=resident.vulnerable
       const nextPosition=worldPoint(resident.x, resident.y, resident.height ?? 0)
-      actorMotion.accept(mesh, nextPosition, (resident.walk_path ?? resident.route_points ?? []).map(p => worldPoint(p.x, p.y, p.height)), props.elapsedSeconds, props.status === 'running', performance.now(),
-        (resident.motion_trace ?? []).map(p => worldPoint(p.x, p.y, p.height)), closedDoors, flameLimits)
+      const trace = (resident.motion_trace ?? []).map(motionPoint)
+      const reconciled = actorMotion.accept(mesh, nextPosition, (resident.walk_path ?? resident.route_points ?? []).map(p => worldPoint(p.x, p.y, p.height)), props.elapsedSeconds, props.status === 'running', performance.now(),
+        trace, closedDoors, flameLimits)
       mesh.userData.targetPosition=nextPosition; mesh.visible = indoorView.value || !resident.indoor_stage || resident.indoor_stage === 'outdoor'
       const ringMaterial = (mesh.userData.ring as THREE.Mesh | undefined)?.material as THREE.MeshBasicMaterial | undefined
       const danger = (resident.smoke_exposure ?? 0) > 5
@@ -1970,7 +1983,7 @@ function updateEntities(): void {
       mesh.visible = mesh.visible && !(viewMode.value === 'resident' && activeResident.value?.id === resident.id)
       mesh.visible = mesh.visible && !['loading', 'boarding', 'onboard', 'handing_over'].includes(resident.medical_transfer?.phase ?? '')
       if(indoorView.value)mesh.visible=mesh.visible&&indoorActorVisible(resident)
-      updateResidentTrail(resident, mesh.position)
+      updateResidentTrail(resident, mesh.position, reconciled, trace)
     }
   }
   for (const helper of displayedHelpers.value) {

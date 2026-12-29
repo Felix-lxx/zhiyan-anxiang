@@ -106,7 +106,7 @@ class EnvironmentTimeline:
             knot(at)
         if self.kitchen:
             from app.services.indoor_fire import KitchenSmokeTimeline
-            self.indoor = KitchenSmokeTimeline(world, events, self._base_at)
+            self.indoor = KitchenSmokeTimeline(world, events, self._base_at, fire_knots=self.times)
 
     def _base_at(self, elapsed):
         index = max(0, bisect_right(self.times, elapsed) - 1)

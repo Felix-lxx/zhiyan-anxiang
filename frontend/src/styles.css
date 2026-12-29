@@ -757,20 +757,6 @@ textarea {
   margin: 0;
 }
 
-.map-canvas--empty {
-  display: grid;
-  place-items: center;
-}
-
-.map-empty-copy {
-  width: min(80%, 25rem);
-  margin: 0;
-  color: #596464;
-  font-size: 0.92rem;
-  line-height: 1.7;
-  text-align: center;
-}
-
 .map-marker {
   position: absolute;
   z-index: 1;

@@ -21,7 +21,7 @@ try {
   const demo=await request('/communities/demo-ready',{})
   const root='/communities/'+demo.community.id
   await page.goto(base+root+'/scenes?case=outdoor_patrol')
-  await button('盲巡设置').click()
+  await button('盲巡训练').click()
   await page.getByRole('dialog').waitFor()
   await button('知道了，开始配置').click()
   await page.locator('#scenario-name').fill('单车顺序巡检测试')

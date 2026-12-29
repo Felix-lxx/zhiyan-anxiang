@@ -7,6 +7,7 @@ import './styles/base.css'
 import './styles/components.css'
 import './styles/responsive.css'
 import './styles/workspace-grid.css'
+import './styles/atlas-finish.css'
 
 const legacyInvite = location.hash.match(/^#\/participant\/([^?]+)\?code=([^&]+)/)
 if (legacyInvite) history.replaceState(null, '', `/participant/${legacyInvite[1]}?code=${legacyInvite[2]}`)

@@ -44,6 +44,7 @@ def repair_builtin_demo_buildings(session: Session, community: Community) -> boo
     """Upgrade only untouched draft demo objects; published versions and frozen drills stay intact."""
     version = session.scalar(select(CommunityVersion).where(
         CommunityVersion.community_id == community.id,
+        CommunityVersion.version_number >= 0,
         CommunityVersion.status == CommunityVersionStatus.DRAFT,
     ).order_by(CommunityVersion.version_number.desc()))
     if version is None:

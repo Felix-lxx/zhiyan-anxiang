@@ -4,6 +4,29 @@ export interface MotionBarrier { position:THREE.Vector3; normal:THREE.Vector3; w
 
 export interface WalkingLimit { position:THREE.Vector3; radius:number }
 
+type TimedPosition = THREE.Vector3 & { at_seconds?: number }
+
+/** Anchor new samples at the previous server position. The rendered position
+ * may lag behind it, or may have crossed this junction on an earlier leg. */
+function traceSuffix(anchor: THREE.Vector3, stamp: number, trace: TimedPosition[]) {
+  let index = -1, closest = .08 ** 2
+  for (let i = 1; i < trace.length; i++) {
+    const a = trace[i - 1]!, b = trace[i]!
+    if ((a.at_seconds ?? -Infinity) > stamp || (b.at_seconds ?? Infinity) < stamp) continue
+    const segment = b.clone().sub(a)
+    const t = THREE.MathUtils.clamp(anchor.clone().sub(a).dot(segment) / Math.max(1e-12, segment.lengthSq()), 0, 1)
+    const distance = a.clone().addScaledVector(segment, t).distanceToSquared(anchor)
+    if (distance < closest) { closest = distance; index = i }
+  }
+  return index < 0 ? null : trace.slice(index)
+}
+
+export function recordTrailVertex(points: THREE.Vector3[], vertex: THREE.Vector3) {
+  if (points.length && points[points.length - 1]!.distanceToSquared(vertex) < .000001) return
+  points.push(vertex.clone())
+  if (points.length > 42) points.shift()
+}
+
 /** A snapshot can arrive after a route change or a new ignition. Do not
  * interpolate the older segment through an active flame. Only the simulator
  * determines where actors can stand or where they will walk next. */
@@ -34,7 +57,7 @@ export class ActorMotion {
   constructor(private readonly alignToPath=false) {}
 
   /** True when position reconciles immediately and the caller must also restore its authoritative heading. */
-  accept(object: THREE.Object3D, target: THREE.Vector3, route: THREE.Vector3[], stamp: number, animate: boolean, now = performance.now(), trace: THREE.Vector3[] = [], barriers: MotionBarrier[] = [], flames: WalkingLimit[] = []): boolean {
+  accept(object: THREE.Object3D, target: THREE.Vector3, route: THREE.Vector3[], stamp: number, animate: boolean, now = performance.now(), trace: TimedPosition[] = [], barriers: MotionBarrier[] = [], flames: WalkingLimit[] = []): boolean {
     const incomingRoute = route
     let nearest = Infinity, segmentIndex = -1
     for (let i = 1; i < route.length; i++) {
@@ -63,15 +86,16 @@ export class ActorMotion {
       previous.route = route
       return reconciled
     }
-    const source = previous.path.slice(previous.cursor).concat(previous.route)
+    const pending = previous.path.slice(previous.cursor)
     // A reversed route can still contain the rendered position. Use its real
     // vertices when available instead of a straight line to the next snapshot.
     // Actual sampled positions include lane offsets and completed turns. A
     // future route is not proof of the path walked between two snapshots.
     const traced = trace.length > 1 && trace[trace.length - 1]!.distanceToSquared(target) < .000001
-      ? this.pathOnNewRoute(object.position, target, trace) : null
-    const path = traced ?? this.confirmedPath(object.position, target, source)
-      ?? this.pathOnNewRoute(object.position, target, incomingRoute)
+      ? traceSuffix(previous.target, previous.stamp, trace) : null
+    const path = traced ? pending.concat(traced)
+      : this.confirmedPath(object.position, target, pending.concat(previous.route))
+        ?? this.pathOnNewRoute(object.position, target, incomingRoute)
     const points = path && [object.position, ...path]
     if (!path || !points || this.crossesClosedDoor(points, barriers) || crossesFlame(points, flames)) {
       object.position.copy(target)
@@ -126,10 +150,14 @@ export class ActorMotion {
     return null
   }
 
-  step(object: THREE.Object3D, delta: number, animate: boolean): number {
+  step(object: THREE.Object3D, delta: number, animate: boolean, trail?: THREE.Vector3[]): number {
     const track = this.tracks.get(object)
     if (!track) return 0
-    if (!animate) { object.position.copy(track.target); track.path = []; return 0 }
+    if (!animate) {
+      if (trail) for (const point of track.path.slice(track.cursor)) recordTrailVertex(trail, point)
+      object.position.copy(track.target); track.path = []; track.cursor = 0
+      return 0
+    }
     object.userData.groundSlope=0
     let budget = track.speed * Math.max(0,delta), travelled = 0, heading:number|undefined
     while (budget > 0 && track.cursor < track.path.length) {
@@ -143,7 +171,11 @@ export class ActorMotion {
         }
       }
       travelled += step; budget -= step
-      if (distance <= step + .00001) { object.position.copy(target); track.cursor++ } else break
+      if (distance <= step + .00001) {
+        object.position.copy(target); track.cursor++
+        // A single render frame may traverse several closely spaced turns.
+        if (trail) recordTrailVertex(trail, target)
+      } else break
     }
     // One heading update per frame. A dense sampled bend must not apply the
     // whole frame's rotation repeatedly for every vertex it consumes.

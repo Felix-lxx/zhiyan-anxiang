@@ -65,8 +65,26 @@ class RoadEdgeRead(BaseModel):
 
 
 class RoadNetworkRead(BaseModel):
+    revision: str
     nodes: list[RoadNodeRead]
     edges: list[RoadEdgeRead]
+
+
+class RoadNodeEdit(RoadNodeCreate):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    id: str = Field(min_length=1, max_length=36)
+
+
+class RoadEdgeEdit(RoadEdgeCreate):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    id: str = Field(min_length=1, max_length=36)
+
+
+class RoadNetworkEdit(BaseModel):
+    """A complete draft, based on one previously read version of the graph."""
+    revision: str = Field(min_length=1, max_length=128)
+    nodes: list[RoadNodeEdit]
+    edges: list[RoadEdgeEdit]
 
 
 class ReachabilityCheckRead(BaseModel):

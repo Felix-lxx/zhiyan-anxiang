@@ -10,18 +10,18 @@ import DigitalTwinArena from './DigitalTwinArena.vue'
 import MapBoard from './MapBoard.vue'
 
 const props=defineProps<{
-  api:ApiClient;communityId:string;templateId:string;scenes:Scene[];scene:Scene|null
+  api:ApiClient;communityId:string;templateId:string;scene:Scene|null
 }>()
 const emit=defineEmits<{
   dirty:[value:boolean];saving:[value:boolean];saved:[value:Scene];open:[sceneId:string,drillId:string]
-  switch:[id:string];classic:[];fresh:[];map:[]
+  map:[];workshop:[]
 }>()
 type MapSite=SurveySite & {community_version_id:string}
 const site=shallowRef<MapSite>()
 const getLayout=(scene:Scene|null)=>({...newLayout(),...scene?.versions[scene.versions.length-1]?.parameters}) as Layout
 const layout=shallowRef<Layout>(getLayout(props.scene))
 const original=ref(JSON.stringify(layout.value))
-const originalName=props.scene?.name??'自定义演练 '+String(props.scenes.length+1).padStart(2,'0')
+const originalName=props.scene?.name??'自定义演练'
 const name=ref(originalName)
 const dirty=computed(()=>JSON.stringify(layout.value)!==original.value||(!props.scene&&name.value!==originalName))
 const board=ref<InstanceType<typeof MapBoard>|null>(null)
@@ -62,12 +62,6 @@ async function load(){
   }catch(error){issue.value=error instanceof Error?error.message:'底图读取失败，请重试。'}
   finally{loading.value=false}
 }
-function switchScene(e:Event){
-  const input=e.target as HTMLSelectElement
-  const id=input.value
-  input.value=props.scene?.id??''
-  if(id&&id!==props.scene?.id)emit('switch',id)
-}
 async function persist(start=false){
   if(saving.value||!site.value||missing.value)return
   if(!props.scene&&name.value.trim().length<2){issue.value='请给本次布置起一个至少两个字的名称。';return}
@@ -107,21 +101,12 @@ onMounted(load)
 <template>
   <header class="map-prep-head">
     <div class="map-prep-title">
-      <h1>自定义巡检</h1>
-      <div class="map-toggle">
-        <button aria-pressed="true">自由布置</button>
-        <button :disabled="saving" @click="emit('classic')">盲巡设置</button>
-      </div>
-      <input v-if="!scene" v-model="name" :disabled="saving" aria-label="场景名称" maxlength="120" placeholder="给这场演练起名"/>
-      <select v-if="scenes.length" aria-label="切换场景" :value="scene?.id??''" :disabled="saving" @change="switchScene">
-        <option v-if="!scene" value="">已有布置</option>
-        <option v-for="item in scenes" :key="item.id" :value="item.id">{{item.name}}</option>
-      </select>
-      <button v-if="scene" class="map-new" :disabled="saving" @click="emit('fresh')"><AppIcon name="plus" :size="16"/>新建</button>
+      <button class="text-action" :disabled="saving" @click="emit('workshop')"><AppIcon name="back" :size="17"/>返回编辑</button>
+      <h1>{{scene?.name||'自定义巡检'}}</h1>
       <span class="map-save-state" role="status">{{saving?'正在保存…':dirty?'未保存':result||(scene?.status==='published'?'已发布':scene?'已保存':'')}}</span>
     </div>
     <div class="map-prep-actions">
-      <button :disabled="saving||!site||!!missing||(!dirty&&!!scene)" @click="persist(false)"><AppIcon name="check" :size="17"/>保存草稿</button>
+      <button :disabled="saving||!site||!!missing||(!dirty&&!!scene)" @click="persist(false)"><AppIcon name="check" :size="17"/>保存</button>
       <button class="map-start" :disabled="saving||!site||!!missing" @click="persist(true)"><AppIcon name="play" :size="18"/>开始演练</button>
     </div>
   </header>
@@ -130,7 +115,7 @@ onMounted(load)
     <div v-else-if="!site||missing" class="map-load">
       <span role="alert">{{issue||missing}}</span>
       <button v-if="issue" @click="load">重试</button>
-      <button @click="emit('map')">编辑社区底图</button>
+      <button @click="emit('map')">返回编辑</button>
     </div>
     <template v-else>
       <DigitalTwinArena :key="String(night)" ref="arena" compact map-editing effects-enabled :map-flat="flat"

@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from sqlalchemy import case, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -83,7 +85,11 @@ def update_scene_parameters(session: Session, *, scene: Scene, parameters: dict)
     if (previous.get('fire_source_type') == 'custom') != (expected_type == 'custom'):
         previous = {}
     merged_parameters = {**previous, **parameters, 'fire_source_type': expected_type}
-    if expected_type == 'custom':
+    if version.community_version.version_number < 0:
+        from app.services.workshop_slots import draft_parameters
+        merged_parameters = draft_parameters(version, merged_parameters)
+        scene.updated_at = datetime.now(UTC)
+    elif expected_type == 'custom':
         from app.services.custom_layout import validate_layout
         merged_parameters = validate_layout(session, version.community_version_id, merged_parameters)
     elif expected_type == 'outdoor_point':
@@ -106,12 +112,22 @@ def update_scene_parameters(session: Session, *, scene: Scene, parameters: dict)
                for field in ('mobility_count','direct_contact_count','sleeping_count')):
             raise InvalidFireSource('每项成员需求人数不能超过参演总人数；请先调整成员配置。')
         merged_parameters['population_profile'] = profile.model_dump()
+    save_draft(session, scene, version, merged_parameters)
+    session.commit()
+    session.expire(scene, ["versions"])
+    return session.scalar(select(Scene).where(Scene.id == scene.id).options(selectinload(Scene.versions)))
+
+
+def save_draft(session: Session, scene: Scene, version: SceneVersion, merged_parameters: dict,
+               *, community_version_id: str | None = None) -> SceneVersion:
+    """Preserve the decision graph and tasks when a published scene is edited."""
+    expected_type = merged_parameters.get('fire_source_type')
     if version.status == SceneStatus.PUBLISHED or scene.status == SceneStatus.PUBLISHED:
         # Published versions are immutable evidence. Editing one creates a new
         # draft while preserving its decision flow for continued authoring.
         draft = SceneVersion(
             scene_id=scene.id,
-            community_version_id=version.community_version_id,
+            community_version_id=community_version_id or version.community_version_id,
             version_number=version.version_number + 1,
             status=SceneStatus.DRAFT,
             parameters=merged_parameters,
@@ -150,6 +166,8 @@ def update_scene_parameters(session: Session, *, scene: Scene, parameters: dict)
         scene.status = SceneStatus.DRAFT
         target_version = draft
     else:
+        if community_version_id:
+            version.community_version_id = community_version_id
         version.parameters = merged_parameters
         target_version = version
     # Legacy scenes can predate the standard task contract. Saving a valid
@@ -157,9 +175,7 @@ def update_scene_parameters(session: Session, *, scene: Scene, parameters: dict)
     # or an existing drill's frozen world. Existing/custom tasks are preserved.
     from app.services.scenario_tasks import ensure_standard_tasks
     ensure_standard_tasks(session, target_version, scene_contract(scene).code)
-    session.commit()
-    session.expire(scene, ["versions"])
-    return session.scalar(select(Scene).where(Scene.id == scene.id).options(selectinload(Scene.versions)))
+    return target_version
 
 
 def update_charging_shed_parameters(session: Session, *, scene: Scene, parameters: dict) -> Scene | None:

@@ -4,7 +4,7 @@ import { createApiClient } from '../api/client'
 import { onMounted, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 
-const props = defineProps<{ apiBaseUrl: string; accessToken: string; sceneId: string }>()
+const props = defineProps<{ apiBaseUrl: string; accessToken: string; sceneId: string; triggerCondition: string }>()
 const api = createApiClient(props.apiBaseUrl, () => props.accessToken)
 const emit = defineEmits<{ close: [] }>()
 type Point = { id: string; name: string; responsible_role: string; time_limit_seconds: number; trigger_condition: string; options: Array<{ id: string; label: string; consequence: string }> }
@@ -15,7 +15,7 @@ const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
-const form = ref({ name: '是否启动社区响应', trigger_condition: '确认充电棚火情后', responsible_role: '应急指挥人员', time_limit_seconds: 30, options: [{ label: '立即启动响应', consequence: '通知物业并派发初始处置任务' }, { label: '继续观察', consequence: '延迟响应，风险等级上升' }] })
+const form = ref({ name: '是否启动社区响应', trigger_condition: props.triggerCondition, responsible_role: '应急指挥人员', time_limit_seconds: 30, options: [{ label: '立即启动响应', consequence: '通知物业并派发初始处置任务' }, { label: '继续观察', consequence: '延迟响应，风险等级上升' }] })
 async function load() {
   loading.value = true; error.value = ''
   try { points.value = await api.get<Point[]>(`/scenes/${props.sceneId}/decision-points`) }
@@ -39,7 +39,7 @@ onMounted(() => void load())
 
 <template>
   <section class="decision-panel" aria-labelledby="decision-title">
-    <div class="decision-intro"><span>STEP 03</span><h2 id="decision-title">决策与任务</h2><p>把关键时刻设计为两个可选择分支，并验证每个选择能否生成可执行任务。</p><button class="text-action icon-action" type="button" @click="emit('close')"><AppIcon name="back" :size="16" />返回基本参数</button></div>
+    <div class="decision-intro"><span>第 4 步</span><h2 id="decision-title">决策与任务</h2><p>保存后可试运行两个分支，核对生成的任务。</p><button class="text-action icon-action" type="button" @click="emit('close')"><AppIcon name="back" :size="16" />返回基本参数</button></div>
     <div class="decision-body">
       <p v-if="error" class="message message--error" role="alert">{{ error }} <button class="text-action" type="button" @click="load">重试</button></p><p v-if="notice" class="message message--success" role="status">{{ notice }}</p>
       <div class="decision-columns">

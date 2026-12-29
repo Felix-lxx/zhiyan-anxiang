@@ -37,8 +37,43 @@ def run(command, cwd=ROOT):
     subprocess.run(command, cwd=cwd, check=True, creationflags=HIDDEN)
 
 
+def windows_browser():
+    """Resolve the selected browser without waiting on the Windows URL handler."""
+    import winreg
+
+    choice = r'Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice'
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, choice) as key:
+            prog_id = winreg.QueryValueEx(key, 'ProgId')[0].lower()
+    except OSError:
+        return None
+    for prefix, exe in (('chromehtml', 'chrome.exe'), ('msedgehtm', 'msedge.exe'),
+                        ('firefoxurl', 'firefox.exe')):
+        if not prog_id.startswith(prefix):
+            continue
+        key = rf'Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}'
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                path = Path(winreg.QueryValue(hive, key).strip('"'))
+                if path.is_absolute() and path.is_file():
+                    return path
+            except OSError:
+                continue
+    return None
+
+
 def open_workbench(web):
-    """An unset or broken Windows browser association should not stop either server."""
+    """Launch only after both services are ready, including on a second double click."""
+    print(f'正在打开浏览器  {web}', flush=True)
+    if WINDOWS:
+        try:
+            browser = windows_browser()
+            if browser:
+                subprocess.Popen([str(browser), web], cwd=browser.parent, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+        except OSError:
+            pass
     try:
         if webbrowser.open(web):
             return
@@ -247,6 +282,7 @@ def main():
     parser.add_argument('--no-models', action='store_true', help='不启动本机千问服务')
     parser.add_argument('--smoke', action='store_true', help='通过启动和健康检查后退出')
     args = parser.parse_args()
+    print('[1/4] 检查本机运行环境…', flush=True)
     node = require_tool('node')
     status = prepare()
     if status is not None:
@@ -286,12 +322,13 @@ def launch(args, node, web_port, api_port, ready):
         get_settings.cache_clear()
         settings = get_settings()
     api = f'http://{HOST}:{api_port}{settings.api_prefix}'
-    print('正在检查数据库并启动工作台…', flush=True)
+    print('[2/4] 连接数据库并启动服务…', flush=True)
     with backend(api_port) as worker:
         wait_for(api + '/health', worker.is_alive, check_db=True)
+        print('[3/4] 加载工作台…', flush=True)
         with frontend(node, web_port, api) as vite:
             wait_for(web, lambda: vite.poll() is None)
-            print(f'工作台已就绪  {web}    API  {api}', flush=True)
+            print(f'[4/4] 工作台已就绪  {web}    API  {api}', flush=True)
             if args.smoke:
                 return 0
             ready.write_text(json.dumps({'web':web_port,'api':api_port}), encoding='utf8')

@@ -92,6 +92,11 @@ class TrainingTrial:
             try:
                 self.detect(case)
                 if mode == 'early':
+                    if case == 'patrol':
+                        # This branch ends during the initial survey, before
+                        # detection or ignition can open an alarm window.
+                        assert self.live['journey']['response']['deadline'] is None
+                        return self.finish(mode)
                     # Keep both ends of a missed response window in the replay.
                     # No evacuation or task sign-off is performed on this path.
                     progress = self.live['journey']['response']

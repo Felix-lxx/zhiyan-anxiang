@@ -36,6 +36,7 @@ export const incidents = ['explosion','burnout','collapse','tree_fire','stampede
 export type MapKind = keyof typeof palette
 export interface Placement extends MapHit {
   kind:MapKind
+  fire_type?:'debris'|'electrical'|'kitchen'|'charging'|'other'
   floor:number
   room_key:string|null
   count:number
@@ -63,9 +64,13 @@ export interface Incident extends MapHit {
   break_type:'road'|'power'
   resolved:boolean
 }
+export interface EscapeRoute { building_id:string|null; exit_node_id:string; via_node_ids:string[] }
+export interface InspectionTask { title:string; object_id:string|null; deadline_seconds:number }
 export interface Layout {
   fire_source_type:'custom'
   placements:Placement[]
+  escape_routes?:EscapeRoute[]
+  inspection_tasks?:InspectionTask[]
   start_time:string
   wind_direction:string
   resident_count:number
@@ -76,7 +81,7 @@ export interface Layout {
   stair_width:number
 }
 export const newLayout=():Layout=>({
-  fire_source_type:'custom',placements:[],start_time:'15:00',wind_direction:'微风',
+  fire_source_type:'custom',placements:[],escape_routes:[],inspection_tasks:[],start_time:'15:00',wind_direction:'微风',
   resident_count:12,duty_staff_count:4,auto_evacuate:true,hydrant_status:'available',
   south_lane_status:'open',stair_width:1.2,
 })

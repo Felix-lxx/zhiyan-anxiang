@@ -12,7 +12,7 @@ from app.core.config import get_settings
 from app.core.origins import verify_browser_origin
 from app.core.database import get_db
 from app.core.security import create_access_token, create_refresh_token, decode_access_claims, hash_password, hash_refresh_token, verify_password, rotate_refresh_token
-from app.services.command_lock import serialized_command
+from app.services.command_lock import serialized_security
 from app.models.auth import AuthSession, LoginSecurity
 from app.models.domain import Role, RoleCode, User, UserRole
 from app.services.access import ensure_development_user, ensure_role_catalog
@@ -120,7 +120,7 @@ def _record_failed_login(session: Session, username: str) -> None:
 
 
 @router.post("/login", response_model=LoginResponse, dependencies=[Depends(verify_browser_origin)])
-@serialized_command
+@serialized_security
 def login(payload: LoginRequest, response: Response, session: Session = Depends(get_db)) -> LoginResponse:
     """Authenticate the management endpoint; participant devices use drill invite codes."""
     settings = get_settings()
@@ -184,7 +184,7 @@ def get_current_identity(authorization: str | None = Header(default=None), sessi
 
 
 @router.post("/refresh", response_model=LoginResponse, dependencies=[Depends(verify_browser_origin)])
-@serialized_command
+@serialized_security
 def refresh_session(response: Response, refresh_token: str | None = Cookie(default=None, alias=REFRESH_COOKIE), session: Session = Depends(get_db), optional: bool = False) -> LoginResponse:
     if not refresh_token or "." not in refresh_token:
         if optional and not refresh_token:
@@ -234,7 +234,7 @@ def refresh_session(response: Response, refresh_token: str | None = Cookie(defau
 
 
 @router.post("/logout", status_code=204)
-@serialized_command
+@serialized_security
 def logout(response: Response, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)) -> Response:
     if identity.session_id:
         auth_session = session.get(AuthSession, identity.session_id)
@@ -279,7 +279,7 @@ def list_sessions(
 
 
 @router.delete("/sessions/{session_id}", status_code=204)
-@serialized_command
+@serialized_security
 def revoke_session(
     session_id: str,
     response: Response,

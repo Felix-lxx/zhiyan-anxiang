@@ -80,7 +80,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 <template>
   <section class="account-center" aria-labelledby="account-title" :aria-busy="loading">
-    <header class="account-heading"><div><h1 id="account-title">个人中心</h1><p>管理你的工作资料、默认社区与阅读习惯。</p></div><button type="button" class="secondary-button" :disabled="loading || saving" @click="load"><AppIcon name="refresh" :size="18" />重新载入</button></header>
+    <header class="account-heading"><div><h1 id="account-title">个人中心</h1></div><button type="button" class="secondary-button" :disabled="loading || saving" @click="load"><AppIcon name="refresh" :size="18" />重新载入</button></header>
     <nav class="account-tabs" aria-label="个人中心分区"><button v-for="tab in accountTabs" :key="tab.id" type="button" :aria-current="accountTab === tab.id ? 'page' : undefined" @click="selectTab(tab.id)">{{tab.label}}</button></nav>
     <p v-if="loading" role="status">正在读取个人资料…</p>
     <div v-if="error" class="account-message" role="alert"><p>{{ error }}</p><button v-if="conflict || !profile" type="button" @click="load">重新载入最新资料</button></div>

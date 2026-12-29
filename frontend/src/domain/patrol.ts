@@ -1,7 +1,7 @@
 export type PointM = [number, number]
 export interface SurveyObject {floors?:number;rooms?:Array<{key:string;label:string;x?:number;y?:number}>;id:string;name:string;type:string;x:number;y:number;width:number;depth:number;entry?:{x:number;y:number}}
 export interface SiteApproach {
-  id:string;kind:string;width_meters:number;end_node_id?:string
+  id:string;kind:string;width_meters:number;start_node_id?:string;end_node_id?:string
   start:{x:number;y:number;height:number};end:{x:number;y:number;height:number}
 }
 export interface SurveySite {

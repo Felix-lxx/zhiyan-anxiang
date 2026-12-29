@@ -57,7 +57,8 @@ export class VehicleVisuals {
       const position = new THREE.Vector3(vehicle.x - 50, VEHICLE_GROUND_Y, vehicle.y - 50)
       const route = vehicle.route_points.map(point => new THREE.Vector3(point.x - 50, VEHICLE_GROUND_Y, point.y - 50))
       const reconciled=this.motion.accept(root, position, route, elapsed, running, performance.now(),
-        (vehicle.motion_trace??[]).map(point=>new THREE.Vector3(point.x-50,VEHICLE_GROUND_Y,point.y-50)))
+        (vehicle.motion_trace??[]).map(point=>Object.assign(
+          new THREE.Vector3(point.x-50,VEHICLE_GROUND_Y,point.y-50), { at_seconds: point.at_seconds })))
       const heading = Number.isFinite(vehicle.heading_radians) ? vehicle.heading_radians : routeHeading(position, route)
       if (reconciled && heading !== undefined) {
         root.rotation.y = heading

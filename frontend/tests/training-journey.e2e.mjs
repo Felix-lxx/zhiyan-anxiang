@@ -123,7 +123,7 @@ try {
   await page.goto(base + '/projects')
   await page.locator('.training-home').waitFor()
   await page.locator('.home-display-options summary').click()
-  await page.getByRole('checkbox',{name:'显示验收场景与试验记录'}).check()
+  await page.getByRole('checkbox',{name:'显示验收社区、场景与记录'}).check()
   await page.locator('.home-display-options summary').click()
   const home = page.locator('.training-home')
   await home.getByText(created.name,{exact:true}).waitFor()

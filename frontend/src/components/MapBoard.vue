@@ -182,12 +182,13 @@ function locate(p:Placement,hit:MapHit,edges:string[]){
   if((p.kind==='tree_fire'||p.kind==='stampede')&&obj?.type==='building'){hint('这个位置是'+obj.name+'，请点室外');return}
   const outdoor=['tree_fire','stampede'].includes(p.kind)||(p.kind==='elder'&&obj?.type!=='building')
   const target=isRoad(p)||outdoor?undefined:obj
-  const same=p.object_id===target?.id
+  const same=p.object_id===(target?.id??null)
+  const fireType:Placement['fire_type']=target?.type==='building'?'electrical':target?.type==='charging_shed'?'charging':'debris'
   if(p.kind==='elder'&&!target&&!canStand(roundM(hit.x),roundM(hit.y),props.site.objects)){
     hint('位置紧贴楼体，请点楼选择楼层，或向外移一点')
     return
   }
-  return {...p,x:roundM(target?.x??hit.x),y:roundM(target?.y??hit.y),object_id:target?.id??null,
+  return {...p,...(p.kind==='fire'&&!same&&p.fire_type?{fire_type:fireType}:{}),x:roundM(target?.x??hit.x),y:roundM(target?.y??hit.y),object_id:target?.id??null,
     floor:target?.type==='building'?Math.min(20,target.floors??1,canEnter(p)?hit.floor??p.floor:p.floor):1,
     room_key:same?p.room_key:null,edge_ids:edges}
 }
@@ -276,7 +277,7 @@ defineExpose({press,fallback})
 <template>
   <div class="map-board" :class="{'on-air':live,'is-locked':locked,'details-open':mobileDetails}">
     <MapStage ref="stage" :view="view" :flat="flat" :site="site" :pins="pins" :active="stageAction"
-      :focus="editActive" :closures="closures" :locked="locked" :live="live" :residents="simulation?.residents"
+      :focus="editActive" :closures="closures" :locked="locked" :live="live" :residents="simulation?.residents" :vehicles="simulation?.vehicles"
       :fires="simulation?.fire.sources" :incidents="simulation?.world?.map_incidents"
       @flat="switchFlat" @place="place" @move="move" @select="selectPin" @hint="hint" @cancel="cancel">
       <template #tools>

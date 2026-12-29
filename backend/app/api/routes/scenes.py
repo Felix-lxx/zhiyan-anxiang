@@ -1,18 +1,20 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.routes.auth import AuthenticatedIdentity, get_current_identity
 from app.core.database import get_db
 from app.models.domain import Scene, MapObject, MapObjectType
 from app.schemas.map_director import CustomDrillParameters
+from app.schemas.scene import WorkshopSlotCreate
 from app.schemas.scene import ChargingShedParametersUpdate, CustomPatrolParameters, KitchenParametersUpdate, SceneCreate, SceneRead, SceneTemplateRead, SimulationPreviewRead, ScenarioCapabilitiesRead, FireSourceCandidateRead
 from app.services.communities import get_community_or_none
 from app.services.scenes import create_scene, list_scenes, list_templates, update_scene_parameters
 from app.services.scenario_contracts import scene_contract, ScenarioUnavailable
 from app.services.fire_sources import InvalidFireSource
 from app.services.command_lock import serialized_command
+from app.services.workshop_slots import create_slot, open_slot
 
 router = APIRouter(tags=["scenes"])
 SceneParameters = CustomDrillParameters | CustomPatrolParameters | ChargingShedParametersUpdate | KitchenParametersUpdate
@@ -25,6 +27,39 @@ def owned_community(session: Session, community_id: str, username: str):
 
 def serialize(scene: Scene) -> SceneRead:
     return SceneRead.model_validate(scene).model_copy(update={"capabilities": ScenarioCapabilitiesRead.model_validate(scene_contract(scene).payload())})
+
+
+def _save_slot(session: Session, community_id: str, username: str, operation, **values) -> SceneRead:
+    try:
+        community = owned_community(session, community_id, username)
+        scene = operation(session, community, **values)
+        session.refresh(scene, ['created_at', 'updated_at'])
+        result = serialize(scene)
+        session.commit()
+        return result
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(422, str(exc)) from exc
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(409, '存档刚发生变化，请重新打开。') from exc
+    except SQLAlchemyError as exc:
+        session.rollback()
+        raise HTTPException(503, '自定义存档暂时无法保存，请稍后重试。') from exc
+
+
+@router.post('/communities/{community_id}/workshop-slots', response_model=SceneRead, status_code=201)
+@serialized_command
+def post_workshop_slot(community_id: str, payload: WorkshopSlotCreate,
+                       identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    return _save_slot(session, community_id, identity.username, create_slot, **payload.model_dump())
+
+
+@router.post('/communities/{community_id}/workshop-slots/{scene_id}/open', response_model=SceneRead)
+@serialized_command
+def open_workshop_slot(community_id: str, scene_id: str,
+                       identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
+    return _save_slot(session, community_id, identity.username, open_slot, scene_id=scene_id)
 
 @router.get("/scene-templates", response_model=list[SceneTemplateRead])
 def get_templates(identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
@@ -60,7 +95,7 @@ def post_scene(community_id: str, payload: SceneCreate, identity: AuthenticatedI
 @router.patch("/scenes/{scene_id}/parameters", response_model=SceneRead)
 def patch_charging_shed_parameters(scene_id: str, payload: SceneParameters, identity: AuthenticatedIdentity = Depends(get_current_identity), session: Session = Depends(get_db)):
     try:
-        scene = session.get(Scene, scene_id)
+        scene = session.get(Scene, scene_id, with_for_update=True)
         if scene is None:
             raise HTTPException(status_code=404, detail="未找到该场景草稿。")
         owned_community(session, scene.community_id, identity.username)
@@ -237,7 +272,7 @@ def validate_scene(scene_id:str,identity:AuthenticatedIdentity=Depends(get_curre
     return validate_configuration(session, scene)
 @router.post('/scenes/{scene_id}/publish')
 def publish_scene(scene_id:str,identity:AuthenticatedIdentity=Depends(get_current_identity),session:Session=Depends(get_db)):
-    scene=session.get(Scene,scene_id)
+    scene=session.get(Scene,scene_id,with_for_update=True)
     if scene is None: raise HTTPException(404,'未找到该场景草稿。')
     owned_community(session,scene.community_id,identity.username)
     from app.services.scene_validation import validate_configuration

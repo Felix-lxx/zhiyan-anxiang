@@ -143,12 +143,6 @@
   cursor: crosshair;
 }
 
-.map-editor .map-empty-copy {
-  position: absolute;
-  inset: 50% auto auto 50%;
-  transform: translate(-50%, -50%);
-}
-
 .map-editor .map-marker,
 .map-editor .road-node {
   cursor: grab;
@@ -550,10 +544,6 @@
 .map-editor .map-layer-tabs{gap:16px}
 .map-editor .map-canvas{flex:1 0 auto;height:auto;background-size:10% 10%}
 .map-plan{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.map-key{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:14px;color:#294d43;padding-top:10px}
-.map-key span:not(:first-of-type)::before{content:'';display:inline-block;width:11px;height:11px;border-radius:2px;background:var(--ink);margin-right:5px}
-.map-tips{margin:12px 0;font-size:14px;line-height:1.65}
-.map-tips summary{cursor:pointer;color:var(--color-brand-700);font-weight:600}
 .map-editor .map-draft-marker{pointer-events:none}
 @media(min-width:621px){
   .map-editor .map-marker{padding:5px 8px;text-align:center;max-width:150px;border-radius:5px}

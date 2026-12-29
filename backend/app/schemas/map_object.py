@@ -34,6 +34,12 @@ class MapObjectUpdate(BaseModel):
     properties: dict[str, Any] | None = None
 
 
+class MapObjectRestore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    restore_token: str = Field(min_length=1)
+
+
 class MapObjectRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

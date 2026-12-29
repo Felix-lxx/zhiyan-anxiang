@@ -3,7 +3,7 @@ import { defaultScene } from '../domain/demoRecords'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { gsap } from 'gsap'
 import type { ConfigurationIssue, ConfigurationValidation } from '../domain/validation'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import type { Community, MapObjectSummary, Scene, SceneTemplate } from '../domain/models'
 import AppIcon from './AppIcon.vue'
 import PopulationProfileEditor from './PopulationProfileEditor.vue'
@@ -17,6 +17,8 @@ import UiConfirmDialog from './ui/UiConfirmDialog.vue'
 import ScenarioCasePicker from './ScenarioCasePicker.vue'
 import PatrolGuide from './PatrolGuide.vue'
 import MapPreparation from './MapPreparation.vue'
+import MapEditor from './MapEditor.vue'
+import WorkshopSlots from './WorkshopSlots.vue'
 import PatrolMap from './PatrolMap.vue'
 import { surveyMapView,hazardLabels,type PointM,type SurveyProjection,type SurveySite } from '../domain/patrol'
 import '../scene-preview.css'
@@ -76,13 +78,6 @@ async function focusParameter(field:string){
 function locateIssue(issue:ConfigurationIssue){guardUnsaved(()=>void focusParameter(issue.query.field))}
 const validating = ref(false)
 let validationRequest=0
-const preparationSteps = [
-  ['社区底图', '楼栋与路网'],
-  ['人员与出口', '人数与通道'],
-  ['火源与烟气', '起火点与风向'],
-  ['处置任务', '机器人与分支'],
-  ['校验', '发布前检查'],
-]
 async function validateCurrent() {
   if (!activeScene.value || parametersDirty.value || validating.value) return
   validation.value=null
@@ -97,17 +92,28 @@ async function validateCurrent() {
   finally { if(request===validationRequest)validating.value = false }
 }
 function openPreparationStep(index: number) {
-  const change = () => {
-    preparationStep.value = index; activeStep.value = index === 4 ? 'publish' : index === 3 ? 'decisions' : 'parameters'
-    if(index === 4 && activeScene.value?.status!=='published') void validateCurrent()
-    if(window.matchMedia('(max-width:800px)').matches)void revealPreparationArea('inspector')
-  }
-  if (index===4 && isPatrol.value && previewIsDraft.value) {
-    if (saveBlocked.value) { openPreparationStep(2); return }
-    void saveParameters(true)
+  if (isSaving.value) return
+  if (index > 1 && parametersDirty.value && personnelIssue.value) {
+    if (preparationStep.value !== 1) openPreparationStep(1)
     return
   }
-  if(index >= 3) guardUnsaved(change); else change()
+  // Tasks and validation both operate on the saved scene version.
+  if ((index === 3 || index === 4) && parametersDirty.value) {
+    if (saveBlocked.value) {
+      if (isPatrol.value && !selectedPatrolPoint.value) openPreparationStep(2)
+      return
+    }
+    void saveParameters(index)
+    return
+  }
+  if (index === 4 && isPatrol.value && previewIsDraft.value) {
+    openPreparationStep(2)
+    return
+  }
+  preparationStep.value = index
+  activeStep.value = index === 4 ? 'publish' : index === 3 ? 'decisions' : 'parameters'
+  if (index === 4 && activeScene.value?.status !== 'published') void validateCurrent()
+  if (window.matchMedia('(max-width:800px)').matches) void revealPreparationArea('inspector')
 }
 const inspectorPanel=ref<HTMLElement|null>(null), previewPanel=ref<HTMLElement|null>(null)
 const stepsPanel = ref<HTMLElement | null>(null)
@@ -115,6 +121,7 @@ const reduceMotion = () => document.documentElement.dataset.reduceMotion === 'tr
   window.matchMedia('(prefers-reduced-motion: reduce)').matches
 let stepMotion: gsap.core.Timeline | undefined
 watch(preparationStep, async (step, previous) => {
+  if (step !== 2) extraIndex.value = -1
   const nav = stepsPanel.value
   // Measure before Vue moves the highlight, even mid-transition on a second click.
   const origin = nav?.querySelector('.atlas-preparation__marker')?.getBoundingClientRect()
@@ -152,6 +159,7 @@ const activeScene = computed(() => scenes.value.find((scene) => scene.id === sel
 const activeCanRun = computed(() => Boolean(activeScene.value?.capabilities?.can_run))
 const isKitchen = computed(() => activeScene.value?.capabilities?.code === 'kitchen_fire')
 const isPatrol = computed(() => activeScene.value?.capabilities?.code === 'outdoor_patrol')
+const canPlaceHazard = computed(() => isPatrol.value && activeCanRun.value && preparationStep.value === 2 && !isSaving.value)
 const patrolMap = ref<SurveySite|null>(null)
 const patrol3d = ref(false)
 const extraIndex=ref(-1)
@@ -168,7 +176,8 @@ onBeforeUnmount(()=>document.removeEventListener('fullscreenchange',onFullscreen
 // visibility, routing and timing checks as a manually configured scenario.
 const lesson=computed(()=>{
   const site=patrolMap.value
-  if(!site || selectedPatrolPoint.value || parametersDirty.value || isFacility.value)return
+  if(!canPlaceHazard.value || !site || selectedPatrolPoint.value || isFacility.value)return
+  if(parametersDirty.value && JSON.stringify(parameterForm.value.patrol)!==JSON.stringify(parameterBaseline.value.patrol))return
   const starts=[...site.nodes].sort((a,b)=>Number(b.name.includes('北侧路口'))-Number(a.name.includes('北侧路口')))
   for(const start of starts){
     for(const edge of site.edges){
@@ -186,14 +195,13 @@ const lesson=computed(()=>{
 })
 function tryLesson(){
   const example=lesson.value
-  if(!example||isSaving.value)return
+  if(!example||!canPlaceHazard.value)return
   const p=parameterForm.value
   p.patrol={...patrolDefaults(),start_node_id:example.start.id,strategy:'itinerary',waypoint_node_ids:[example.end.id]}
   patrol3d.value=false
   pickPatrolPoint(example.point)
 }
 const trialSurvey=computed(()=>!previewError.value&&!isPreviewing.value?preview.value?.simulation.patrol:null)
-const lessonStep=computed(()=>!selectedPatrolPoint.value?1:previewIsDraft.value?2:activeScene.value?.status==='published'?4:3)
 function viewSample(){
   previewMinute.value=Math.min(parameterForm.value.detection_deadline_s,parameterForm.value.latent_s+parameterForm.value.patrol.sample_period_s*(parameterForm.value.patrol.required_hits+1))
   handlePreviewMinuteChange()
@@ -224,22 +232,30 @@ function moveWaypoint(index:number, offset:number) {
   ids.splice(index+offset,0,ids.splice(index,1)[0]!)
   handleParameterChange()
 }
+const personnelIssue = computed(() => {
+  const p = parameterForm.value
+  const limit = isKitchen.value && sceneFireSources.value.length ? sourceFloors.value * 8 : 1000
+  if (!Number.isInteger(p.resident_count) || p.resident_count < 1 || p.resident_count > limit)
+    return `参演居民数须为 1–${limit} 的整数。`
+  if (!Number.isFinite(p.stair_width) || p.stair_width < .6 || p.stair_width > 3) return '楼梯净宽须为 0.6–3 米。'
+  if (p.community_profile === 'night_shift') {
+    if (!Number.isInteger(p.duty_staff_count) || p.duty_staff_count < 1 || p.duty_staff_count > 8) return '值守岗位须为 1–8 的整数。'
+    if (!Number.isInteger(p.simulation_seed) || p.simulation_seed < 0 || p.simulation_seed > 2147483647) return '请设置有效的场景种子。'
+  }
+  return populationIssue(p.population_profile,p.resident_count)
+})
 const patrolInputIssue=computed(()=>{
   if(!isPatrol.value) return ''
   const p=parameterForm.value, car=p.patrol
+  if(personnelIssue.value) return personnelIssue.value
   if (!patrolMap.value) return loadingFireSources.value?'正在读取底图…':'底图读取失败，请重新加载。'
   if(!patrolMap.value.edges.length || (car.vehicle_count<=4 && patrolMap.value.nodes.length<car.vehicle_count)) return '请在社区底图连接道路，并为每辆车保留一个起点。'
-  if(isFacility.value ? !facility.value : !p.ground_point) return setupGuide.value
+  if(isFacility.value ? !facility.value : !p.ground_point) return preparationStep.value===2?setupGuide.value:'请在第 3 步选择隐患位置。'
   if(!isFacility.value && p.ground_point && [p.ground_point.x,p.ground_point.y].some(v=>v<0||v>100)) return 'X、Y 坐标须在 0–100 米内。'
   if(!p.start_time) return '请填写演练开始时间。'
-  if(p.community_profile==='night_shift'){
-    if(!Number.isInteger(p.duty_staff_count)||p.duty_staff_count<1||p.duty_staff_count>8)return '请到「人员与出口」将值守岗位设为 1–8 的整数。'
-    if(!Number.isInteger(p.simulation_seed)||p.simulation_seed<0||p.simulation_seed>2147483647)return '请到「人员与出口」设置有效的场景种子。'
-  }
   if(car.strategy==='itinerary'&&!car.waypoint_node_ids.length) return '指定点顺序巡检至少需要勾选 1 个巡检点。'
   if(car.waypoint_node_ids.length>40 || p.initial_blocked_edge_ids.length>64) return '最多选择 40 个巡检点和 64 条封路。'
   const limits:[string,number,number,number,boolean?][]=[
-    ['参演居民数',p.resident_count,1,1000],['楼梯净宽',p.stair_width,.6,3,true],
     ['起火倒计时',p.detection_deadline_s,1,600],['潜伏时间',p.latent_s,0,p.detection_deadline_s-1],
     ['处置窗口',p.response_window_s,1,600],['巡检车数量',car.vehicle_count,1,4],
     ['巡检车速',car.speed_mps,.3,5,true],['探测半径',car.radius_m,1,35,true],
@@ -254,7 +270,7 @@ const patrolInputIssue=computed(()=>{
     return '请检查附加隐患，潜伏时间须短于起火倒计时（1–600 秒）。'
   if(car.signal_gaps_s.some(([a,b])=>!Number.isInteger(a)||!Number.isInteger(b)||a<0||b>600||a>=b))
     return '中断区间须在 0–600 秒内，恢复时间应晚于开始时间。'
-  return populationIssue(p.population_profile,p.resident_count)||''
+  return ''
 })
 const failedTrial=computed(()=>isPatrol.value&&!isPreviewing.value&&!previewError.value&&!parameterForm.value.allow_missed_detection?
   preview.value?.configuration_validation?.issue_details?.find(item=>item.code==='insufficient_observations')?.message:'')
@@ -270,12 +286,12 @@ const patrolProgress=computed(()=>{
   if(isPreviewing.value) return ['正在试算','正在计算路线和连续采样，请等待结果。']
   if(previewError.value) return ['试算失败',previewError.value.includes('缺少标准处置任务')?'请保存参数或补齐标准处置任务。':previewError.value+' 修改后自动试算，也可点击重试。']
   if(failedTrial.value) return ['识别不足',failedTrial.value]
-  if(parametersDirty.value) return ['试算完成','参数尚未写入版本。保存后可校验，也可直接保存并检查。']
+  if(parametersDirty.value) return ['试算完成','进入处置任务时自动保存。']
   if(validating.value) return ['正在校验',version+' 已保存，正在检查发布条件。']
   if(validation.value&&!validation.value.passed) return ['校验未通过',validation.value.issues[0]]
   if(activeScene.value?.status==='published') return [version+' 已发布','新场次使用此版本。']
   if(preparationStep.value===4 && validation.value?.passed) return ['校验通过',version+' 已保存，确认后可发布当前版本。']
-  return [version+' 已保存','点击「发布检查」核对当前版本。']
+  return [version+' 已保存',preparationStep.value===4?'请校验当前版本。':'']
 })
 function inputCoordinate(axis:'x'|'y',event:Event){
   const p=parameterForm.value
@@ -308,17 +324,16 @@ function changeHazard(){
   handleParameterChange()
 }
 function chooseFacility(id:string){
-  if(isSaving.value)return
+  if(!canPlaceHazard.value)return
   const obj=siteFacilities.value.find(o=>o.id===id)
   if(!obj)return
   const p=parameterForm.value
   p.hazard_object_id=id;p.hazard_floor=Math.min(obj.floors??1,p.hazard_floor)
   p.hazard_room=obj.rooms?.[0]?.key??'east'
-  if(preparationStep.value!==2)openPreparationStep(2)
   handleParameterChange()
 }
 function changePatrolRoom(value:{floor:number;room:string}){
-  if(isSaving.value)return
+  if(!canPlaceHazard.value)return
   parameterForm.value.hazard_floor=value.floor;parameterForm.value.hazard_room=value.room
   handleParameterChange()
 }
@@ -342,6 +357,7 @@ const publishedVersion = computed(() => activeScene.value?.status==='published' 
 const recheckingPublished = ref(false)
 watch([selectedSceneId,parametersDirty],()=>{ recheckingPublished.value=false })
 const validationSummary = computed(() => {
+  if (personnelIssue.value) return '人员与出口 · '+personnelIssue.value
   if (parametersDirty.value) return '保存后可校验新参数'
   if (validating.value) return '正在校验当前版本…'
   if (validation.value && !validation.value.passed) return validation.value.issues.length+' 项需处理'
@@ -351,6 +367,32 @@ const validationSummary = computed(() => {
   return isPreviewing.value ? '正在读取场景预览…' : '当前版本尚未检查'
 })
 const classicPatrol=ref(false),composerRevision=ref(0)
+const slotReady=ref(''), slotBusy=ref(false), slotError=ref('')
+const inSlot=computed(()=>!!activeScene.value&&slotReady.value===activeScene.value.id)
+async function enterSlot(choice:Scene|{name:string;blank:boolean},fromList=false){
+  if(slotBusy.value)return
+  const root='/communities/'+props.community.id+'/workshop-slots'
+  slotBusy.value=true;slotError.value=''
+  try{
+    const scene='id' in choice?await api.post<Scene>(root+'/'+choice.id+'/open',{}):await api.post<Scene>(root,choice)
+    scenes.value=[scene,...scenes.value.filter(s=>s.id!==scene.id)]
+    slotReady.value=scene.id
+    if(fromList){
+      showAdvancedMap.value=false
+      await router.push({query:{scene:scene.id}})
+    }
+    selectScene(scene)
+  }catch(cause){slotError.value=cause instanceof Error?cause.message:'存档读取失败，请重试。'}
+  finally{slotBusy.value=false}
+}
+
+const showAdvancedMap=ref(route.query.view==='3d')
+function changeMapMode(advanced:boolean){
+  guardUnsaved(()=>{
+    showAdvancedMap.value=advanced
+    void router.replace({query:{...route.query,view:advanced?'3d':undefined,case:'outdoor_patrol',scene:selectedSceneId.value||undefined}})
+  })
+}
 const patrolTemplate=computed(()=>templates.value.find(t=>t.code==='outdoor_patrol'))
 const customScenes=computed(()=>scenes.value.filter(s=>s.capabilities?.code==='outdoor_patrol'))
 const isComposer=computed(()=>activeScene.value?isPatrol.value&&activeVersion.value?.parameters.fire_source_type==='custom':
@@ -358,8 +400,9 @@ const isComposer=computed(()=>activeScene.value?isPatrol.value&&activeVersion.va
 function openComposer(){
   guardUnsaved(()=>{
     selectedTemplateId.value=patrolTemplate.value?.id??''
+    slotReady.value='';slotError.value=''
     selectedSceneId.value=''
-    classicPatrol.value=false;composerRevision.value++
+    showAdvancedMap.value=false;classicPatrol.value=false;composerRevision.value++
     validation.value=null;previewRequest++;previewController?.abort()
     if(previewTimer)window.clearTimeout(previewTimer)
     void router.replace({query:{case:'outdoor_patrol'}})
@@ -376,17 +419,34 @@ function openClassic(){
 function rememberLayout(scene:Scene){
   scenes.value=[scene,...scenes.value.filter(s=>s.id!==scene.id)]
   selectedSceneId.value=scene.id
-  parametersDirty.value=false
-}
-function switchLayout(id:string){
-  const scene=customScenes.value.find(s=>s.id===id)
-  if(scene)selectScene(scene)
 }
 const selectedSourceName = computed(() => sceneFireSources.value.find(source => source.id === parameterForm.value.fire_source_object_id)?.name ?? '尚未选择合法火点')
 const fireSourceSelection = computed(() => preparationStep.value !== 2 || !activeCanRun.value || isKitchen.value || isPatrol.value ? undefined : ({ enabled: !isSaving.value && !loadingFireSources.value,
   selectedId: parameterForm.value.fire_source_object_id, eligibleIds: sceneFireSources.value.map(source => source.id) }))
 const comparisonScene = computed(() => scenes.value.find(scene => scene.id === comparisonSceneId.value) ?? null)
 const previewIsDraft = computed(() => parametersDirty.value || !activeVersion.value?.parameters[isPatrol.value?(isFacility.value?'hazard_object_id':'ground_point'):'fire_source_object_id'])
+const taskTrigger = computed(() => isKitchen.value ? '楼内烟感报警后' : isPatrol.value ? '巡检车发现隐患后' : '巡检车确认充电棚火情后')
+const sceneRoads = computed(() => isPatrol.value ? patrolMap.value : preview.value?.simulation.road_network)
+const preparationSteps = computed(() => {
+  const roads = sceneRoads.value
+  const p = parameterForm.value
+  const target = isPatrol.value
+    ? selectedPatrolPoint.value ? `${1 + otherPoints.value.length} 处隐患` : '待选位置'
+    : loadingFireSources.value ? '读取中…' : isKitchen.value ? `${selectedSourceName.value} · ${p.fire_floor} 层` : selectedSourceName.value
+  const status = parametersDirty.value ? '待保存' : validating.value ? '校验中…'
+    : validation.value?.passed === false ? `${validation.value.issues.length} 项待修改`
+    : publishedVersion.value ? `V${activeVersion.value?.version_number} 已发布` : validation.value?.passed ? '校验通过' : '待校验'
+  return [
+    ['社区底图', roads ? `${roads.edges.length} 段路 · ${roads.nodes.filter(n => n.is_exit).length} 出口` : '楼栋与路网'],
+    ['人员与出口', `${p.resident_count || 0} 人 · 南路${p.south_lane_status === 'open' ? '畅通' : p.south_lane_status === 'blocked' ? '阻断' : '受限'}`],
+    [isPatrol.value ? '隐患与巡检' : '火源与烟气', target],
+    ['处置任务', isPatrol.value ? `${p.patrol.vehicle_count} 辆车 · 隐患核查` : isKitchen.value ? '烟感报警联动' : '巡检确认火情'],
+    ['校验与发布', status],
+  ]
+})
+const nextStepBlocked = computed(() => isSaving.value || validating.value ||
+  (preparationStep.value === 1 && parametersDirty.value && !!personnelIssue.value) ||
+  (preparationStep.value === 2 && (parametersDirty.value ? saveBlocked.value : isPatrol.value && previewIsDraft.value)))
 const workflowSteps: Array<{ id: WorkflowStep; label: string; helper: string; icon: string }> = [
   { id: 'parameters', label: '基本参数', helper: '定义火情与资源', icon: 'fire' },
   { id: 'preview', label: '空间预览', helper: '验证风险变化', icon: 'eye' },
@@ -446,6 +506,12 @@ function hydrateParameters(scene: Scene) {
 }
 function selectScene(scene: Scene, step: WorkflowStep = 'parameters') {
   guardUnsaved(() => {
+    if(latestVersion(scene)?.parameters.fire_source_type==='custom'&&slotReady.value!==scene.id){
+      selectedTemplateId.value=patrolTemplate.value?.id??''
+      classicPatrol.value=false;selectedSceneId.value=''
+      void enterSlot(scene)
+      return
+    }
     if (previewTimer) window.clearTimeout(previewTimer)
     previewController?.abort()
     isPreviewing.value=false; locationNotice.value=''; preview.value = null; previewRequest += 1
@@ -492,7 +558,7 @@ function copyParameters(){
   return JSON.parse(JSON.stringify(value)) as typeof value
 }
 function pickPatrolPoint(point:PointM){
-  if(isSaving.value)return
+  if(!canPlaceHazard.value)return
   const p=parameterForm.value
   if(point.some(v=>v<0||v>100||!Number.isFinite(v))){previewError.value='请选择小区底图范围内的地面。';return}
   if(extraIndex.value>=0){
@@ -506,7 +572,6 @@ function pickPatrolPoint(point:PointM){
     if(obj)chooseFacility(obj.id)
     return
   }else p.ground_point={x:point[0],y:point[1]}
-  if(preparationStep.value!==2)openPreparationStep(2)
   handleParameterChange()
 }
 function resetPatrolPoint(restore=false){
@@ -561,7 +626,7 @@ async function createScene() {
     await router.replace({query:{scene:scene.id}})
   } catch (caught) { error.value = caught instanceof Error ? caught.message : '场景草稿创建失败。' } finally { isSaving.value = false }
 }
-async function saveParameters(check=false) {
+async function saveParameters(nextStep?: 3 | 4) {
   if (!activeScene.value || !activeCanRun.value || saveBlocked.value) return
   const previousVersion = activeVersion.value?.version_number ?? 0
   const sceneId = activeScene.value.id
@@ -576,20 +641,12 @@ async function saveParameters(check=false) {
     parametersDirty.value = JSON.stringify(parameterForm.value) !== JSON.stringify(savedForm)
     notice.value = parametersDirty.value ? '已保存上一版，最新修改尚未保存。' : createdDraft ? '已生成新草稿，原场次不受影响。' : '参数已保存。'
     activeStep.value = 'preview'
-    if (isPatrol.value && !parametersDirty.value) {
-      validation.value=null
-      notice.value='场景参数已保存至 V'+activeVersion.value?.version_number+'。'+(createdDraft?'已生成新草稿，已有场次不变。':'')
-      isSaving.value=false
-      if(check) openPreparationStep(4)
-      else if(previewError.value) void loadPreview(updated.id,false)
-    } else if (!parametersDirty.value) {
-      validation.value=null
-      if (check) {
-        isSaving.value=false
-        openPreparationStep(4)
-      }
-      await loadPreview(updated.id, previewIsDraft.value)
-    }
+    if (parametersDirty.value) return
+    validation.value = null
+    if (isPatrol.value) notice.value = '场景参数已保存至 V'+activeVersion.value?.version_number+'。'+(createdDraft?'已生成新草稿，已有场次不变。':'')
+    isSaving.value = false
+    if (nextStep) openPreparationStep(nextStep)
+    if (!isPatrol.value || previewError.value) void loadPreview(updated.id, previewIsDraft.value)
   } catch (caught) { error.value = caught instanceof Error ? caught.message : '参数保存失败。' } finally { isSaving.value = false }
 }
 function validPreviewParameters(): boolean {
@@ -598,7 +655,7 @@ function validPreviewParameters(): boolean {
   const sourceOk=isPatrol.value?value.latent_s<value.detection_deadline_s&&
     (isFacility.value?facility.value:point&&[point.x,point.y].every(v=>Number.isFinite(v)&&v>=0&&v<=100))
     :sceneFireSources.value.some(source=>source.id===value.fire_source_object_id)
-  return Boolean(!patrolInputIssue.value && activeCanRun.value && !loadingFireSources.value && sourceOk && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.start_time) && value.resident_count >= 1 && value.resident_count <= (isKitchen.value?sourceFloors.value*8:1000) && value.stair_width >= .6 && value.stair_width <= 3 && !populationIssue(value.population_profile,value.resident_count))
+  return Boolean(!personnelIssue.value && !patrolInputIssue.value && activeCanRun.value && !loadingFireSources.value && sourceOk && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.start_time))
 }
 function schedulePreview() {
   if (previewTimer) window.clearTimeout(previewTimer)
@@ -680,20 +737,47 @@ async function repairTasks() {
 }
 function handleBeforeUnload(event: BeforeUnloadEvent) { if (parametersDirty.value) event.preventDefault() }
 watch([selectedSceneId, activeStep, preparationStep], () => {
-  if (isLoading.value || route.name !== 'scenes') return
+  if (isLoading.value || slotBusy.value || route.name !== 'scenes') return
   void router.replace({ query: { ...route.query, case: selectedSceneId.value?undefined:isComposer.value?'outdoor_patrol':route.query.case, scene: selectedSceneId.value || undefined, step: selectedSceneId.value ? activeStep.value : undefined, preparation: selectedSceneId.value ? String(preparationStep.value) : undefined } })
+})
+onBeforeRouteUpdate((to,from)=>{
+  if(!isComposer.value || !inSlot.value || (to.query.scene===from.query.scene&&to.query.view===from.query.view))return true
+  if(isSaving.value)return false
+  if(!parametersDirty.value)return true
+  discardConfirmationOpen.value=true
+  return new Promise<boolean>(resolve=>{resolveLeave=resolve})
+})
+watch(()=>[route.query.scene,route.query.case,route.query.view],()=>{
+  if(isLoading.value||slotBusy.value||route.name!=='scenes')return
+  if(route.query.scene&&route.query.scene!==selectedSceneId.value){
+    const match=customScenes.value.find(s=>s.id===route.query.scene)
+    if(match&&latestVersion(match)?.parameters.fire_source_type==='custom')selectScene(match)
+  }
+  if(route.query.case==='outdoor_patrol'&&!route.query.scene&&inSlot.value)openComposer()
+  if(inSlot.value)showAdvancedMap.value=route.query.view==='3d'
 })
 onMounted(() => { window.addEventListener('beforeunload', handleBeforeUnload); void load() })
 onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEventListener('beforeunload', handleBeforeUnload); if (previewTimer) window.clearTimeout(previewTimer); previewController?.abort() })
 </script>
 
 <template>
-  <main id="main-content" class="atlas-preparation" :class="{'has-map-preparation':isComposer}">
-    <header class="atlas-preparation__bar"><button title="智演安巷——面向老旧小区消防治理的数字孪生与智能决策平台" @click="router.push('/projects')"><AppIcon name="building" :size="28"/><strong>智演安巷</strong><span>消防治理智能决策平台</span></button><nav><button aria-current="page">场景准备</button><button :disabled="!activeCanRun || activeScene?.status !== 'published'" @click="router.push({name:'operations',params:{communityId:community.id},query:{scene:activeScene?.id,autostart:'1'}})">演练推演</button><button @click="router.push({name:'projects',query:{section:'history'}})">过程复盘</button><button @click="openMapEditor">资源管理</button></nav><span>{{community.name.split(' · ')[0]}}</span></header>
-    <MapPreparation v-if="isComposer&&patrolTemplate" :key="composerRevision" :api="api" :community-id="community.id"
-      :template-id="patrolTemplate.id" :scene="activeScene" :scenes="customScenes"
-      @dirty="parametersDirty=$event" @saving="isSaving=$event" @saved="rememberLayout"
-      @open="(s,d)=>emit('openDrill',s,d)" @fresh="openComposer" @switch="switchLayout" @classic="openClassic" @map="openMapEditor"/>
+  <main id="main-content" class="atlas-preparation" :class="{'has-map-preparation':isComposer&&inSlot&&showAdvancedMap,'has-workshop':isComposer&&(!inSlot||!showAdvancedMap)}">
+    <header class="atlas-preparation__bar"><button title="智演安巷——面向老旧小区消防治理的数字孪生与智能决策平台" @click="router.push('/projects')"><AppIcon name="building" :size="28"/><strong>智演安巷</strong><span>消防治理智能决策平台</span></button><nav><button aria-current="page" @click="isComposer&&inSlot&&openComposer()">{{isComposer&&inSlot?'返回存档':'场景准备'}}</button><button :disabled="!activeCanRun || activeScene?.status !== 'published'" @click="router.push({name:'operations',params:{communityId:community.id},query:{scene:activeScene?.id,autostart:'1'}})">演练推演</button><button @click="router.push({name:'projects',query:{section:'history'}})">过程复盘</button><button @click="openMapEditor">资源管理</button></nav><span>{{community.name.split(' · ')[0]}}</span></header>
+    <WorkshopSlots v-if="isComposer&&patrolTemplate&&!inSlot" :scenes="customScenes" :community-name="community.name"
+      :busy="slotBusy" :issue="slotError" :has-map="hasHousing" @classic="openClassic"
+      @create="(name,blank)=>enterSlot({name,blank},true)" @open="scene=>enterSlot(scene,true)"/>
+    <template v-else-if="isComposer&&patrolTemplate&&activeScene&&inSlot">
+      <KeepAlive>
+      <MapEditor v-if="!showAdvancedMap" :key="'workshop-'+composerRevision" embedded
+        :api-base-url="apiBaseUrl" :access-token="accessToken" :community="community" :scene="activeScene"
+        @dirty="parametersDirty=$event" @saving="isSaving=$event" @saved="rememberLayout" @advanced="changeMapMode(true)"
+        @open-drill="(s,d)=>emit('openDrill',s,d)" />
+      </KeepAlive>
+      <MapPreparation v-if="showAdvancedMap" @workshop="changeMapMode(false)" :key="composerRevision" :api="api" :community-id="community.id"
+        :template-id="patrolTemplate.id" :scene="activeScene"
+        @dirty="parametersDirty=$event" @saving="isSaving=$event" @saved="rememberLayout"
+        @open="(s,d)=>emit('openDrill',s,d)" @map="changeMapMode(false)"/>
+    </template>
     <template v-else>
     <header class="atlas-preparation__heading">
       <h1>场景准备</h1>
@@ -712,7 +796,7 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
         <button v-else class="secondary-button" :disabled="isSaving || validating" @click="validateCurrent">
           <AppIcon name="refresh" :size="17"/>{{validating?'校验中…':'运行校验'}}
         </button>
-        <button class="primary-button" :disabled="!activeCanRun || isSaving || validating || ((parametersDirty || isPatrol && previewIsDraft) && saveBlocked)" @click="parametersDirty ? saveParameters(true) : openPreparationStep(4)">
+        <button class="primary-button" :disabled="!activeCanRun || isSaving || validating || ((parametersDirty || isPatrol && previewIsDraft) && saveBlocked)" @click="openPreparationStep(4)">
           <AppIcon name="inspect" :size="17"/>{{parametersDirty?'保存并检查':'发布检查'}}
         </button>
       </div>
@@ -724,7 +808,7 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
         <button v-for="(step,i) in preparationSteps" :key="step[0]" type="button" class="atlas-preparation__step"
           :aria-current="preparationStep===i?'step':undefined" @click="openPreparationStep(i)">
           <i v-if="preparationStep===i" class="atlas-preparation__marker" aria-hidden="true"></i>
-          <b>{{i+1}}</b><span><strong>{{isPatrol&&i===2?'隐患与巡检':isPatrol&&i===4?'校验与发布':step[0]}}</strong><small>{{isPatrol&&i===2?'选点与探测':isPatrol&&i===3?'隐患核查':step[1]}}</small></span>
+          <b>{{i+1}}</b><span><strong>{{step[0]}}</strong><small :title="step[1]">{{step[1]}}</small></span>
         </button>
         <label>当前场景<select :value="selectedSceneId" @change="selectScene(scenes.find(s=>s.id===($event.target as HTMLSelectElement).value)!)"><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select></label>
         <button type="button" class="atlas-preparation__new-scene" @click="startNewScene"><AppIcon name="plus" :size="18"/>新建场景</button>
@@ -732,20 +816,20 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
       <div ref="previewPanel" class="atlas-preparation__canvas" :class="{'patrol-designer':isPatrol}" tabindex="-1" aria-label="三维场景预览">
         <template v-if="isPatrol">
           <div class="patrol-setup-controls">
-            <strong>{{patrol3d?'三维选点':'全区底图'}}</strong>
+            <strong>{{patrol3d?(canPlaceHazard?'三维选点':'三维预览'):'全区底图'}}</strong>
             <span>{{patrolProgress[0]}}</span>
             <button type="button" @click="patrol3d=!patrol3d">{{patrol3d?'二维图':'三维图'}}</button>
-            <button type="button" @click="toggleSetupSize">{{fullSetup?'退出全屏':'全屏选点'}}</button>
-            <button v-if="indoorSetup" type="button" @click="changeHazard">重选楼栋</button>
-            <button v-if="extraIndex>=0" type="button" @click="extraIndex=-1">取消附加选点</button>
+            <button type="button" @click="toggleSetupSize">{{fullSetup?'退出全屏':canPlaceHazard?'全屏选点':'全屏预览'}}</button>
+            <button v-if="canPlaceHazard&&indoorSetup" type="button" @click="changeHazard">重选楼栋</button>
+            <button v-if="canPlaceHazard&&extraIndex>=0" type="button" @click="extraIndex=-1">取消附加选点</button>
           </div>
           <SceneLivePreview v-if="patrol3d" :simulation="setupWorld" :loading="isPreviewing||loadingFireSources" :error="previewError"
             :at-seconds="previewMinute" :draft="previewIsDraft" :fire-level="previewError?undefined:preview?.fire_level" :smoke-level="previewError?undefined:preview?.smoke_level" :risk-level="previewError?undefined:preview?.risk_level"
-            :ground-selection="!isFacility||extraIndex>=0" :facility-ids="isFacility&&!indoorSetup&&extraIndex<0?siteFacilities.map(o=>o.id):undefined"
-            :placement-points="selectedPatrolPoint&&!indoorSetup?[selectedPatrolPoint,...otherPoints]:otherPoints" :setup-guide="setupGuide"
-            :room-selection="indoorSetup" @fire-room-pick="changePatrolRoom" @fire-source-pick="chooseFacility" @ground-pick="pickPatrolPoint"/>
-          <PatrolMap v-else-if="patrolMap" :hint="lesson?.point" @example="tryLesson" :site="patrolMap" :waypoints="parameterForm.patrol.waypoint_node_ids" :closures="parameterForm.initial_blocked_edge_ids" :survey="previewError||isPreviewing?null:preview?.simulation.patrol" :point="selectedPatrolPoint" :extra-points="otherPoints" :at="previewMinute" pickable @pick="pickPatrolPoint"/>
-          <div v-if="!patrol3d" class="patrol-alt-guide" role="status">
+            :ground-selection="canPlaceHazard&&(!isFacility||extraIndex>=0)" :facility-ids="canPlaceHazard&&isFacility&&!indoorSetup&&extraIndex<0?siteFacilities.map(o=>o.id):undefined"
+            :placement-points="selectedPatrolPoint&&!indoorSetup?[selectedPatrolPoint,...otherPoints]:otherPoints" :setup-guide="canPlaceHazard?setupGuide:undefined"
+            :room-selection="canPlaceHazard&&indoorSetup" @fire-room-pick="changePatrolRoom" @fire-source-pick="chooseFacility" @ground-pick="pickPatrolPoint"/>
+          <PatrolMap v-else-if="patrolMap" :hint="canPlaceHazard?lesson?.point:undefined" @example="tryLesson" :site="patrolMap" :waypoints="parameterForm.patrol.waypoint_node_ids" :closures="parameterForm.initial_blocked_edge_ids" :survey="previewError||isPreviewing?null:preview?.simulation.patrol" :point="selectedPatrolPoint" :extra-points="otherPoints" :at="previewMinute" :pickable="canPlaceHazard" @pick="pickPatrolPoint"/>
+          <div v-if="!patrol3d&&canPlaceHazard" class="patrol-alt-guide" role="status">
             <span v-if="!patrolMap">{{loadingFireSources?'正在读取社区道路…':'请重新加载底图'}}</span>
             <span v-else-if="extraIndex>=0||isFacility">{{setupGuide}}</span>
             <template v-else-if="lesson"><span>点橙圈体验示例，点其他空地自主选址</span><button type="button" @click="tryLesson">试用入门示例</button></template>
@@ -764,38 +848,37 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
        <section v-if="previewError.includes('缺少标准处置任务')" class="atlas-property-group" role="alert" aria-label="修复场景任务"><h3>需要补齐案例任务</h3><p>该旧场景缺少演练必需的处置任务。补齐后恢复预览，重新校验并发布即可用于新场次；已有演练不受影响。</p><p v-if="parametersDirty">请先保存当前参数，保存时会同时补齐任务。</p><button type="button" class="primary-button" :disabled="isSaving || parametersDirty" @click="repairTasks">{{isSaving?'正在补齐…':'补齐任务并恢复预览'}}</button></section>
        <section v-if="!activeCanRun" class="scenario-unavailable" aria-label="案例支持情况"><h2>{{activeScene.capabilities?.title??'案例能力待确认'}}</h2><p>{{activeScene.capabilities?.notice??'未能读取案例运行能力，请重新进入场景准备。'}}</p><button type="button" class="primary-button" @click="startNewScene">选择可演练案例</button><button type="button" class="secondary-button" @click="router.push({name:'projects',query:{section:'history'}})">查看历史演练</button></section>
        <template v-else-if="preparationStep===0"><h2>社区底图</h2><div class="atlas-property-group"><h3>当前社区</h3><strong>{{community.name}}</strong><p>{{community.address || '尚未填写地址'}}</p><button class="primary-button" @click="openMapEditor">打开地图编辑器</button></div><div class="atlas-property-group"><h3>疏散路网</h3>
-         <dl v-if="preview?.simulation.road_network" class="site-resources">
-           <div><dt>道路</dt><dd>{{preview.simulation.road_network.edges.length}} 段</dd></div>
-           <div><dt>疏散出口</dt><dd>{{preview.simulation.road_network.nodes.filter(node=>node.is_exit).length}} 个</dd></div>
-           <div v-if="preview.simulation.vehicles"><dt>应急车辆</dt><dd>{{preview.simulation.vehicles.length}} 辆</dd></div>
+         <dl v-if="sceneRoads" class="site-resources">
+           <div><dt>道路</dt><dd>{{sceneRoads.edges.length}} 段</dd></div>
+           <div><dt>疏散出口</dt><dd>{{sceneRoads.nodes.filter(node=>node.is_exit).length}} 个</dd></div>
+           <div v-if="preview?.simulation.vehicles"><dt>应急车辆</dt><dd>{{preview.simulation.vehicles.length}} 辆</dd></div>
          </dl>
          <p v-else>{{isPreviewing?'读取路网…':'保存配置后可预览路网'}}</p><button class="secondary-button" @click="toggleComparison(activeScene)">方案对比</button><TrainingComparison v-if="comparisonScene" :key="comparisonScene.id" :api-base-url="apiBaseUrl" :access-token="accessToken" :scene-id="comparisonScene.id" :scene-name="comparisonScene.name" @close="comparisonSceneId=''" @open-drill="id=>emit('openDrill',activeScene!.id,id)"/></div></template>
        <form v-else-if="preparationStep===1 || preparationStep===2" class="atlas-properties" :inert="isSaving" @submit.prevent="saveParameters()" @input="onFormEdit" @change="onFormEdit"><h2>{{preparationStep===1?'人员与南侧通道':isPatrol?'隐患与巡检':'火源与烟气'}}</h2>
-        <section v-if="isPatrol && preparationStep===2" class="patrol-coach" aria-label="巡检实操教学">
-          <div><span>跟着做 · {{lessonStep}} / 4</span><i v-for="n in 4" :key="n" :class="{done:n<=lessonStep}"></i></div>
-          <template v-if="lessonStep===1">
-            <strong>让巡检车在起火前找到隐患</strong>
-            <p v-if="lesson">试用示例会从{{lesson.start.name}}驶向{{lesson.end.name}}，在前方 6 米放置电气故障。可继续修改，保存前不会写入版本。</p>
+        <section v-if="canPlaceHazard" class="patrol-coach" aria-label="巡检实操教学">
+          <template v-if="!selectedPatrolPoint">
+            <strong>设置隐患位置</strong>
+            <p v-if="lesson">示例从{{lesson.start.name}}驶向{{lesson.end.name}}，前方 6 米设电气故障。</p>
             <p v-else>{{patrolInputIssue || setupGuide}}</p>
             <button v-if="lesson" type="button" @click="tryLesson">填入示例并试算<AppIcon name="arrowRight" :size="16"/></button>
           </template>
-          <template v-else-if="lessonStep===2">
+          <template v-else-if="parametersDirty">
             <strong>{{failedTrial?'调整路线或探测条件':patrolProgress[0]}}</strong>
             <p v-if="saveBlocked">{{patrolProgress[1]}}</p>
             <template v-else>
-              <p v-if="trialSurvey?.detected_s!=null">第 {{trialSurvey.detected_s}} 秒发现隐患。现在可保存并检查，发布后再开始演练。</p>
-              <p v-else>沿路线每 {{parameterForm.patrol.sample_period_s}} 秒采样，连续命中 {{parameterForm.patrol.required_hits}} 次才会发现隐患。拖动时刻查看结果，或直接保存并检查。</p>
+              <p v-if="trialSurvey?.detected_s!=null">第 {{trialSurvey.detected_s}} 秒发现隐患。</p>
+              <p v-else>每 {{parameterForm.patrol.sample_period_s}} 秒采样，连续命中 {{parameterForm.patrol.required_hits}} 次后发现隐患。</p>
               <button v-if="!previewMinute" type="button" @click="viewSample">查看采样结果<AppIcon name="eye" :size="16"/></button>
-              <button v-else type="button" @click="saveParameters(true)">下一步 · 保存并检查</button>
+              <button v-else type="button" @click="openPreparationStep(4)">保存并检查</button>
             </template>
           </template>
-          <template v-else-if="lessonStep===3">
-            <strong>检查已保存的巡检路线</strong><p>校验通过后，点击「发布当前版本」。</p>
-            <button type="button" @click="openPreparationStep(4)">前往校验</button>
+          <template v-else-if="publishedVersion && validation?.passed!==false">
+            <strong>巡检路线已发布</strong>
+            <button type="button" :disabled="validating" @click="enterPublishedScene">进入演练 · 创建新场次</button>
           </template>
           <template v-else>
-            <strong>已发布</strong><p>进入新场次后点「开始演练」。发现隐患后点「查看核查任务」。</p>
-            <button type="button" @click="enterPublishedScene">进入演练 · 创建新场次</button>
+            <strong>巡检路线已保存</strong>
+            <button type="button" :disabled="validating" @click="openPreparationStep(4)">前往校验</button>
           </template>
         </section>
         <p v-if="isKitchen && preparationStep===1">厨房案例使用一栋住宅的示例户型，每层最多 8 人；当前容量 {{sourceFloors*8}} 人。</p>
@@ -917,7 +1000,7 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
           <p v-if="isPatrol" class="trial-state"><strong>{{patrolProgress[0]}}</strong> {{patrolProgress[1]}}</p>
           <template v-if="!isPatrol || (preview && !previewError && !isPreviewing && !failedTrial)"><p>{{previewError ? '预览失败，请修复参数后重新计算；暂不显示旧的路径建议。' : preview?.route_advice || '正在计算通道与人员影响…'}}</p><dl><div><dt>风险等级</dt><dd>{{previewError ? '待重新计算' : preview?.risk_level || '—'}}</dd></div><div><dt>烟气等级</dt><dd>{{previewError ? '待重新计算' : preview?.smoke_level || '—'}}</dd></div></dl><small>{{preview?.explanation}}</small></template></div><button class="primary-button" :disabled="saveBlocked">{{isSaving?'保存中…':'保存场景参数'}}</button>
        </form>
-       <template v-else-if="preparationStep===3"><h2>机器人与任务</h2><p>{{isKitchen?'楼内烟感报警后触发任务':isPatrol?'发现隐患后触发核查任务':'巡检车确认火情后触发任务'}}</p><button id="scenario-tasks" class="secondary-button" type="button" :disabled="isSaving || parametersDirty" @click="repairTasks">{{isSaving?'正在补齐…':'补齐案例标准处置任务'}}</button><DecisionEditor :api-base-url="apiBaseUrl" :access-token="accessToken" :key="activeScene.id+'-'+activeVersion?.version_number" :scene-id="activeScene.id" @close="openPreparationStep(1)"/></template>
+       <template v-else-if="preparationStep===3"><h2>处置任务</h2><p>{{taskTrigger}}触发{{isPatrol?'核查':'处置'}}任务。</p><button id="scenario-tasks" class="secondary-button" type="button" :disabled="isSaving || parametersDirty" @click="repairTasks">{{isSaving?'正在补齐…':'补齐案例标准处置任务'}}</button><DecisionEditor :trigger-condition="taskTrigger" :api-base-url="apiBaseUrl" :access-token="accessToken" :key="activeScene.id+'-'+activeVersion?.version_number" :scene-id="activeScene.id" @close="openPreparationStep(1)"/></template>
        <ScenePublishPanel v-else :patrol="isPatrol" :validation="validation" :validating="validating" @validate="validateCurrent" :api-base-url="apiBaseUrl" :access-token="accessToken" :key="activeScene.id+'-'+activeVersion?.version_number" :scene-id="activeScene.id" :scene-status="activeScene.status" :version-number="activeVersion?.version_number ?? 0" @published="handlePublished" @locate="locateIssue">
          <template #summary>
            <dl class="release-summary">
@@ -937,21 +1020,31 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
        </ScenePublishPanel>
       </aside>
     </section>
-    <footer v-if="activeScene && isPatrol" class="atlas-preparation__validation patrol-progress" role="status">
-      <strong>{{patrolProgress[0]}}</strong><p>{{patrolProgress[1]}}</p>
-      <button v-if="!patrolMap && !loadingFireSources" @click="loadFireSources(activeScene.id)">重新加载底图</button>
-      <button v-else-if="previewError && !patrolInputIssue && !isPreviewing" @click="loadPreview(activeScene.id)">重试试算</button>
-      <button v-else-if="activeScene.status==='published' && !previewIsDraft && preparationStep!==4" @click="enterPublishedScene">创建演练场次</button>
-      <button v-else-if="preparationStep!==4 && !previewIsDraft" :disabled="validating || isSaving" @click="openPreparationStep(4)">前往校验与发布</button>
-
-      <button v-else-if="preparationStep!==2 && previewIsDraft" @click="openPreparationStep(2)">配置巡检</button>
-    </footer>
-    <footer v-else-if="activeScene && activeCanRun && (!publishedVersion || validation?.passed===false || recheckingPublished && validation || previewError)" class="atlas-preparation__validation" role="status">
-      <AppIcon :name="!previewError && (validation?.passed ?? publishedVersion)?'check':'inspect'" :size="21"/>
-      <strong>场景校验</strong><span>{{validationSummary}}</span>
-      <p v-if="validation?.issues[0] && preparationStep!==4">{{validation.issues[0]}}</p>
-      <button v-if="publishedVersion && previewError" :disabled="isPreviewing" @click="loadPreview(activeScene.id,false)">重试预览<AppIcon name="refresh" :size="17"/></button>
-      <button v-else-if="preparationStep!==4 && !publishedVersion && !parametersDirty" :disabled="validating || isSaving" @click="validateCurrent">{{validating?'校验中…':'运行校验'}}<AppIcon name="arrowRight" :size="17"/></button>
+    <footer v-if="activeScene && activeCanRun" class="atlas-preparation__validation" :class="{'patrol-progress':isPatrol}">
+      <div class="preparation-feedback" role="status">
+        <template v-if="isPatrol">
+          <strong>{{patrolProgress[0]}}</strong><p v-if="patrolProgress[1]">{{patrolProgress[1]}}</p>
+        </template>
+        <template v-else>
+          <AppIcon :name="!previewError && (validation?.passed ?? publishedVersion)?'check':'inspect'" :size="21"/>
+          <strong>场景校验</strong><span>{{validationSummary}}</span>
+          <p v-if="validation?.issues[0] && preparationStep!==4">{{validation.issues[0]}}</p>
+        </template>
+      </div>
+      <button v-if="isPatrol && !patrolMap && !loadingFireSources" type="button" @click="loadFireSources(activeScene.id)">重新加载底图</button>
+      <button v-else-if="isPatrol && previewError && !patrolInputIssue && !isPreviewing" type="button" @click="loadPreview(activeScene.id)">重试试算</button>
+      <button v-else-if="isPatrol && publishedVersion && !previewIsDraft && preparationStep!==4 && validation?.passed!==false" type="button" :disabled="validating || isSaving" @click="enterPublishedScene">创建演练场次</button>
+      <button v-else-if="isPatrol && preparationStep<3 && !previewIsDraft" type="button" :disabled="validating || isSaving" @click="openPreparationStep(4)">前往校验与发布</button>
+      <button v-else-if="!isPatrol && publishedVersion && previewError" type="button" :disabled="isPreviewing" @click="loadPreview(activeScene.id,false)">重试预览<AppIcon name="refresh" :size="17"/></button>
+      <button v-else-if="!isPatrol && preparationStep!==4 && !publishedVersion && !parametersDirty" type="button" :disabled="validating || isSaving" @click="validateCurrent">{{validating?'校验中…':'运行校验'}}<AppIcon name="inspect" :size="17"/></button>
+      <nav class="preparation-navigation" aria-label="步骤导航">
+        <button v-if="preparationStep>0" type="button" :disabled="isSaving" @click="openPreparationStep(preparationStep-1)">
+          <AppIcon name="back" :size="17"/>上一步
+        </button>
+        <button v-if="preparationStep<4" class="preparation-next" type="button" :disabled="nextStepBlocked" @click="openPreparationStep(preparationStep+1)">
+          {{isSaving?'保存中…':preparationStep===2 && parametersDirty?'保存并继续':'下一步'}} · {{preparationSteps[preparationStep+1][0]}}<AppIcon name="arrowRight" :size="17"/>
+        </button>
+      </nav>
     </footer>
     <ul v-if="preparationStep!==4 && validation && !validation.passed" class="configuration-issues"><li v-for="issue in validation.issue_details" :key="issue.key"><span>{{issue.message}}</span><button type="button" @click="locateIssue(issue)">定位修改<AppIcon name="arrowRight" :size="18"/></button></li></ul>
     </template>
@@ -972,9 +1065,22 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
 .release-summary>div{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .release-summary dt{color:var(--text-secondary);white-space:nowrap}
 .release-summary dd{margin:0;text-align:right;font-weight:600;overflow-wrap:anywhere}
-.atlas-preparation__validation{min-width:0}
-.atlas-preparation__validation>span{white-space:normal}
-.atlas-preparation__validation>button{margin-inline-start:auto;min-height:44px;color:var(--action-primary)}
+.atlas-preparation__step>span{min-width:0}
+.atlas-preparation__step small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.atlas-preparation__validation{min-width:0;flex-wrap:wrap;padding-block:8px}
+.preparation-feedback,.preparation-navigation{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
+.preparation-feedback{flex:1 1 260px}
+.preparation-feedback span{color:var(--action-primary)}
+.preparation-feedback p{min-width:140px;overflow-wrap:anywhere}
+.preparation-navigation{margin-inline-start:auto;justify-content:flex-end}
+.atlas-preparation__validation button{min-height:44px;color:var(--action-primary);font:inherit;font-weight:600}
+.atlas-preparation__validation .preparation-next{background:var(--action-primary);color:white;border-radius:var(--radius-sm);padding-inline:16px}
+.atlas-preparation__validation button:disabled{cursor:default;opacity:.55}
+@media(max-width:640px){
+  .atlas-preparation__validation{margin-inline:12px;padding-inline:12px}
+  .preparation-navigation{gap:6px}
+  .atlas-preparation__validation .preparation-next{padding-inline:10px}
+}
 .patrol-progress{margin-block:10px;min-height:60px}
 .patrol-progress p,.atlas-property-group.patrol-form :is(p,label),.atlas-property-group p.trial-state{font-size:14px;line-height:1.6;color:#435951}
 .patrol-progress strong{color:#175c48}
@@ -1026,11 +1132,7 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
 .atlas-scene-empty{overflow:auto;min-height:0}.atlas-scene-empty h2{font-size:28px;margin:0 0 20px}.atlas-scene-empty form>label{font-size:16px}.atlas-scene-empty form>label input{font-size:16px}
 .configuration-location{padding:12px;border:1px solid var(--border-default);color:var(--text-secondary);font-size:16px;line-height:1.6}.configuration-issues{padding:16px 28px;list-style:none;margin:0}.configuration-issues li{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--border-default);font-size:16px}.configuration-issues button{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;font:inherit;color:var(--text-primary);background:var(--surface-panel);border:1px solid var(--border-default);border-radius:var(--radius-sm)}
 .patrol-coach{margin:16px 0;padding:16px;background:#e1eee6;border-radius:10px;color:#163e33}
-.patrol-coach>div{display:flex;align-items:center;gap:5px;margin-bottom:10px;color:#236653;font-size:14px;font-weight:600}
-.patrol-coach>div span{margin-right:auto}
-.patrol-coach i{width:18px;height:4px;border-radius:4px;background:#bed7ca}
-.patrol-coach i.done{background:#228366}
-.patrol-coach strong{font-size:17px}
+.patrol-coach strong{display:block;font-size:17px}
 .patrol-coach p{font-size:15px;line-height:1.65;margin:6px 0;color:#36584c}
 .patrol-coach button,.patrol-alt-guide button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;background:#145647;color:white;font:inherit;font-weight:600;border-radius:6px;padding:8px 12px;min-height:44px}
 .patrol-coach button{margin-top:6px}

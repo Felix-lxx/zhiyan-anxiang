@@ -2,7 +2,7 @@ export type MapObjectType = 'building' | 'road' | 'fire_lane' | 'exit' | 'assemb
 
 export type RoadEdgeStatus = 'open' | 'restricted' | 'blocked'
 
-export interface MapObject { id: string; object_type: MapObjectType; name: string; geometry: { x: number; y: number }; properties: Record<string, unknown> }
+export interface MapObject { id: string; updated_at?: string; object_type: MapObjectType; name: string; geometry: { x: number; y: number }; properties: Record<string, unknown> }
 
 export interface RoadNode { id: string; name: string; x: number; y: number; is_exit: boolean }
 

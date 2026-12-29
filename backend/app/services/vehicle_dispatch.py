@@ -6,7 +6,7 @@ Widths and speeds below are scenario parameters, not fire-code certification.
 from copy import deepcopy
 import heapq
 import math
-from app.services.navigation_geometry import clear_segment
+from app.services.navigation_geometry import clear_segment, road_access_nodes
 from app.services.mobility_geometry import half_length, heading_between, body_width
 from app.services.vehicle_trajectory import rounded_trajectory
 from app.services.vehicle_motion import VEHICLE_TRACE_POINTS, record_vehicle_motion
@@ -14,7 +14,8 @@ from app.services.motion_trace import record_motion
 
 
 def fleet(world: dict | None) -> list[dict]:
-    nodes = (world or {}).get("road_network", {}).get("nodes", [])
+    roads = (world or {}).get("road_network", {})
+    nodes = road_access_nodes(roads) if roads.get('access_version') == 1 else roads.get("nodes", [])
     if not nodes:
         return []
     exits = sorted((n for n in nodes if n.get("is_exit")), key=lambda n: (n["y"], n["id"])) or nodes[:1]
@@ -72,10 +73,7 @@ def plan_vehicle(network: dict, vehicle: dict, target_id: str) -> dict:
         return (heading is None or direction is None or math.cos(direction - heading) >= .995
                 or turning_space((start["x"], start["y"])))
 
-    def allowed(edge):
-        a, b = nodes.get(edge["start_node_id"]), nodes.get(edge["end_node_id"])
-        if a is None or b is None or edge["status"] == "blocked" or edge["width_meters"] < vehicle["minimum_width"]:
-            return False
+    def drive_clear(a, b):
         length = max(.0001, distance(a, b))
         # Extend the swept centerline by the authored half-length. Width alone
         # misses a fire engine's nose/rear overhang near the end of a segment.
@@ -83,6 +81,11 @@ def plan_vehicle(network: dict, vehicle: dict, target_id: str) -> dict:
         rear, front = (a["x"]-dx, a["y"]-dy), (b["x"]+dx, b["y"]+dy)
         return (clear_segment(rear, front, structures, vehicle['minimum_width']/2)
                 and clear_segment(rear, front, fixtures, fixture_clearance))
+
+    def allowed(edge):
+        a, b = nodes.get(edge["start_node_id"]), nodes.get(edge["end_node_id"])
+        return (a is not None and b is not None and edge["status"] != "blocked"
+                and edge["width_meters"] >= vehicle["minimum_width"] and drive_clear(a, b))
     graph = {key: [] for key in nodes}
     for edge in edges.values():
         a, b = edge["start_node_id"], edge["end_node_id"]
@@ -93,12 +96,25 @@ def plan_vehicle(network: dict, vehicle: dict, target_id: str) -> dict:
         graph[a].append((b, cost, edge["id"]))
         graph[b].append((a, cost, edge["id"]))
     # Exact node or the current physical segment only: no nearest-node teleport.
-    seeds = [(key, 0., None) for key, node in nodes.items() if distance(start, node) < .03]
+    current_id = vehicle.get("current_edge_id")
+    current = edges.get(current_id)
+    # A visually intersecting street without a shared junction cannot become
+    # a turn just because its node happens to coincide with a stopped vehicle.
+    anchors = ([current['start_node_id'], current['end_node_id']] if current
+               else [] if current_id else nodes)
+    seeds = [(key, 0., None) for key in anchors if key in nodes and distance(start, nodes[key]) < .03]
     if not seeds:
-        current = edges.get(vehicle.get("current_edge_id"))
         if not current or not allowed(current):
             return {**result, "notice": "车辆所在路段受阻，保持原位；恢复该路段后可重新规划。"}
-        seeds = [(key, distance(start, nodes[key]), current["id"]) for key in [current["start_node_id"], current["end_node_id"]] if key in nodes]
+        a, b = (nodes[key] for key in anchors)
+        dx, dy = b['x'] - a['x'], b['y'] - a['y']
+        ratio = ((start['x'] - a['x'])*dx + (start['y'] - a['y'])*dy) / max(1e-9, dx*dx + dy*dy)
+        ratio = max(0., min(1., ratio))
+        lateral = math.hypot(start['x']-a['x']-ratio*dx, start['y']-a['y']-ratio*dy)
+        if lateral > (current['width_meters'] - body_width(vehicle)) / 2 + .001:
+            return {**result, "notice": "车辆位置不在当前道路内，请核对道路节点后重新调度。"}
+        seeds = [(key, distance(start, nodes[key]), current["id"]) for key in anchors
+                 if drive_clear(start, nodes[key])]
     # A node reached from different roads has different legal outgoing turns.
     # Keep the incoming node in the search state rather than rejecting the
     # shortest route afterwards and overlooking a feasible detour.

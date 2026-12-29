@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.domain import MapObject, RoadNode, RoadEdge, SceneVersion, DecisionPoint
 from app.models.operations import DrillEvent
 from app.models.tasks import DecisionTask
+from app.services.navigation_geometry import road_access_nodes
 
 
 def frozen_world(session: Session, drill) -> dict | None:
@@ -58,10 +59,11 @@ def capture_world(session: Session, version: SceneVersion, parameters_override: 
     for edge in session.scalars(select(RoadEdge).where(RoadEdge.community_version_id == version.community_version_id)):
         if edge.start_node_id in by_id and edge.end_node_id in by_id:
             edges.append({"id": edge.id, "name": edge.name, "start_node_id": edge.start_node_id, "end_node_id": edge.end_node_id, "start": {k: by_id[edge.start_node_id][k] for k in ("x", "y")}, "end": {k: by_id[edge.end_node_id][k] for k in ("x", "y")}, "width_meters": edge.width_meters, "status": edge.status.value, "risk_score": 0, "blocked_by_event": False})
+    entrances = road_access_nodes({'nodes': nodes, 'edges': edges})
     objects = []
     for obj in session.scalars(select(MapObject).where(MapObject.community_version_id == version.community_version_id).order_by(MapObject.created_at)):
         x, y = float(obj.geometry.get("x", 50)), float(obj.geometry.get("y", 50))
-        entry = min(nodes, key=lambda n: math.dist((x, y), (n["x"], n["y"]))) if nodes else {"x": x, "y": y}
+        entry = min(entrances, key=lambda n: math.dist((x, y), (n["x"], n["y"]))) if entrances else {"x": x, "y": y}
         objects.append({"id": obj.id, "name": obj.name, "type": obj.object_type.value, "x": x, "y": y, "entry": {"x": entry["x"], "y": entry["y"]}, "width": max(2, min(20, float(obj.properties.get("width", 5)))), "depth": max(2, min(20, float(obj.properties.get("depth", 3)))), "floors": max(1, min(20, int(obj.properties.get("floors", 6)))), "properties": deepcopy(obj.properties)})
     if custom:
         source = {'name': '等待地图事件', 'x': 50., 'y': 50., 'entry': {'x': 50., 'y': 50.}}

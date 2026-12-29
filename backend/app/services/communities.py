@@ -41,7 +41,8 @@ def list_communities(session: Session, owner_username: str) -> list[Community]:
         select(Community)
         .join(Community.owner)
         .where(Community.owner.has(username=owner_username))
-        .options(selectinload(Community.owner), selectinload(Community.versions))
+        .options(selectinload(Community.owner),
+                 selectinload(Community.versions.and_(CommunityVersion.version_number >= 0)))
         .order_by(Community.updated_at.desc())
     )
     return list(session.scalars(statement))
@@ -51,6 +52,7 @@ def get_community_or_none(session: Session, community_id: str) -> Community | No
     statement = (
         select(Community)
         .where(Community.id == community_id)
-        .options(selectinload(Community.owner), selectinload(Community.versions))
+        .options(selectinload(Community.owner),
+                 selectinload(Community.versions.and_(CommunityVersion.version_number >= 0)))
     )
     return session.scalar(statement)

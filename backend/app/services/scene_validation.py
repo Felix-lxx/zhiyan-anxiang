@@ -74,7 +74,8 @@ def validate_configuration(session, scene, parameter_override=None):
         if custom:
             from app.services.custom_layout import validate_layout
             try:
-                validate_layout(session, version.community_version_id, parameters)
+                validate_layout(session, version.community_version_id, parameters,
+                                workshop=version.community_version.version_number < 0)
             except InvalidFireSource as exc:
                 issue('placements', str(exc))
         elif contract.code == 'outdoor_patrol':

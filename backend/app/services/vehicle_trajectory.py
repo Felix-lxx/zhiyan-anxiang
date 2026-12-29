@@ -2,7 +2,7 @@
 
 import math
 
-from app.services.mobility_geometry import half_length
+from app.services.mobility_geometry import body_width, half_length
 from app.services.navigation_geometry import clear_segment
 
 
@@ -31,7 +31,12 @@ def rounded_trajectory(points: list[dict], actor: dict, edges: dict, obstacles: 
             edges.get(point.get("edge_id"), {}).get("width_meters", actor["minimum_width"])
             for point in (corner, following)
         )
-        radius = min(incoming * 0.25, outgoing * 0.25, width * 0.4)
+        # Half-way around a quadratic turn the centre can be radius/4
+        # off its assigned road. Keep the visible vehicle width on the lane.
+        radius = min(incoming * 0.25, outgoing * 0.25, width * 0.4, 2 * (width - body_width(actor)))
+        if radius < .01:
+            output.append(corner)
+            continue
         start = (corner["x"] - entry[0] * radius, corner["y"] - entry[1] * radius)
         end = (corner["x"] + exit_[0] * radius, corner["y"] + exit_[1] * radius)
 

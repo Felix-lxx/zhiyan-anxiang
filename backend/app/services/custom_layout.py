@@ -8,7 +8,10 @@ from pydantic import ValidationError
 
 from app.schemas.map_director import CustomDrillParameters, MapPlacement
 from app.services.fire_sources import InvalidFireSource
-from app.services.navigation_geometry import building_obstacles, clear_segment, outdoor_connector
+from app.services.navigation_geometry import (
+    assembly_approaches, assembly_exits, assembly_standing_points, building_obstacles,
+    clear_segment, outdoor_connector, street_approach,
+)
 from app.services.patrol_world import read_patrol_map
 
 
@@ -25,7 +28,7 @@ def exercise_map(session, version_id):
     lots = [dict(o, floors=1) for o in site['objects']]
     home = min((o for o in lots if o['type']=='building'), key=lambda o:(o['name'],o['id']))
     projection = add_spatial_layout(dict(objects=lots, residents=[], parameters={},
-        road_network={'nodes':site['nodes'], 'edges':site['edges']}), home)
+        road_network={'nodes':site['nodes'], 'edges':site['edges']}), home, preview_assembly=True)
     entries = {o['id']:o['entry'] for o in lots if o.get('entry')}
     for obj in buildings:
         if obj['id'] in entries:
@@ -45,6 +48,21 @@ def resolve_target(p, site):
         raise InvalidFireSource('地图上的对象已变化，请重新选点。')
     if p.kind == 'collapse' and (not building or building['type'] != 'building'):
         raise InvalidFireSource('需要选择一栋住宅楼。')
+    if p.fire_type == 'debris' and building:
+        raise InvalidFireSource('路面堆积物起火请在室外选点，不要绑定楼栋或设施。')
+    if p.fire_type == 'charging' and (not building or building['type'] != 'charging_shed'):
+        raise InvalidFireSource('充电棚火灾请点选当前小区的充电棚。')
+    if p.fire_type == 'kitchen':
+        if not building or building['type'] != 'building':
+            raise InvalidFireSource('厨房火灾请点选住宅楼和楼层。')
+        # Custom room tables may only identify units. Constrain the room
+        # selection when the plan actually identifies one or more kitchens.
+        kitchens = [r['key'] for r in building.get('rooms', []) if '厨' in r['label']
+                    or 'kitchen' in r['key'].lower() or 'kitchen' in r['label'].lower()]
+        if kitchens and p.room_key and p.room_key not in kitchens:
+            raise InvalidFireSource('厨房火灾请选择当前楼栋的厨房，或清除房间选择后重试。')
+        if kitchens and not p.room_key:
+            p = p.model_copy(update={'room_key': kitchens[0]})
     if building:
         if building['type'] == 'building':
             if p.floor > building.get('floors', 1):
@@ -52,15 +70,75 @@ def resolve_target(p, site):
             if p.room_key and not any(r['key'] == p.room_key for r in building.get('rooms', [])):
                 raise InvalidFireSource(f"所选房间不在{building['name']}的户型中。")
         elif p.kind == 'elder' or p.room_key:
-            raise InvalidFireSource('请选择住宅楼或室外空地放置老人。')
+            raise InvalidFireSource('楼层和房间仅适用于住宅楼。')
         p = p.model_copy(update={'x': building['x'], 'y': building['y']})
+    elif p.fire_type and not clear_segment((p.x, p.y), (p.x, p.y), building_obstacles(site)):
+        raise InvalidFireSource('火点位于住宅内，请点选楼栋和楼层。')
     elif p.kind == 'elder':
         if not clear_segment((p.x, p.y), (p.x, p.y), building_obstacles(site), .22):
             raise InvalidFireSource('该点紧贴楼体。请点楼选择楼层，或稍微向外移动。')
     return p
 
 
-def validate_layout(session, version_id, params):
+def validate_escape_routes(site, routes, *, workshop=False):
+    exits = assembly_exits(site)
+    gates = {gate['id'] for gate in exits.values()}
+    if not gates:
+        raise InvalidFireSource('请在社区地图将疏散出口节点连接到道路，再安排居民撤离。')
+    for marker, path in assembly_approaches(site, exits, site['objects']).values():
+        if not path:
+            raise InvalidFireSource(f'“{marker["name"]}”无法从就近出口到达，请将集合点移到出口附近的空地。')
+    if not routes and not workshop:
+        return
+    buildings = {o['id']: o for o in site['objects'] if o['type'] == 'building'}
+    nodes = {n['id']: n for n in site['nodes']}
+    obstacles = building_obstacles(site)
+    # Check the underlying map, not temporary closures injected by the trainer.
+    # A blocked approach is a valid scenario and needs live replanning.
+    adjacent = {key: set() for key in nodes}
+    for edge in site['edges']:
+        a, b = edge['start_node_id'], edge['end_node_id']
+        # Match the pedestrian graph. Vehicle clearance is assessed separately
+        # for each vehicle type when planning its dispatch.
+        if clear_segment((nodes[a]['x'], nodes[a]['y']), (nodes[b]['x'], nodes[b]['y']), obstacles, .22):
+            adjacent[a].add(b)
+            adjacent[b].add(a)
+        elif workshop:
+            raise InvalidFireSource(f'“{edge["name"]}”与住宅楼重叠，请调整道路或楼栋位置。')
+    reachable = {}
+    for gate in gates:
+        reached, pending = {gate}, [gate]
+        while pending:
+            more = adjacent[pending.pop()] - reached
+            pending.extend(more)
+            reached.update(more)
+        reachable[gate] = reached
+    for route in routes:
+        if route.exit_node_id not in gates:
+            raise InvalidFireSource('疏散出口已变化，请重新选择接入路网的北侧或南侧出口。')
+        if route.building_id is not None and route.building_id not in buildings:
+            raise InvalidFireSource('疏散路线对应的住宅楼已变化，请重新选择楼栋。')
+        for key in route.via_node_ids:
+            if key not in nodes or nodes[key]['is_exit']:
+                raise InvalidFireSource('请从当前社区选择道路途经点，出口只作为终点。')
+            if key not in reachable[route.exit_node_id]:
+                raise InvalidFireSource(f'途经点“{nodes[key]["name"]}”与指定出口不连通，请调整路线。')
+    if workshop:
+        preferred = {route.building_id: route.exit_node_id for route in routes}
+        walk_obstacles = obstacles + [o for o in site['objects'] if o['type'] == 'charging_shed']
+        for house in buildings.values():
+            door = (house['x'], house['y']+house['depth']/2+.3)
+            access = street_approach(door, site, walk_obstacles)
+            if not access and len(walk_obstacles) > len(obstacles):
+                access = street_approach(door, site, obstacles)
+            chosen = preferred.get(house['id'], preferred.get(None))
+            destinations = [chosen] if chosen else gates
+            if not access or not any(access[1]['id'] in reachable[key] for key in destinations):
+                raise InvalidFireSource(f'“{house["name"]}”无法经道路到达疏散出口，请连接路网或调整疏散路线。')
+        return reachable
+
+
+def validate_layout(session, version_id, params, *, workshop=False):
     try:
         config = CustomDrillParameters.model_validate(params)
     except ValidationError as exc:
@@ -68,9 +146,23 @@ def validate_layout(session, version_id, params):
     site = read_patrol_map(session, version_id)
     if not any(o['type'] == 'building' for o in site['objects']):
         raise InvalidFireSource('请先在社区底图放一栋住宅楼。')
-    if not site['edges'] or not any(n['is_exit'] for n in site['nodes']):
-        raise InvalidFireSource('社区需要道路和疏散出口，才能安排居民撤离。')
+    reachable = validate_escape_routes(site, config.escape_routes, workshop=workshop)
     config.placements = [resolve_target(p, site) for p in config.placements]
+    if workshop:
+        elders = [p for p in config.placements if p.kind == 'elder']
+        # A trainer can start with an empty community and add people on the live map.
+        default = next((r.exit_node_id for r in config.escape_routes if r.building_id is None), None)
+        destinations = [default] if default else reachable
+        for elder in elders:
+            if elder.object_id:
+                continue
+            access = street_approach((elder.x, elder.y), site, building_obstacles(site))
+            if not access or not any(access[1]['id'] in reachable[key] for key in destinations):
+                raise InvalidFireSource('室外老人所在位置无法到达疏散出口，请调整位置或连接道路。')
+    object_ids = {obj['id'] for obj in site['objects']}
+    for task in config.inspection_tasks:
+        if task.object_id and task.object_id not in object_ids:
+            raise InvalidFireSource(f'巡检任务「{task.title}」的目标不在当前底图，请重新选择。')
     return config.model_dump()
 
 
@@ -94,7 +186,8 @@ def address(world, p):
                        and (n.get('room_key') == p.room_key if p.room_key else ':hall:' in n['id'])), None)
         if not target:
             raise InvalidFireSource('找不到这一层的通道或房间，请重新选择楼层。')
-        return target['name'], [target['x'], target['y'], target['height']], target
+        label = f"{obj['name']} · {p.floor}层" if p.fire_type == 'kitchen' and not p.room_key else target['name']
+        return label, [target['x'], target['y'], target['height']], target
     if obj:
         return obj['name'], [obj['x'], obj['y'], 0], None
     if p.edge_ids:
@@ -120,7 +213,10 @@ def _node(graph, key, title, point, kind, building_id=None, floor=0, **attribute
 
 def _outdoor_access(world, start, key, name):
     graph = world['spatial_network']
-    access = outdoor_connector(start[:2], world['road_network']['nodes'], building_obstacles(world))
+    roads = world['road_network']
+    obstacles = building_obstacles(world)
+    access = (street_approach(start[:2], roads, obstacles) if roads.get('access_version') == 1
+              else outdoor_connector(start[:2], roads['nodes'], obstacles))
     origin = _node(graph, key, name, start, 'outdoor')
     if access:
         chain, end = access
@@ -152,8 +248,13 @@ class _Occupied:
         return True
 
 
-def _assembly_slots(graph, nodes, direction, hub):
+def _assembly_slots(graph, nodes, direction, hub, objects):
     center = nodes[hub]
+    if center.get('assembly_point_id'):
+        occupied = ((nodes[key]['x'], nodes[key]['y']) for key in graph['berths'][direction].values())
+        obstacles = [obj for obj in objects if obj['type'] in ('building', 'charging_shed')]
+        yield from assembly_standing_points(center, obstacles, occupied)
+        return
     occupied = _Occupied(.67)
     for node_id in graph['berths'][direction].values():
         occupied.put(nodes[node_id]['x'], nodes[node_id]['y'])
@@ -216,7 +317,7 @@ def add_people(world, p, group, *, live=False, points=None):
     graph = world['spatial_network']
     node_by_id = {n['id']: n for n in graph['nodes']}
     existing = len(world['residents'])
-    slots = {k:_assembly_slots(graph, node_by_id, k, v) for k,v in graph['destinations'].items()}
+    slots = {k:_assembly_slots(graph, node_by_id, k, v, world['objects']) for k,v in graph['destinations'].items()}
     members = []
     for i, point in enumerate(points or standing_points(world, p, world['residents'])):
         pid = f'elder-{group}-{i+1}'
@@ -261,9 +362,21 @@ def freeze_layout(world):
         if p.kind == 'elder':
             add_people(world, p, key)
         elif p.kind != 'block':
+            if p.fire_type:
+                address(world, p)  # Validate the frozen floor before starting the clock.
             world['map_schedule'].append({'id': key, 'placement': raw})
     world['map_schedule'].sort(key=lambda item: item['placement']['at_s'])
     for task in world['tasks']:
         task.update(trigger='drill_start', target='全区现场')
         if task['title'] == '核查室外隐患位置与处置结果':
             task.update(title='核对现场处置和人员清点结果', deadline_seconds=600)
+    objects = {obj['id']: obj for obj in world['objects']}
+    for index, check in enumerate(params.get('inspection_tasks', []), 1):
+        obj = objects.get(check['object_id'])
+        world['tasks'].append(dict(
+            id=f'inspection-{index}', kind='manual', trigger='drill_start',
+            title=check['title'], target=obj['name'] if obj else '全区现场',
+            target_object_id=check['object_id'], target_position=dict(obj['entry']) if obj else None,
+            responsible_role='物业/网格员', deadline_seconds=check['deadline_seconds'], duration_seconds=3,
+            steps=['接收巡检任务', '到位并核对现场情况', '提交巡检结果与证据'],
+        ))

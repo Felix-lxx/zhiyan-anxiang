@@ -12,6 +12,40 @@ from app.services.connection_security import digest, rate_limit
 from test_exercise_world import exercise
 
 
+def test_mysql_startup_does_not_queue_auth_behind_drill_catchup(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from app.core import database
+    from app.services import command_lock
+
+    # Keep the fixture's test database. Only change the lock policy under test.
+    monkeypatch.setattr(database, 'engine', SimpleNamespace(dialect=SimpleNamespace(name='mysql')))
+
+    def open_workspace():
+        assert client.post('/api/v1/auth/refresh?optional=true').status_code == 204
+        login = client.post('/api/v1/auth/login', json={'username': 'admin', 'password': 'Zhiyan@2026'})
+        assert login.status_code == 200
+        assert client.post('/api/v1/auth/refresh').status_code == 200
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with command_lock._command_lock:
+            worker.submit(open_workspace).result(timeout=5)
+
+
+@pytest.mark.parametrize(('dialect', 'gate'), [('sqlite', '_command_lock'), ('mysql', '_security_lock')])
+def test_security_writes_stay_serialized(monkeypatch, dialect, gate):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from app.core import database
+    from app.services import command_lock
+
+    monkeypatch.setattr(database, 'engine', SimpleNamespace(dialect=SimpleNamespace(name=dialect)))
+    writer = MagicMock()
+    monkeypatch.setattr(command_lock, gate, writer)
+    command_lock.serialized_security(lambda: None)()
+    writer.__enter__.assert_called_once()
+
+
 @pytest.mark.parametrize('origin', ['http://127.0.0.1:5174', 'http://localhost:5174'])
 def test_secondary_local_dev_port_can_check_health_login_and_refresh(client, origin):
     headers = {'Origin': origin}

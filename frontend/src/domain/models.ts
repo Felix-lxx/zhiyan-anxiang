@@ -50,6 +50,8 @@ export interface SceneVersion {
 }
 
 export interface Scene {
+  updated_at?: string
+  created_at?: string
   id: string
   name: string
   status: string

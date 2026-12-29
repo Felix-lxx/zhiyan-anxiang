@@ -47,6 +47,12 @@ class SceneCreate(BaseModel):
     community_version_id: str | None = None
 
 
+class WorkshopSlotCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=120)
+    blank: bool = Field(strict=True)
+
+
 class SceneVersionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str

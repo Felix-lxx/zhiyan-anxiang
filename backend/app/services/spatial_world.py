@@ -4,16 +4,20 @@ No surveyed building or life-safety accuracy is implied by this example layout.
 """
 from copy import deepcopy
 import math
-from app.services.navigation_geometry import building_obstacles, outdoor_connector
+from app.services.navigation_geometry import (
+    assembly_approaches, assembly_exits, assembly_standing_points, building_obstacles, street_approach,
+)
 from app.services.indoor_layout import kitchen_rooms, kitchen_stairwell, kitchen_ground_height, CORRIDOR_CLEAR_WIDTH, standing_grid
 
 
-def add_spatial_layout(world: dict, home: dict) -> dict:
+def add_spatial_layout(world: dict, home: dict, *, preview_assembly=False) -> dict:
     world["schema_version"] = 3
     world["model_notice"] = "示例户型与规则仿真，坐标为训练单位；非实测建筑、非消防安全认证。"
     roads = world["road_network"]
     from app.services.patrol_world import effective_edges
     roads['edges'] = effective_edges(roads['edges'], world['parameters'])
+    # Live placements and fleet replay must use the same policy as the frozen map.
+    roads['access_version'] = 1
     nodes = [{**n, "height": 0, "kind": "outdoor", "floor": 0} for n in roads["nodes"]]
     edges = deepcopy(roads["edges"])
     width = float(world["parameters"].get("stair_width", 1.2))
@@ -39,8 +43,9 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
         world['model_notice'] = '住宅示例户型，平面和高程按米冻结。仅用于教学模拟，须结合实测图纸人工复核。'
     def floor_height(floor): return round((floor-1)*3.2+ground, 4) if has_layout else floor*1.92
 
-    def node(key, label, px, py, height=0, kind="outdoor", floor=0):
-        value = dict(id=key, name=label, x=px, y=py, height=height, kind=kind, floor=floor, is_exit=False, building_id=active_building)
+    def node(key, label, px, py, height=0, kind="outdoor", floor=0, **attributes):
+        value = dict(id=key, name=label, x=px, y=py, height=height, kind=kind, floor=floor, is_exit=False,
+                     building_id=active_building, **attributes)
         nodes.append(value)
         return key
 
@@ -80,11 +85,11 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
         link(foyer, door, "door", 1.5)
         if roads["nodes"]:
             front = (x, y+d/2+.3)
-            connector = outdoor_connector(front, roads["nodes"], walk_obstacles)
+            connector = street_approach(front, roads, walk_obstacles)
             # On maps with no alternative access, the existing canopy remains
             # a walkable shelter. Its active flame still blocks entry at runtime.
             if not connector and len(walk_obstacles) > len(obstacles):
-                connector = outdoor_connector(front, roads["nodes"], obstacles)
+                connector = street_approach(front, roads, obstacles)
             if connector:
                 points, entry = connector
                 previous = door
@@ -195,26 +200,38 @@ def add_spatial_layout(world: dict, home: dict) -> dict:
             task["target_position"] = deepcopy(entries[task["target_object_id"]])
     if home.get("id") in entries:
         world["broadcast_target"] = deepcopy(entries[home["id"]])
-    exits = [n for n in roads["nodes"] if n.get("is_exit")]
     destinations = {}
-    for direction, choose in (("north", min), ("south", max)):
-        if not exits:
-            continue
-        exit_node = choose(exits, key=lambda n: n["y"])
-        dest = node(f"assembly:{direction}", ("北" if direction == "north" else "南")+"侧集合点", exit_node["x"] + (3 if exit_node["x"] < 90 else -3), max(1, min(99, exit_node["y"]+(-4 if direction == "north" else 4))), kind="assembly")
-        link(exit_node["id"], dest, "assembly", 3)
+    gates = assembly_exits(roads, preview=not world.get('scene_version_id'))
+    approaches = assembly_approaches(roads, gates, world.get('objects', [])) if custom or preview_assembly else {}
+    for direction, exit_node in gates.items():
+        previous = exit_node['id']
+        marker, path = approaches.get(previous, (None, None))
+        if path:
+            for i, point in enumerate(path[:-1]):
+                corner = node(f'assembly:{direction}:turn:{i}', '集合通道', *point, kind='assembly')
+                link(previous, corner, 'assembly', 3)
+                previous = corner
+            dest = node(f'assembly:{direction}', marker['name'], *path[-1], kind='assembly',
+                        assembly_point_id=marker['id'], exit_node_id=exit_node['id'])
+        else:
+            # Existing fixed scenarios and exits without designated areas retain their original positions.
+            dest = node(f"assembly:{direction}", ("北" if direction == "north" else "南")+"侧集合点", exit_node["x"] + (3 if exit_node["x"] < 90 else -3), max(1, min(99, exit_node["y"]+(-4 if direction == "north" else 4))), kind="assembly")
+        link(previous, dest, "assembly", 3)
         destinations[direction] = dest
     # Dedicated assembly berths keep arrived residents visible as individuals.
     berths = {}
     for direction, hub in destinations.items():
         center = next(n for n in nodes if n["id"] == hub)
         berths[direction] = {}
+        positions = assembly_standing_points(center, walk_obstacles) if center.get('assembly_point_id') else None
         columns = max(8, math.ceil(math.sqrt(len(world["residents"]))))
         rows = math.ceil(len(world["residents"])/columns)
         left = max(1., min(99-(columns-1)*.85, center["x"]-(columns-1)*.85/2))
         first_y = max(1+(rows-1)*.85, min(99., center["y"]-.85)) if direction == "south" else max(1., min(99-(rows-1)*.85, center["y"]+.85))
         for i, person in enumerate(world["residents"]):
-            slot = node(f"{hub}:{person['id']}", center["name"]+" · "+person["label"], left+(i%columns)*.85, first_y+(i//columns)*.85*(1 if direction == "north" else -1), kind="assembly")
+            point = next(positions) if positions else (
+                left+(i%columns)*.85, first_y+(i//columns)*.85*(1 if direction == "north" else -1))
+            slot = node(f"{hub}:{person['id']}", center["name"]+" · "+person["label"], *point, kind="assembly")
             link(hub, slot, "assembly", .8)
             berths[direction][person["id"]] = slot
     lookup = {n["id"]: n for n in nodes}

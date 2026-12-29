@@ -18,19 +18,16 @@ html .atlas-preparation.has-map-preparation { height:100dvh; min-height:0; overf
 .map-prep-title,.map-prep-actions {display:flex;align-items:center;gap:12px;min-width:0;padding:0 var(--board-edge)}
 .map-prep-title {grid-column:1/span var(--map-columns)}
 .map-prep-title h1 {margin:0;white-space:nowrap;font:700 clamp(21px,1.8vw,32px)/1.16 var(--atlas-display,serif);letter-spacing:.02em}
-.map-prep-title :is(input,select){background:#fffef9;color:#29463e;border:1px solid var(--board-line);border-radius:6px;padding:8px 10px;min-width:0;width:clamp(120px,14vw,280px);height:38px;font-size:14px;text-overflow:ellipsis}
-.map-prep-title input+select{width:120px}
 .map-prep-actions {grid-column:span calc(12 - var(--map-columns));justify-content:flex-end;gap:10px}
-.map-prep-actions button,.map-new,.map-load button,.map-save-error button,.map-toggle button,.map-board button {
+.map-prep-actions button,.map-load button,.map-save-error button,.map-toggle button,.map-board button {
   font:inherit;letter-spacing:normal;display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;
   margin:0;border:0;min-width:0;min-height:0;line-height:1.3;padding:0;color:inherit;background:none;box-shadow:none;cursor:pointer;
 }
 .map-board :is(svg,time,b),.map-prep-head :is(svg,button){flex-shrink:0}
-.map-prep-actions button,.map-load button,.map-new{padding:0 14px;min-height:42px;color:var(--board-ink);font-size:15px;font-weight:600;border:1px solid #b5c5bb;white-space:nowrap;border-radius:6px}
+.map-prep-actions button,.map-load button{padding:0 14px;min-height:42px;color:var(--board-ink);font-size:15px;font-weight:600;border:1px solid #b5c5bb;white-space:nowrap;border-radius:6px}
 .map-prep-actions button{flex:1}
 .map-prep-actions .map-start,.map-board button.map-confirm{background:var(--board-accent);border-color:var(--board-accent);color:#fff}
 .map-prep-actions .map-start:hover,.map-board button.map-confirm:hover{background:#0a543e}
-.map-new {min-height:36px;padding:0 10px;font-size:14px}
 .map-save-state {white-space:nowrap;color:#637469;font-size:13px}
 .map-toggle{display:inline-flex;align-items:center;padding:3px;background:#e9ece4;border-radius:7px;flex-shrink:0;gap:2px}
 .map-toggle button,.atlas-preparation__heading .map-toggle button{display:flex;align-items:center;justify-content:center;min-height:32px;white-space:nowrap;color:#486054;font-size:14px;border:0;padding:0 13px;background:transparent;border-radius:5px}
@@ -164,8 +161,6 @@ html .map-board .map-field button.map-pin{min-height:24px;height:24px;min-width:
 
 @media(max-width:1295px){
   .map-prep-title{gap:9px}
-  .map-prep-title input+select{max-width:102px}
-  .map-prep-title .map-toggle button{padding:0 9px}
 }
 @media(max-height:800px),(max-width:1100px){
   .map-inspector-head{padding:12px 0 8px}
@@ -202,7 +197,6 @@ html .map-board .map-field button.map-pin{min-height:24px;height:24px;min-width:
   .map-prep-title {flex:1;flex-wrap:wrap;gap:6px}
   .map-prep-title h1 {font-size:18px}
   .map-prep-title .map-save-state{font-size:12px}
-  .map-prep-title :is(input,select){height:32px;font-size:13px;line-height:1.35;padding:4px 8px;flex:1;min-width:110px;max-width:200px}
   .map-prep-actions{gap:6px}
   .map-prep-actions button{min-height:35px;white-space:nowrap;flex:0 0 auto;font-size:14px}
   .map-board{grid-template-rows:var(--map-toolbar) minmax(0,1fr) var(--tools-height)}
@@ -242,9 +236,6 @@ html .map-board .map-field button.map-pin{min-height:24px;height:24px;min-width:
   .map-prep-title h1,.map-prep-title .map-save-state{display:none}
   .map-prep-actions{grid-column:2;grid-row:2;margin:0;padding:0}
   .map-prep-actions button{flex:1;min-width:0;gap:4px;padding:0 3px;font-size:13px}
-  .map-prep-title .map-toggle button,.map-prep-title button.map-new {font-size:13px;min-height:28px;padding:0 2px;flex:1}
-  .map-prep-title :is(input,select),.map-prep-title input+select{max-width:none;width:100%;min-width:0}
-  .map-prep-title .map-new{height:33px}
   .map-live-observe button svg{display:none}
   .map-strip{padding:0 6px}
   .map-strip .map-float{gap:0}

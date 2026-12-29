@@ -12,6 +12,7 @@ class MapPlacement(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
 
     kind: MapKind
+    fire_type: Literal['debris', 'electrical', 'kitchen', 'charging', 'other'] | None = None
     x: float = Field(ge=0, le=100)
     y: float = Field(ge=0, le=100)
     object_id: ObjectId | None = None
@@ -28,6 +29,8 @@ class MapPlacement(BaseModel):
 
     @model_validator(mode='after')
     def validate_target(self):
+        if self.fire_type and self.kind != 'fire':
+            raise ValueError('只有起火事件可以设置火灾类型。')
         road = self.kind in {'block', 'reopen'} or (self.kind == 'burnout' and self.break_type == 'road')
         if road != bool(self.edge_ids) or len(set(self.edge_ids)) != len(self.edge_ids):
             raise ValueError('请在地图上划过实际路段，每条路选择一次。')
@@ -42,11 +45,35 @@ class MapPlacement(BaseModel):
         return self
 
 
+class EscapeRoute(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    building_id: ObjectId | None = None
+    exit_node_id: ObjectId
+    via_node_ids: list[ObjectId] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode='after')
+    def check_points(self):
+        if self.exit_node_id in self.via_node_ids or len(set(self.via_node_ids)) != len(self.via_node_ids):
+            raise ValueError('疏散途经点不能重复，也不能包含出口。')
+        return self
+
+
+class InspectionTask(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    title: str = Field(min_length=2, max_length=80)
+    object_id: ObjectId | None = None
+    deadline_seconds: int = Field(ge=5, le=3600, strict=True)
+
+
 class CustomDrillParameters(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
 
     fire_source_type: Literal['custom']
     placements: list[MapPlacement] = Field(default_factory=list, max_length=100)
+    inspection_tasks: list[InspectionTask] = Field(default_factory=list, max_length=20)
+    escape_routes: list[EscapeRoute] = Field(default_factory=list, max_length=128)
     start_time: str = Field(default='15:00', pattern=r'^([01]\d|2[0-3]):[0-5]\d$')
     wind_direction: str = Field(default='微风', min_length=1, max_length=32)
     resident_count: int = Field(default=12, ge=0, le=1000, strict=True)
@@ -58,6 +85,8 @@ class CustomDrillParameters(BaseModel):
 
     @model_validator(mode='after')
     def validate_composition(self):
+        if len({route.building_id for route in self.escape_routes}) != len(self.escape_routes):
+            raise ValueError('全区默认及每栋住宅分别只能设置一条疏散路线。')
         if any(p.kind == 'reopen' for p in self.placements):
             raise ValueError('准备阶段请移除封路标记，现场再使用复通工具。')
         if self.resident_count + sum(p.count for p in self.placements if p.kind == 'elder') > 1000:

@@ -86,6 +86,24 @@ def deep_config(monkeypatch):
     return cfg
 
 
+def test_end_via_command_queues_review_at_final_receipt(patrol_case, monkeypatch, deep_config):
+    from app.services import review_jobs, review_model
+
+    monkeypatch.setattr(review_model, 'infer', lambda settings, facts: (answer(), 'deep-verification'))
+    case = patrol_case()
+    case.tick(1)
+    final = case.command('state', action='end')
+    receipt = max(final['events'], key=lambda event: event['sequence'])
+    assert receipt['event_type'] == 'command.accepted'
+    job = case.request('GET', '/professional-review')
+    assert job['status'] == 'pending'
+    assert job['source_sequence'] == receipt['sequence'] == final['latest_event_sequence']
+    assert review_jobs.process_one()
+    review = case.request('GET', '/report.json')['runs'][0]['analysis']
+    assert review['status'] == 'ready' and review['review'] == answer()
+    assert not review_jobs.process_one()
+
+
 def test_new_model_call_for_each_revision_and_shared_exports(client, patrol_case, monkeypatch, deep_config):
     from app.services import review_model, review_jobs
     cfg = deep_config

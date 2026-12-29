@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 840 520" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="fade" x1="0" x2="1" y1="0" y2=".65">
+      <stop stop-color="white" stop-opacity="0"/><stop offset=".44" stop-color="white" stop-opacity=".12"/>
+      <stop offset=".88" stop-color="white" stop-opacity=".87"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="mask"><rect width="840" height="520" fill="url(#fade)" /></mask>
+    <g id="house" stroke-width="1.4">
+      <path d="M0 0h168v50h-26v5h-16v-5H44v5H28v-5H0Z"/>
+      <path d="M0 0l20 14h126l22-14M0 50l20-15h126l22 15M20 14v21m126 0V14m-63 0v21M28 55l8-8 8 8m82 0 8-8 8 8"/>
+      <path d="M50 2v8h15V2m44 0v8h15V2M42 36v9h51v-9M4-5h160" stroke-width=".8"/>
+    </g>
+    <g id="trees">
+      <circle r="13"/><circle r="9" stroke-width=".45"/><circle cx="21" cy="-6" r="9"/><circle cx="43" cy="2" r="13"/>
+      <path d="m-3 0h6M0 3v-6m40 5h6m-3-3v6" stroke-width=".9"/>
+    </g>
+  </defs>
+  <g mask="url(#mask)">
+    <g transform="translate(380 200) rotate(-31)" stroke="#193b33" stroke-opacity=".105" stroke-width="1.2">
+      <path d="M-430 112h478q25 0 25-25v-380m34 0V87q0 25 25 25h620M-430 148H48q25 0 25 25v500m34 0V173q0-25 25-25h620"/>
+      <path d="M-430 130h1180M90-293v970" stroke-width="1.4" stroke-dasharray="11 11"/>
+      <path d="M-150 112V-85q0-18 18-18H73m-244 215V-90q0-34 34-34H73m34 28h191q32 0 32 32v176M107-117h195q50 0 50 50v179"/>
+      <path d="M319 148v168q0 28-28 28H107m0 22h185q49 0 49-49V148M-176 148v170q0 32 32 32H73m0 23h-224q-46 0-46-46V148"/>
+      <use xlink:href="#house" x="-124" y="-68"/><use xlink:href="#house" x="134" y="-68"/>
+      <use xlink:href="#house" x="-124" y="36"/><use xlink:href="#house" x="134" y="36"/>
+      <use xlink:href="#house" x="-125" y="168"/><use xlink:href="#house" x="134" y="174"/>
+      <use xlink:href="#house" x="-125" y="267"/><use xlink:href="#house" x="134" y="265"/>
+      <use xlink:href="#house" x="381" y="24"/><use xlink:href="#house" x="381" y="175"/>
+      <use xlink:href="#house" x="381" y="286"/><use xlink:href="#house" x="381" y="385"/>
+      <use xlink:href="#house" x="144" y="394"/><use xlink:href="#house" x="-118" y="398"/>
+      <use xlink:href="#trees" x="177" y="11"/><use xlink:href="#trees" x="-28" y="10"/>
+      <use xlink:href="#trees" x="245" y="245"/><use xlink:href="#trees" x="-107" y="245"/>
+      <use xlink:href="#trees" x="427" y="256"/><use xlink:href="#trees" x="185" y="471"/>
+      <path d="M-80 11h-36v-24m200 228h12m-12 5h12m-12 5h12m-12 5h12m-12 5h12M489 153v15h36v-15z"/>
+      <g stroke-width=".7" stroke-dasharray="4 8"><path d="M-250 10h1000M-250 244h1000M201-250v910M35-250v910M496-250v910M-254 412h951"/></g>
+    </g>
+  </g>
+</svg>

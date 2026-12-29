@@ -19,6 +19,13 @@ NAMES = {'fire': '起火', 'elder': '放置老人', 'block': '封路', 'reopen':
          'tree_fire': '树木着火', 'stampede': '人群踩踏'}
 TASKS = {'fire': '核验火点处置', 'explosion': '核验爆点搜救与火情处置', 'tree_fire': '核验树木火情处置',
          'collapse': '核验坍塌区域搜救', 'stampede': '核验伤员救助与人群疏导', 'burnout': '核验烧断区域排险'}
+FIRE_TYPES = {
+    'debris': ('路面堆积物起火', '核验堆积物火情与通道占用情况'),
+    'electrical': ('电路起火', '核验电路火情与断电记录'),
+    'kitchen': ('厨房起火', '核验厨房火情与住户撤离情况'),
+    'charging': ('充电棚起火', '核验充电棚火情与断电记录'),
+    'other': ('其他起火', '核验其他火情处置结果'),
+}
 
 
 def _distance(x, y, edge):
@@ -47,6 +54,8 @@ def effects(world, p, key, at, people, edges, alarm):
     """Yield domain events in order. Edges are from the current simulation."""
     label, origin, _ = address(world, p)
     title = '线路烧断' if p.kind == 'burnout' and p.break_type == 'power' else NAMES[p.kind]
+    if p.fire_type:
+        title = FIRE_TYPES[p.fire_type][0]
     if p.kind == 'elder':
         ids = [f'elder-{key}-{i+1}' for i in range(p.count)]
         yield 'map.placed', f'{label}新增 {p.count} 位老人，{p.age} 岁。', dict(
@@ -65,12 +74,16 @@ def effects(world, p, key, at, people, edges, alarm):
                     radius_m=p.radius_m if p.kind in AREA else 0, affected_ids=affected,
                     edge_ids=[e['id'] for e in edges if e['id'] in selected],
                     task_id='incident-'+key, at_s=at, break_type=p.break_type)
+        if p.fire_type:
+            data.update(fire_type=p.fire_type, task_title=FIRE_TYPES[p.fire_type][1])
         impact = (f'，影响 {len(affected)} 人、{len(selected)} 段道路' if p.kind in AREA else '')
         yield 'map.incident', f'{label}发生{title}{impact}。', data
         if p.kind in FIRE:
-            yield 'fire.ignited', f'{label}出现火情。', dict(
+            message = f'{label}发生{title}。' if p.fire_type else f'{label}出现火情。'
+            yield 'fire.ignited', message, dict(
                 hazard_id=key, origin=origin, reason='map', intensity=p.intensity, source=p.kind,
-                object_id=p.object_id, address=label, task_id=data['task_id'])
+                object_id=p.object_id, address=label, task_id=data['task_id'],
+                **({'fire_type': p.fire_type, 'floor': p.floor, 'room_key': p.room_key} if p.fire_type else {}))
         if not alarm:
             yield 'robot.alarm_confirmed', f'导演台已发出{title}警报，启动现场响应。', dict(
                 source='map', incident_id=key, x=p.x, y=p.y)
@@ -107,10 +120,12 @@ def observed_patrol_world(world, patrol, events, elapsed, *, designer=False):
 def incident_task(event):
     """Use the same independent deadline in the live view and the event log."""
     data = event.payload
+    title = data.get('task_title') or TASKS[data['kind']]
     return dict(id=data['task_id'], kind='manual', trigger='map_incident',
-                triggered_at=event.elapsed_seconds, title=TASKS[data['kind']]+' · '+data['location'],
+                triggered_at=event.elapsed_seconds, title=title+' · '+data['location'],
                 target=data['location'], target_object_id=data['object_id'], responsible_role='物业/网格员',
                 target_position={'x': data['x'], 'y': data['y']}, duration_seconds=3, deadline_seconds=300,
+                **({'fire_type': data['fire_type']} if data.get('fire_type') else {}),
                 steps=['接收现场处置任务', '到位并核对影响范围', '记录处置结果，提交核验'])
 
 
@@ -141,6 +156,10 @@ def project_history(world, events, elapsed):
                 'position': dict(world['fire_origin']), 'ignition_position': dict(world['fire_origin']),
                 'location': {'kind': 'object' if first.payload.get('object_id') else 'ground',
                              'object_id': first.payload.get('object_id')}}
+            if first.payload.get('fire_type'):
+                world['fire_source']['fire_type'] = first.payload['fire_type']
+                if h > 0:
+                    world['fire_source']['location'].update(floor=first.payload['floor'], room=first.payload['room_key'])
     if world.get('training_briefing'):
         from app.services.training_journey import build_briefing
         info = build_briefing(world)

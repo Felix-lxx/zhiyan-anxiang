@@ -147,6 +147,11 @@ def archive_drill(session, drill, data, owner, *, backfill=False):
         add_version(session, document, [('训练事实与待审核经验', text)], extraction='training_archive')
         record.experience_document_id = document.id
     session.flush()
+    # Both end paths reach this point with their final evidence, including the
+    # end-command receipt when the operator used the command API.
+    if not backfill and events:
+        from app.services.review_jobs import enqueue_review
+        enqueue_review(session, drill, sequence=events[-1].sequence)
     return record
 
 

@@ -20,11 +20,27 @@ const props = defineProps<{ apiBaseUrl:string; accessToken:string; username:stri
 const emit = defineEmits<{ logout:[]; openMap:[community:Community]; openOperations:[community:Community] }>()
 const api=createApiClient(props.apiBaseUrl,()=>props.accessToken), route=useRoute(), router=useRouter()
 type HistoryRow=DrillIndex & {sceneId:string;sceneName:string}
-const communities=ref<Community[]>([]), allScenes=ref<Scene[]>([]), history=ref<HistoryRow[]>([])
+const allCommunities=ref<Community[]>([]), allScenes=ref<Scene[]>([]), history=ref<HistoryRow[]>([])
 const showTestData=ref(false)
 import { trainingExample } from '../domain/demoRecords'
+const communities=computed(()=>{
+  const regular=allCommunities.value.filter(c=>!trainingExample(c.name))
+  return showTestData.value||!regular.length?allCommunities.value:regular
+})
+function defaultCommunity(){
+  const preferred=accountProfile.value?.default_community_id
+  return communities.value.find(c=>c.id===preferred)?.id??communities.value[0]?.id??''
+}
 const scenes=computed(()=>showTestData.value?allScenes.value:allScenes.value.filter(item=>!trainingExample(item.name)))
-watch(showTestData,()=>{sceneId.value=scenes.value.find(s=>s.id===sceneId.value)?.id||scenes.value.find(s=>s.status==='published')?.id||scenes.value[0]?.id||'';void loadHistory()})
+watch(showTestData,()=>{
+  if(!community.value){
+    communityId.value=defaultCommunity()
+    void loadScenes()
+    return
+  }
+  sceneId.value=scenes.value.find(s=>s.id===sceneId.value)?.id||scenes.value.find(s=>s.status==='published')?.id||scenes.value[0]?.id||''
+  void loadHistory()
+})
 const communityId=ref(''), sceneId=ref(''), busy=ref(false), loading=ref(true), error=ref(''), guidance=ref(true)
 const section=computed(()=>String(route.query.section || 'home'))
 const historySearch=ref(''), historyStatus=ref('all')
@@ -114,14 +130,10 @@ watch(homeArena, arena => {
   if (isKitchenCase.value) arena?.focusKitchen()
 }, { flush: 'post' })
 const isFreePlacement=computed(()=>parameters.value?.fire_source_type==='custom')
-const caseDescription=computed(()=>isFreePlacement.value ? '按地图布置触发事件，安排接应、分流与核验。'
-  : isPatrolCase.value ? '限时巡检，查找隐患并核验处置结果。'
-  : isKitchenCase.value ? '查看楼内烟气，核验燃气和房门，逐层护送居民。'
-  : '确认充电棚火情，调度广播、断电与疏散。')
 async function chooseCase(code:'kitchen_fire'|'night_charging_shed_fire'|'outdoor_patrol') {
  const matches=scenes.value.filter(item=>item.capabilities?.code===code)
  const existing=matches.find(item=>item.status==='published')??matches[0]
- if(existing){sceneId.value=existing.id;return}
+ if(existing&&code!=='outdoor_patrol'){sceneId.value=existing.id;return}
  busy.value=true;error.value=''
  try{
    const target=community.value??await api.post<Community>('/communities/demo')
@@ -132,7 +144,12 @@ let generation=0
 function navigate(value:string){void router.push({name:'projects',query:value==='home'?{}:{section:value}})}
 async function load(){
  loading.value=true;error.value=''
- try{communities.value=await api.get<Community[]>('/communities');const preferred=communityId.value||accountProfile.value?.default_community_id;communityId.value=communities.value.find(c=>c.id===preferred)?.id||communities.value[0]?.id||'';if(communityId.value)await loadScenes();else{allScenes.value=[];history.value=[];sceneId.value=''}}
+ try{
+   allCommunities.value=await api.get<Community[]>('/communities')
+   if(!community.value)communityId.value=defaultCommunity()
+   if(communityId.value)await loadScenes()
+   else{allScenes.value=[];history.value=[];sceneId.value=''}
+ }
  catch(e){error.value=e instanceof Error?e.message:'读取失败，请重试。'}finally{loading.value=false}
 }
 async function loadScenes(){
@@ -147,7 +164,7 @@ async function loadScenes(){
  }catch(e){if(id===generation)error.value=e instanceof Error?e.message:'读取场景失败。'}
 }
 async function prepare(){
- if(community.value){await router.push({name:'scenes',params:{communityId:community.value.id},query:{scene:sceneId.value||undefined}});return}
+ if(community.value){await router.push({name:'scenes',params:{communityId:community.value.id},query:isFreePlacement.value?{case:'outdoor_patrol'}:{scene:sceneId.value||undefined}});return}
  busy.value=true;error.value=''
  try{const c=await api.post<Community>('/communities/demo');await router.push({name:'scenes',params:{communityId:c.id}})}
  catch(e){error.value=e instanceof Error?e.message:'创建失败。'}finally{busy.value=false}
@@ -193,34 +210,35 @@ onMounted(load)
 <template>
 <main id="main-content" class="atlas-home">
  <aside class="atlas-sidebar">
-  <button class="atlas-sidebar__brand" title="智演安巷——面向老旧小区消防治理的数字孪生与智能决策平台" @click="navigate('home')"><AppIcon name="building" :size="44"/><strong>智演安巷</strong><small>消防治理智能决策平台</small></button>
+  <button class="atlas-sidebar__brand" title="智演安巷——面向老旧小区消防治理的数字孪生与智能决策平台" @click="navigate('home')"><img class="atlas-sidebar__mark" src="/assets/atlas-emblem.svg" width="56" height="60" alt=""/><strong>智演安巷</strong></button>
   <nav aria-label="工作空间导航">
-    <button :aria-current="section==='home'?'page':undefined" @click="navigate('home')"><AppIcon name="compass"/>演练首页</button>
-    <button @click="$router.push('/tour')"><AppIcon name="eye"/>三维漫游</button>
-    <button @click="prepare"><AppIcon name="tasks"/>场景准备</button>
-    <button :aria-current="section==='history'?'page':undefined" @click="navigate('history')"><AppIcon name="clock"/>复盘记录</button>
+    <button :aria-current="section==='home'?'page':undefined" @click="navigate('home')"><AppIcon name="dashboard" :size="22"/>演练首页</button>
+    <button @click="$router.push('/tour')"><AppIcon name="cube" :size="22"/>三维漫游</button>
+    <button @click="prepare"><AppIcon name="designMap" :size="22"/>场景准备</button>
+    <button :aria-current="section==='history'?'page':undefined" @click="navigate('history')"><AppIcon name="history" :size="22"/>复盘记录</button>
     <button :aria-current="section==='knowledge'?'page':undefined" @click="navigate('knowledge')"><AppIcon name="book"/>知识与预案</button>
-    <button :aria-current="section==='communities'?'page':undefined" @click="navigate('communities')"><AppIcon name="building"/>社区管理</button>
+    <button :aria-current="section==='communities'?'page':undefined" @click="navigate('communities')"><AppIcon name="neighborhood" :size="22"/>社区管理</button>
     <button :aria-current="section==='guide'?'page':undefined" @click="navigate('guide')"><AppIcon name="help"/>使用说明</button>
   </nav>
+  <div class="atlas-sidebar__alley" aria-hidden="true"></div>
   <div class="atlas-sidebar__foot">
-    <button :aria-current="section==='account'?'page':undefined" @click="navigate('account')"><AppIcon name="person"/>个人中心</button>
+    <button :aria-current="section==='account'?'page':undefined" @click="navigate('account')"><AppIcon name="profile" :size="22"/>个人中心</button>
   </div>
  </aside>
  <div class="atlas-home__body">
-  <header class="atlas-home__bar"><div><strong>{{community?.name.split(' · ')[0]||'安巷社区'}}</strong><span>老旧小区消防治理数字孪生与智能决策</span></div><div><span class="atlas-online"><i :data-error="Boolean(error)"></i>{{error?'连接待恢复':loading?'正在连接':'系统在线'}}</span><button aria-label="打开个人中心" @click="navigate('account')"><AppIcon name="person"/><span class="atlas-account-name">{{accountName}}</span><AppIcon name="chevron" :size="16"/></button></div></header>
+  <header class="atlas-home__bar"><div><strong>{{community?.name.split(' · ')[0]||'安巷社区'}}</strong><span class="atlas-context">老旧小区消防治理数字孪生与智能决策</span></div><div><span class="atlas-online"><i :data-error="Boolean(error)"></i>{{error?'连接待恢复':loading?'正在连接':'系统在线'}}</span><button aria-label="打开个人中心" @click="navigate('account')"><span class="atlas-avatar"><AppIcon name="person" :size="19"/></span><span class="atlas-account-name">{{accountName}}</span><AppIcon name="chevron" :size="16"/></button></div></header>
   <section v-if="section==='home'||section==='history'||section==='training'" class="atlas-home__content">
    <header class="atlas-home__title"><h1>{{section==='history'?'复盘记录':'演练工作台'}}</h1><label v-if="communities.length>1" class="atlas-community-switch"><span>社区</span><select v-model="communityId" @change="loadScenes"><option v-for="c in communities" :key="c.id" :value="c.id">{{c.name}}</option></select></label>
-   <details class="home-display-options"><summary><AppIcon name="settings" :size="17"/>显示选项</summary><label class="home-test-data"><input v-model="showTestData" type="checkbox"/>显示验收场景与试验记录</label></details>
+   <details class="home-display-options"><summary><AppIcon name="settings" :size="17"/>显示选项</summary><label class="home-test-data"><input v-model="showTestData" type="checkbox"/>显示验收社区、场景与记录</label></details>
    <button v-if="section==='history'" type="button" class="history-refresh" :disabled="loading || historyLoading" @click="load">
      <AppIcon name="refresh" :size="17"/>刷新记录
    </button></header>
    <p v-if="error" class="atlas-home__error" role="alert">{{error}}<button @click="load">重新加载</button></p>
    <TrainingHomeActions v-if="section!=='history'" :api-base-url="apiBaseUrl" :access-token="accessToken" :unfinished="unfinished" :review="latestReview" :loading="loading||historyLoading" :busy="busy" @resume="unfinished&&continueRun(unfinished)" @prepare="prepare" @review="latestReview&&replay(latestReview)" />
    <nav v-if="section!=='history'" class="home-case-switch" aria-label="选择火灾案例">
-     <button type="button" :disabled="loading||busy" :aria-pressed="Boolean(scene)&&!isKitchenCase&&!isPatrolCase" @click="chooseCase('night_charging_shed_fire')"><AppIcon name="fire"/><span><strong>充电棚火灾</strong><small>室外通道 · 分流疏散</small></span></button>
-     <button type="button" :disabled="loading||busy" :aria-pressed="Boolean(scene)&&isKitchenCase" @click="chooseCase('kitchen_fire')"><AppIcon name="building"/><span><strong>住宅厨房火灾</strong><small>房门控制 · 逐层护送</small></span></button>
-     <button type="button" :disabled="loading||busy" :aria-pressed="isPatrolCase" @click="chooseCase('outdoor_patrol')"><AppIcon name="route"/><span><strong>自定义巡检</strong><small>自由布置 · 限时巡检</small></span></button>
+     <button type="button" :disabled="loading||busy" :aria-pressed="Boolean(scene)&&!isKitchenCase&&!isPatrolCase" @click="chooseCase('night_charging_shed_fire')"><span class="case-symbol"><AppIcon name="charging" :size="23"/></span><strong>充电棚火灾</strong></button>
+     <button type="button" :disabled="loading||busy" :aria-pressed="Boolean(scene)&&isKitchenCase" @click="chooseCase('kitchen_fire')"><span class="case-symbol"><AppIcon name="kitchenFire" :size="23"/></span><strong>住宅厨房火灾</strong></button>
+     <button type="button" :disabled="loading||busy" :aria-pressed="isPatrolCase" @click="chooseCase('outdoor_patrol')"><span class="case-symbol"><AppIcon name="patrolMap" :size="23"/></span><strong>自定义巡检</strong></button>
    </nav>
    <div v-if="section!=='history'" class="atlas-case">
     <figure class="atlas-case__visual" :class="{ 'atlas-case__visual--kitchen': isKitchenCase && previewMode !== 'cover' }">
@@ -240,12 +258,20 @@ onMounted(load)
         <button :aria-pressed="previewMode==='plan'" :disabled="!scenePreview" @click="previewMode='plan'">平面图</button>
       </div>
     </figure>
-    <article class="atlas-case__details"><div class="atlas-case__select"><span>场景</span><select v-if="scenes.length" v-model="sceneId" aria-label="更换场景"><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select><button v-else @click="prepare">准备场景<AppIcon name="arrowRight" :size="16"/></button></div><h2>{{scene?.name||'夜间充电棚火灾'}}</h2><p>{{caseDescription}}</p>
-     <dl><div><AppIcon name="users"/><dt>涉及人数</dt><dd>{{scenePreview?.summary.total??parameters?.resident_count??'—'}} <small>人</small></dd><span v-if="scenePreview?.summary.vulnerable">含 {{scenePreview.summary.vulnerable}} 名重点人员</span></div><div><AppIcon name="logout"/><dt>疏散出口</dt><dd>{{scenePreview?.road_network?.nodes.filter(n=>n.is_exit).length??'—'}} <small>个</small></dd></div><div><AppIcon name="truck"/><dt>应急车辆</dt><dd>{{scenePreview?.vehicles?.length??'—'}} <small>辆</small></dd><span v-if="scene">巡检广播机器人 {{ (scenePreview?.patrol?.vehicles?.length || 1) }} 台</span></div></dl>
+    <article class="atlas-case__details" :data-scene="sceneId">
+      <div class="atlas-case__select" :class="{'has-scenes':scenes.length}">
+        <h2 :key="sceneId">{{scene?.name||'夜间充电棚火灾'}}</h2>
+        <template v-if="scenes.length">
+          <AppIcon name="chevron" :size="19"/>
+          <select v-model="sceneId" aria-label="更换场景" title="更换场景"><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select>
+        </template>
+        <button v-else @click="prepare">准备场景<AppIcon name="arrowRight" :size="16"/></button>
+      </div>
+     <dl><div><AppIcon name="users"/><dt>涉及人数</dt><dd>{{scenePreview?.summary.total??parameters?.resident_count??'—'}} <small>人</small></dd><span v-if="scenePreview?.summary.vulnerable">含 {{scenePreview.summary.vulnerable}} 名重点人员</span></div><div><AppIcon name="exitDoor"/><dt>疏散出口</dt><dd>{{scenePreview?.road_network?.nodes.filter(n=>n.is_exit).length??'—'}} <small>个</small></dd></div><div><AppIcon name="truck"/><dt>应急车辆</dt><dd>{{scenePreview?.vehicles?.length??'—'}} <small>辆</small></dd><span v-if="scene">巡检广播机器人 {{ (scenePreview?.patrol?.vehicles?.length || 1) }} 台</span></div></dl>
      <div class="atlas-case__ready" :class="{'is-ready':caseReady}" role="status"><AppIcon :name="caseReady?'check':'clock'" :size="25"/><strong>{{caseStateLabel}}</strong><span v-if="caseStateDetail">{{caseStateDetail}}</span></div><button class="atlas-case__enter" :disabled="busy||loading||previewLoading" @click="enter"><AppIcon name="play"/>{{busy?'正在准备…':previewError?'检查场景配置':scene&&scene.status!=='published'?'继续场景准备':'进入演练'}}<AppIcon name="arrowRight"/></button>
     </article>
    </div>
-   <details v-if="section!=='history'&&community" class="home-readiness-details"><summary><AppIcon name="inspect"/>社区准备检查<span>查看底图、通道与设备配置</span></summary><CommunityReadiness :community-id="community.id" :api-base-url="apiBaseUrl" :access-token="accessToken"/></details>
+   <details v-if="section!=='history'&&community" class="home-readiness-details"><summary><AppIcon name="inspect"/>社区准备检查</summary><CommunityReadiness :community-id="community.id" :api-base-url="apiBaseUrl" :access-token="accessToken"/></details>
    <section class="atlas-history">
     <header v-if="section!=='history'"><h2>最近演练</h2><button @click="navigate('history')">查看全部记录<AppIcon name="arrowRight" :size="18"/></button></header>
     <div v-if="section==='history'" class="atlas-history__filters"><label>搜索演练<input v-model="historySearch" type="search" placeholder="输入演练名称" /></label><label>演练状态<select v-model="historyStatus" aria-label="演练状态"><option value="all">全部状态</option><option value="ready">待开始</option><option value="running">进行中</option><option value="paused">已暂停</option><option value="ended">已结束</option></select></label><label>所属场景<select v-model="historyScene" aria-label="所属场景"><option value="">全部场景</option><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select></label><label>开始日期<input v-model="historyFrom" type="date"/></label><label>截止日期<input v-model="historyTo" type="date" :min="historyFrom||undefined"/></label><label>排序<select v-model="historySort" aria-label="排序"><option value="newest">最近创建优先</option><option value="oldest">最早创建优先</option><option value="score">得分从高到低</option></select></label><div class="history-filter-actions"><span role="status">{{ historyMatched }} / {{ historyTotal }} 条</span><button v-if="filtered" @click="clearHistoryFilters">清除筛选</button>
@@ -269,6 +295,8 @@ onMounted(load)
 <style scoped>
 .home-test-data { display:flex; align-items:center; gap:10px; min-height:44px; margin-bottom:16px; font-size:14px; color:var(--text-secondary); }
 .atlas-home__title{flex-wrap:wrap;gap:12px 20px;padding-bottom:14px;margin-bottom:4px}
+.atlas-home__title .atlas-community-switch{margin-left:0;min-width:0;color:var(--atlas-muted);font-size:14px}
+.atlas-community-switch select{width:auto;max-width:min(34vw,340px);text-overflow:ellipsis;padding:3px 8px;color:var(--atlas-ink)}
 .atlas-home__title .home-display-options{margin-left:auto}
 .history-refresh{display:flex;gap:7px;align-items:center;min-height:44px;background:none;border:none;color:var(--text-secondary);font-size:14px}
 .history-refresh:focus-visible,.history-refresh:hover,.home-display-options>summary:hover{color:var(--action-primary)}
@@ -296,8 +324,7 @@ onMounted(load)
 .home-case-switch { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:20px; }
 .home-case-switch button { flex:1 1 260px; display:flex; align-items:center; gap:14px; text-align:left; padding:14px 18px; min-height:64px; border:1px solid var(--border-default); border-radius:8px; background:var(--surface-panel); color:var(--text-primary); }
 .home-case-switch button[aria-pressed=true] { background:var(--color-brand-100); border-color:var(--action-primary); }
-.home-case-switch strong,.home-case-switch small { display:block; }
-.home-case-switch strong { font-size:18px; }.home-case-switch small { font-size:14px; margin-top:4px; }
+.home-case-switch strong { display:block; font-size:18px; }
 .home-case-loading { display:grid; place-content:center; height:100%; color:var(--color-paper); }
 /* Keep the complete case and entry control above the fold on laptop displays.
    Secondary counts share their label's line at this width. */
@@ -324,10 +351,9 @@ onMounted(load)
 @media (min-width:901px) and (max-width:1100px) {
  .kitchen-cover { object-position:79% 50%; }
 }
-.home-resume{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 0;border-bottom:1px solid var(--border-default);font-size:var(--ui-body-size,16px)}.home-resume p{margin:4px 0 0;color:var(--text-secondary);overflow-wrap:anywhere}.home-resume button{display:flex;align-items:center;gap:8px;flex:none;min-height:44px;padding:8px 14px;background:var(--surface-panel);border:1px solid var(--border-default);border-radius:var(--radius-sm);color:var(--text-primary)}
 .atlas-history__filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:end;margin-bottom:20px}.atlas-history__filters label{display:grid;gap:6px;min-width:0;font-size:var(--ui-meta-size,14px)}.atlas-history__filters input,.atlas-history__filters select{min-width:0;width:100%;min-height:44px;font-size:var(--ui-body-size,16px);padding:8px 12px;border:1px solid var(--border-default);border-radius:var(--radius-sm);background:var(--surface-panel);color:var(--text-primary)}
 .history-filter-actions{grid-column:1/-1;display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap}.history-filter-actions span{margin-right:auto}.history-filter-actions button,.history-pagination button{min-height:44px;border:1px solid var(--border-default);border-radius:var(--radius-sm);padding:8px 14px;font-size:var(--ui-body-size,16px)}.history-pagination{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-top:18px}.history-pagination span{margin-right:auto;font-size:var(--ui-meta-size,14px)}.history-scene-name{display:block;margin-top:4px;font-size:var(--ui-meta-size,14px);color:var(--text-secondary)}.atlas-history button:disabled{opacity:.5;cursor:not-allowed}
-@media(max-width:760px){.atlas-history__filters{grid-template-columns:repeat(2,minmax(0,1fr))}.home-resume{align-items:flex-start;flex-wrap:wrap}.home-resume button{margin-left:auto}}
+@media(max-width:760px){.atlas-history__filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:540px){
  .atlas-home{grid-template-columns:minmax(0,1fr)}
  .atlas-case__views button{padding-inline:clamp(5px,2.5vw,13px);white-space:nowrap}

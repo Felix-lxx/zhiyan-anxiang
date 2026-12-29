@@ -6,6 +6,8 @@ import { atObject, areaKind, isRoad, palette, roadSegments, roadStroke,
 import AppIcon from './AppIcon.vue'
 import MapSymbol from './MapSymbol.vue'
 import ExercisePlan from './ExercisePlan.vue'
+import PlanVehicles from './PlanVehicles.vue'
+import type { Vehicle } from '../domain/drill'
 import type { FireSample, Incident } from '../domain/mapDirector'
 
 export interface MapPin extends MapHit {
@@ -15,6 +17,7 @@ const props=defineProps<{
   view?:MapView; flat:boolean;site:SurveySite;pins:MapPin[];active:Placement|null
   focus?:Placement|null; closures:string[]; locked?:boolean; live?:boolean
   fires?:FireSample[];incidents?:Incident[]
+  vehicles?:Vehicle[]
   residents?:Array<XY & {status:string;indoor_stage?:string;vulnerable:boolean;map_group?:string}>
 }>()
 const emit=defineEmits<{
@@ -257,6 +260,7 @@ defineExpose({press,home,focus:focusLocation})
   <div ref="field" class="map-field" :class="{'is-flat':flat,'is-drawing':drawing}">
     <svg v-if="flat" class="map-floor" :style="flatStyle" viewBox="0 0 100 100" aria-hidden="true">
       <ExercisePlan :site="site" :closures="closures" :selected="focus?.object_id" :gardens="gardens" :fires="fires" :fallen="fallen"/>
+      <PlanVehicles :vehicles="vehicles"/>
       <circle v-for="(r,i) in residents?.filter(p=>!p.map_group&&(!p.indoor_stage||p.indoor_stage==='outdoor'))" :key="i"
         :cx="r.x" :cy="r.y" :fill="r.status==='evacuated'?'#138369':r.vulnerable?'#ca671f':'#1d4a77'" stroke="#fff" stroke-width=".24" r=".55"/>
     </svg>

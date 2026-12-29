@@ -1,4 +1,5 @@
 """Deterministic compartment smoke model on the frozen pedestrian topology."""
+from bisect import bisect_right
 from collections import OrderedDict
 from copy import deepcopy
 from app.services.indoor_layout import door_portal, CORRIDOR_CLEAR_WIDTH
@@ -48,8 +49,9 @@ def attach_indoor_environment(world):
 
 
 class KitchenSmokeTimeline:
-    def __init__(self, world, events, base_at):
+    def __init__(self, world, events, base_at, *, fire_knots=None):
         self.world, self.model, self.base_at = world, world['indoor_environment'], base_at
+        self.fire_knots = fire_knots
         self.now = 0.; self.index = 0
         self.density = {zone['id']: 0. for zone in self.model['zones']}
         self.density[self.model['source_zone_id']] = 0. if world.get('ignition_mode')=='patrol_timeout' else .08
@@ -57,11 +59,33 @@ class KitchenSmokeTimeline:
         self.changes = sorted((event for event in events if event['event_type'] == 'indoor.door_changed'), key=lambda event: (event['elapsed_seconds'], event['sequence']))
         self.frames = OrderedDict()
 
+    def restore_density(self, now, density):
+        """Restore unrounded values only after the caller verified the event prefix."""
+        if (isinstance(density, dict) and density.keys() == self.density.keys()
+                and all(type(value) in (int, float) and 0 <= value <= 1 for value in density.values())):
+            self.now = now
+            self.density = density.copy()
+            # at(now) applies the door log through now, including same-tick additions.
+
+    def _steady_steps(self, end, intensity):
+        """Count identical half-second steps before a change in the fire curve."""
+        # Only the built-in curve guarantees monotone intensity between knots.
+        # Keep an arbitrary source function on the ordinary integration path.
+        if self.fire_knots is None:
+            return 0
+        following = bisect_right(self.fire_knots, self.now)
+        if following < len(self.fire_knots):
+            end = min(end, self.fire_knots[following])
+        steps = int((end - self.now) * 2)
+        if steps < 2 or self.base_at(self.now + (steps - 1) * .5)[0]['intensity'] != intensity:
+            return 0
+        return steps
+
     def at(self, elapsed):
         elapsed = max(0., float(elapsed))
         if elapsed in self.frames: return self.frames[elapsed]
         if elapsed < self.now:
-            return KitchenSmokeTimeline(self.world, self.changes, self.base_at).at(elapsed)
+            return KitchenSmokeTimeline(self.world, self.changes, self.base_at, fire_knots=self.fire_knots).at(elapsed)
         while True:
             while self.index < len(self.changes) and self.changes[self.index]['elapsed_seconds'] <= self.now:
                 data = self.changes[self.index]['payload']
@@ -78,7 +102,15 @@ class KitchenSmokeTimeline:
                 permeability = .02 if self.doors.get(link['id']) == 'closed' else 1.
                 flux = (self.density[link['a']]-self.density[link['b']]) * .08 * permeability * dt
                 changes[link['a']] -= flux; changes[link['b']] += flux
-            self.density = {key: max(0., min(1., value+changes[key])) for key, value in self.density.items()}
+            updated = {key: max(0., min(1., value+changes[key])) for key, value in self.density.items()}
+            # A restored multi-day drill may request millions of identical
+            # frames. Only skip an exact fixed point, never a rounded match.
+            # Door changes and fractional remainders still run normally.
+            if dt == .5 and self.now * 2 == int(self.now * 2) and updated == self.density:
+                steps = self._steady_steps(min(elapsed, boundary), fire['intensity'])
+                if steps:
+                    dt = steps * .5
+            self.density = updated
             self.now += dt
         zones = [{**zone, 'smoke_density': round(self.density[zone['id']], 4),
                   'visibility': round(100*(1-self.density[zone['id']])),

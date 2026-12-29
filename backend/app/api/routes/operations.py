@@ -740,9 +740,6 @@ def score_drill(session: Session, drill: DrillSession) -> DrillScore:
             ended_event.payload = {**ended_event.payload, 'evacuation_evidence': evidence}
     score = DrillScore(drill_session_id=drill.id, total_score=data["total_score"], details=data["details"], recommendations=data["recommendations"])
     session.add(score)
-    if ended_event:
-        from app.services.review_jobs import enqueue_review
-        enqueue_review(session, drill, sequence=max(event.sequence for event in events))
     return score
 
 

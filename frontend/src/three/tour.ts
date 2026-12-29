@@ -314,7 +314,8 @@ export class Tour {
     const aspect = w/h
     const camera = this.camera
     if (camera instanceof T.OrthographicCamera) {
-      const width = Math.max(136, Math.max(92,72 * h / Math.max(h - 216, h*.58)) * aspect)
+      // The controls live in opposite corners and no longer reserve two toolbars.
+      const width = Math.max(132, Math.max(87,72 * h / Math.max(h - 96, h*.76)) * aspect)
       camera.left = -width/2
       camera.right = width/2
       camera.top = width/2/aspect

@@ -9,7 +9,7 @@ from collections import defaultdict
 import heapq
 import math
 from app.services.escort_motion import can_meet, follow_walked_path
-from app.services.navigation_geometry import building_obstacles, clear_segment
+from app.services.navigation_geometry import assembly_exits, building_obstacles, clear_segment
 from app.services.pedestrian_clearance import PedestrianClearance
 from app.services.response_staff import roster as staff_roster, projection as staff_projection
 from app.services.indoor_fire import zone_density
@@ -55,7 +55,8 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         history += [{"elapsed_seconds": at, "sequence": 10**9+i, "event_type": "resident.command", "payload": {"resident_ids": [p["id"]], "exit": "south" if strategy == "south_standard" else "north" if strategy == "north_priority" or i % 2 == 0 else "south", "action": "priority_assist" if strategy == "north_priority" and p["vulnerable"] else "evacuate"}} for i, p in enumerate(world["residents"])]
         history.sort(key=lambda e: (e["elapsed_seconds"], e["sequence"]))
     from app.services.fire_environment import EnvironmentTimeline
-    environment_at = EnvironmentTimeline(world, history).at
+    timeline = EnvironmentTimeline(world, history)
+    environment_at = timeline.at
     clearance = (PedestrianClearance(world, history, nodes, edges, obstacles)
                  if world.get('pedestrian_fire_avoidance_version') == 1 else None)
     from app.services.vehicle_traffic import TrafficTimeline
@@ -63,13 +64,24 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
     people = []
     auto = bool(world.get('ignition_mode') == 'map' and world['parameters'].get('auto_evacuate'))
     alarm_at = next((e['elapsed_seconds'] for e in history if e['event_type']=='robot.alarm_confirmed'), None)
+    preferences = {item.get('building_id'): item for item in world.get('parameters', {}).get('escape_routes', [])}
+    gates = assembly_exits(world['road_network']) if preferences else {}
     additions = {p['id']: (i,p) for i,p in enumerate(world['residents']) if p.get('live_placement')}
 
     def walker(i, resident):
-        return {**deepcopy(resident), "node_id": resident["start_node_id"], "edge_id": None,
+        person = {**deepcopy(resident), "node_id": resident["start_node_id"], "edge_id": None,
                 "edge_progress": 0., "exit": "north" if i % 2 == 0 else "south", "status": "waiting",
                 "release_at": 10**9, "assisted": False, "smoke_exposure": 0., "congestion": 0.,
                 "travelled": 0., "queue_seconds": 0., "counted": False, "forced_exit": False}
+        rule = preferences.get(resident.get('building_id'), preferences.get(None))
+        if rule:
+            direction = next((key for key, gate in gates.items() if gate['id'] == rule['exit_node_id']), None)
+            if direction:
+                person['exit'] = direction
+                via = rule.get('via_node_ids', [])
+                passed = int(bool(via) and via[0] == person['node_id'])
+                person['escape_route'] = {**rule, 'via_node_ids': list(via), 'direction': direction, 'via_index': passed}
+        return person
     by_id = {p["id"]: p for p in people}
     helpers = {}
     now, index, revision, flow_revision = 0., 0, 0, 0
@@ -100,6 +112,8 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                         helper['escort_trail'] = [tuple(point) for point in helper['escort_trail']]
             by_id = {p["id"]: p for p in people}
             now, index = saved_time, saved_index
+            if timeline.indoor:
+                timeline.indoor.restore_density(now, checkpoint.get('indoor_density'))
             revision, flow_revision = checkpoint["revision"], checkpoint["flow_revision"]
             # JSON round trips the forbidden-road tuple inside each cache key
             # as a list. Restore that tuple as well as the outer key on restart.
@@ -299,7 +313,9 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         helpers[person["id"]] = dict(id="helper-"+person["id"], staff_id=slot["id"], staff_name=slot["name"], participant_id=(binding or {}).get("participant_id"), resident_id=person["id"], node_id=start["id"], x=start["x"], y=start["y"], height=start.get("height", 0.), edge_id=None, edge_progress=0., state="approaching", responsible=responsible, travelled=0., queue_seconds=0., congestion=0., started_at_seconds=now)
         person["search_responsible"] = responsible
 
-    def destination(person): return graph.get("berths", {}).get(person["exit"], {}).get(person["id"], graph["destinations"].get(person["exit"]))
+    def destination(person, direction=None):
+        direction = direction or person['exit']
+        return graph.get("berths", {}).get(direction, {}).get(person["id"], graph["destinations"].get(direction))
 
     def visit_goal(actor):
         if actor.get('cancelling'):
@@ -309,10 +325,26 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
 
     def suffix(actor, goal, *, ignore_fire=False):
         retreat, decision = movement(actor)
-        if decision == 'waiting' and not ignore_fire:
+        if not goal or (decision == 'waiting' and not ignore_fire):
             return None
         anchor = actor.get("edge_from") if retreat else actor.get("edge_to") if actor.get("edge_id") else actor["node_id"]
-        return route(anchor, goal, avoided(actor), ignore_fire) if goal else None
+        plan = actor.get('escape_route')
+        avoid = avoided(actor)
+        if (plan and not actor['forced_exit'] and actor['status'] != 'evacuated'
+                and goal == destination(actor, plan['direction']) and plan['via_index'] < len(plan['via_node_ids'])):
+            # Validate the entire chain before committing to its first edge.
+            # A waypoint never authorizes a line across a building, closure or flame.
+            current, path, visited = anchor, [], {anchor}
+            for target in [*plan['via_node_ids'][plan['via_index']:], goal]:
+                leg = route(current, target, avoid, ignore_fire)
+                if leg is None or any(node in visited for _, node in leg):
+                    break
+                path.extend(leg)
+                visited.update(node for _, node in leg)
+                current = target
+            else:
+                return path
+        return route(anchor, goal, avoid, ignore_fire)
 
     def avoidance(actor, goal, path):
         retreat, decision = movement(actor)
@@ -367,15 +399,16 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                 continue
             if person.get('auto_route_revision') != revision:
                 choices = []
+                preferred = (person.get('escape_route') or {}).get('direction')
                 for direction, hub in graph['destinations'].items():
                     # A fire can cut off one person's final approach even if
                     # the shared assembly hub itself remains accessible.
                     berth = graph.get('berths', {}).get(direction, {}).get(person['id']) if clearance else None
                     path = suffix(person, berth or hub)
                     if path is not None:
-                        choices.append((sum(edges[eid]['length'] for eid, _ in path), direction))
+                        choices.append((direction != preferred, sum(edges[eid]['length'] for eid, _ in path), direction))
                 if choices:
-                    person['exit'] = min(choices)[1]
+                    person['exit'] = min(choices)[2]
                 person['auto_route_revision'] = revision
             if person.get('needs_escort') and not person['assisted']:
                 if person['id'] not in helpers:
@@ -596,7 +629,8 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
                     continue
             if not goal: continue
             if not actor.get("edge_id"):
-                path = route(actor["node_id"], goal, avoided(actor))
+                path = (suffix(actor, goal) if actor.get('escape_route')
+                        else route(actor["node_id"], goal, avoided(actor)))
                 if path is None:
                     if is_helper: actor["state"] = "blocked"
                     previous_wait = actor.pop('waiting_for_edge', None)
@@ -710,6 +744,10 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
             if (retreat and progress <= .00001) or (not retreat and progress >= edge["length"]-.00001):
                 actor["node_id"] = actor["edge_from"] if retreat else actor["edge_to"]
                 occupied[actor["edge_id"]].remove(actor); actor["edge_id"] = None
+                plan = actor.get('escape_route')
+                if (plan and plan['via_index'] < len(plan['via_node_ids'])
+                        and actor['node_id'] == plan['via_node_ids'][plan['via_index']]):
+                    plan['via_index'] += 1
                 invalidate_flow()
                 if not is_helper and nodes[actor["node_id"]]["kind"] == "door" and actor["node_id"].endswith(":door"):
                     actor.setdefault("building_exited_at_seconds", now+dt)
@@ -723,6 +761,7 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         for actor in [*people, *helpers.values()]:
             record_motion(actor, now + dt)
         now += dt
+    fire, env = environment_at(elapsed)
     if checkpoint_out is not None and not strategy and now * 2 == int(now * 2):
         checkpoint_out.update(revision_id=ENGINE_REVISION, world_digest=digest(world),
             history_digest=digest(history[:index]), now=now, index=index,
@@ -732,7 +771,8 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
             edge_statuses={eid: edge["status"] for eid, edge in edges.items()})
         if clearance:
             checkpoint_out['fire_limits'] = sorted(fire_limits)
-    fire, env = environment_at(elapsed)
+        if timeline.indoor:
+            checkpoint_out['indoor_density'] = timeline.indoor.density.copy()
     # Share the exact active walking limits with the renderer. Smoke radius
     # and burned area may grow even after a flame has been suppressed.
     if clearance and clearance.active:
@@ -744,6 +784,16 @@ def simulate(world, events, elapsed, strategy=None, branch_at=None, *, checkpoin
         route_cache.clear()
     for person in people:
         path = suffix(person, destination(person))
+        plan = person.get('escape_route')
+        if plan:
+            remaining_via = plan['via_node_ids'][plan['via_index']:]
+            ahead = {target for _, target in path or []}
+            if person.get('edge_id'):
+                ahead.add(person['edge_from'] if movement(person)[0] else person['edge_to'])
+            plan['state'] = ('completed' if person['status'] == 'evacuated' else
+                             'blocked' if path is None else 'manual' if person['forced_exit'] else
+                             'alternate' if person['exit'] != plan['direction'] else
+                             'detour' if any(key not in ahead for key in remaining_via) else 'following')
         points = [{k: person[k] for k in ("x", "y", "height")}]
         remaining = 0.
         if person.get("edge_id"):

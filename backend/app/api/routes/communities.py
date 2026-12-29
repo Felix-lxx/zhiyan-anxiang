@@ -68,7 +68,7 @@ def serialize_community(community: Community) -> CommunityRead:
         created_at=community.created_at,
         updated_at=community.updated_at,
         owner_username=community.owner.username,
-        versions=community.versions,
+        versions=[version for version in community.versions if version.version_number >= 0],
     )
 
 
