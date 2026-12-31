@@ -53,6 +53,7 @@ import '../director.css'
 import '../director-layout.css'
 import '../atlas-director.css'
 import '../styles/director-readability.css'
+import { useReveal } from '../composables/workspaceMotion'
 
 interface Scene { id: string; name: string; status: string }
 
@@ -221,6 +222,11 @@ const showParallel = computed({ get: () => activePanel.value === 'comparison', s
 const soundEnabled = ref(false), effectsEnabled = ref(true)
 const guideOpen = computed({ get: () => activePanel.value === 'guide', set: value => { if (value) activePanel.value = 'guide'; else if (activePanel.value === 'guide') activePanel.value = 'none' } })
 const directorMode = ref<'observe' | 'command' | 'replay'>(route.query.mode === 'replay' ? 'replay' : 'observe')
+useReveal(()=>[activePanel.value,mapOpen.value,directorMode.value].join('-'),[
+  '.director-drawer>.ui-drawer__header,.has-live-map .map-inspector-head,.atlas-replay__heading',
+  '.director-training-body,.director-drawer>.drawer-list,.has-live-map .map-summary,.atlas-replay__events',
+  '.has-live-map .map-toolbox>.map-main-tool,.atlas-replay__evidence',
+],'right')
 const journal=computed(()=>eventJournal(displayed.value?.events??[]))
 const timelineEvents = computed(() => (displayed.value?.events ?? []).filter(event => event.event_type !== 'command.accepted').sort((a,b)=>a.sequence-b.sequence).slice(-7))
 async function openReplay() { closeFloatingPanels(); directorMode.value='replay'; void router.replace({query:{scene:selectedSceneId.value,drill:current.value?.id,mode:'replay'}}); await seekReplay(replay.value?.at_seconds ?? current.value?.elapsed_seconds ?? 0) }
@@ -905,11 +911,15 @@ onBeforeUnmount(() => { playback.close(); desiredDrillId = ''; stopLive?.(); cle
       <ReplayWorkspace v-if="directorMode==='replay'" ref="replayWorkspace" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill="current" :displayed="displayed" :at="replayAt" :playing="replayPlaying" :loading="replayLoading" :busy="busy" @back="exitReplay" @seek="seekReplay" @retrain="createDrill(true)" @open-drill="loadSelectedDrill" :can-retrain="publishedScenes.some(scene=>scene.id===current?.scene_id)" @play="replayPlaying=!replayPlaying" @fork="forkReplay" @compare="compareBranches" :exporting="exportingReport" @export="downloadReport" @assistant="openReplayAssistant" @knowledge="id=>assistantNavigate({kind:'knowledge',document_id:id,label:'查看本场经验'})"/>
       <UiToast v-if="directorMode==='replay'&&error" class="atlas-replay-error" :message="error" tone="danger" @dismiss="error=''"/>
       <SceneAssistant @building-focus="focusReleasedBuilding" ref="assistant" :key="current.id" :open="assistantOpen" :api-base-url="apiBaseUrl" :access-token="accessToken" :drill-id="current.id" :drill-name="current.name" :drill-status="current.status" :busy="busy" @state-action="act" :live-seconds="current.elapsed_seconds" :at-seconds="directorMode === 'replay' ? replayAt : replay?.at_seconds ?? null" :focus-context="assistantFocus" :agent-feed="agentFeed" :connection="socketState" @plan-preview="people=>routePreview=people" @close="closeAssistant" @navigate="assistantNavigate" />
-      <DirectorTopbar v-show="directorMode!=='replay'" :name="current.name" :subtitle="(current.engine_version ?? 1) >= 2 ? '场景配置已冻结 · 三维现场实时运行' : '历史场次 · 固定主案例模型'" :socket-state="socketState" :status-label="statusLabel" :display-clock="displayClock" :drill-status="current.status" :busy="busy" :coach-open="drawer==='training'||coachVisible" :replay="Boolean(replay)" @back="emit('back')" @toggle-coach="drawer==='training'?closeFloatingPanels():openTraining()" @action="act" @create="createDrill()" />
+      <DirectorTopbar v-show="directorMode!=='replay'" :name="current.name" :subtitle="(current.engine_version ?? 1) >= 2 ? '场景配置已冻结 · 三维现场实时运行' : '历史场次 · 固定主案例模型'"
+        :socket-state="socketState" :status-label="statusLabel" :display-clock="displayClock" :drill-status="current.status" :busy="busy"
+        :coach-open="drawer==='training'||coachVisible" :map-enabled="mapEnabled" :map-open="mapOpen" :replay="Boolean(replay)"
+        @back="emit('back')" @toggle-coach="drawer==='training'?closeFloatingPanels():openTraining()"
+        @toggle-map="mapOpen?closeFloatingPanels():openMap()" @action="act" @create="createDrill()" />
       <section v-show="directorMode!=='replay'" class="director-stage" :class="{'has-live-map':mapOpen}">
-        <nav class="atlas-director-modes" aria-label="导演台模式"><button :aria-pressed="directorMode==='observe'" @click="directorMode='observe';closeFloatingPanels()"><AppIcon name="eye"/>观察</button><button v-if="mapEnabled" class="director-map-button" @click="openMap"><AppIcon name="map"/>布置</button><button :aria-pressed="directorMode==='command'" @click="directorMode='command';closeFloatingPanels()"><AppIcon name="command"/>指挥</button><button @click="openReplay"><AppIcon name="history"/>复盘</button></nav>
+        <nav class="atlas-director-modes" aria-label="导演台模式"><button :aria-pressed="directorMode==='observe'" @click="directorMode='observe';closeFloatingPanels()"><AppIcon name="eye"/>观察</button><button :aria-pressed="directorMode==='command'" @click="directorMode='command';closeFloatingPanels()"><AppIcon name="command"/>指挥</button><button @click="openReplay"><AppIcon name="history"/>复盘</button></nav>
         <GuidedExercise v-if="coachOpen" v-show="coachVisible" @close="closeCoach" :drill="displayed" :busy="busy" :replay="Boolean(replay)" @indoor="arena?.showIndoor()" @start="act('start')" @resume="act('resume')" @finish="act('end')" @retry="createDrill()" @live="leaveReplay" @tasks="toggleDrawer('missions')" @compare="toggleDrawer('branches')" @dispatch="dispatchTask" @assign="assignTask" @locate="locateTask" @broadcast="robot('broadcast')" @assist="ids => commandResidents({ residentIds: ids, exit: 'north', action: 'priority_assist' })" @evacuate="(ids, exit) => commandResidents({ residentIds: ids, exit, action: 'evacuate' })" @focus="id => arena?.focusResident(id)" @task="taskAction" @block="id => inject('channel_blocked', { road_edge_id: id })" @reopen="reopenRoad" @seek="seekReplay"><SpatialTrainingLab v-if="(current.engine_version ?? 1) >= 3" ref="trainingLab" :drill="displayed" :api-base-url="apiBaseUrl" :access-token="accessToken" :replay="Boolean(replay)" @updated="updateFromLab" @forked="forkFromLab" @select="ids => arena?.selectResidents(ids)" @preview="people => routePreview = people as Resident[]" @focus="id => arena?.focusResident(id)" @compare="compareEditable" /><section v-else class="training-upgrade"><h2>当前场次使用历史模型</h2><p>新建连续空间训练，启用楼内行走、路线预览、集合核验与历史重做；原场次不会删除或改写。</p><button :disabled="busy" @click="createDrill()">新建连续空间训练</button></section></GuidedExercise>
-        <MapBoard v-if="mapOpen&&mapSite&&mapSimulation" ref="mapBoard" v-model:flat="flatMap" :site="mapSite"
+        <MapBoard v-if="mapOpen&&mapSite&&mapSimulation" id="live-placement" ref="mapBoard" v-model:flat="flatMap" :site="mapSite"
           :view="arena?.mapView" :simulation="mapSimulation" :elapsed="current.elapsed_seconds" :status="current.status"
           :task-count="current.tasks.length" :verified="current.tasks.filter(t=>t.status==='completed').length" @action="trainingAction"
           :execute="applyMapAction" @close="closeFloatingPanels" @tasks="openMapTasks" @person="locateMapPerson"/>

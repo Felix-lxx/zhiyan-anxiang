@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import ScenePlate from './ScenePlate.vue'
+import { useReveal } from '../composables/workspaceMotion'
 
 const images = {
+  responder: '/assets/exhibits/responder.webp',
+  drawing: '/assets/exhibits/drawing-table.webp',
   community: '/assets/guide-community.webp',
   drill: '/assets/guide-drill.webp',
   patrol: '/assets/atlas-patrol.png',
@@ -39,11 +43,12 @@ const topics: Topic[] = [
   {
     name: '三维漫游', title: '查看小区与厨房', image: 'kitchen', link: 'tour',
     steps: [
-      ['切换场景', '从左栏打开「三维漫游」。在右下角切换「小区场景」和「厨房火灾」。'],
+      ['切换场景', '从左栏打开「三维漫游」。在右上角切换「小区场景」和「厨房火灾」。'],
       ['转向与缩放', '按住鼠标左键拖动转向，右键拖动平移。用滚轮或双指缩放。'],
+      ['车辆跟拍', '按 0 看消防车，T 展开或收回云梯。按 1 跟随巡逻车，G 发射探测波。手机可在「操作说明」里点按键位。点「小区场景」返回鸟瞰。'],
       ['自由移动', '按 F 切换自由视角。用 W、A、S、D 移动，Q 下降，E 上升，按住 Shift 加速。'],
-      ['重置与暂停', '点左上角「操作说明」，可重置视角、暂停或继续动态。点右上角「×」或按 Esc 收起面板。'],
-      ['退出漫游', '在「操作说明」里点「返回工作台」，或在说明收起时按 Esc 退出。漫游不计入演练成绩。'],
+      ['重置与暂停', '点右下角「操作说明」，可重置视角、暂停或继续动态。点右上角「×」或按 Esc 收起面板。'],
+      ['退出漫游', '点左上角「返回工作台」，或在说明收起时按 Esc 退出。漫游不计入演练成绩。'],
     ],
   },
   {
@@ -60,14 +65,15 @@ const topics: Topic[] = [
     name: '自定义巡检', title: '新建或继续编辑存档', image: 'patrol', link: 'home',
     steps: [
       ['新建存档', '在首页选「自定义巡检」，填名称，选「沿用社区底图」或「空白地图」，点「新建存档」。'],
-      ['继续编辑', '点「继续编辑」下的存档名称。每份存档的地图单独保存，改动不会覆盖原社区底图或已创建的演练。'],
+      ['继续编辑', '「继续编辑」按最近修改时间排序。看地图缩略图和布置数量，点整行打开存档。每份存档的地图单独保存，改动不会覆盖原社区底图或已创建的演练。'],
       ['地图与人员', '第一步画路、放楼和设施。第二步拖入老人、出口和集合点。选「指定疏散路线」，依次点路口，最后点出口。'],
       ['险情与任务', '第三步放起火点或封路。第四步填写巡检内容、位置和时限，点「添加巡检任务」。如需中途发生险情，拖入事件并设触发秒数。'],
       ['保存与发布', '地图即时保存。人员、险情和任务改好后点「保存」。可点「查看三维场景」检查位置。第五步「校验并发布」后点「开始演练」。'],
+      ['现场布置', '运行或暂停时，点顶栏「现场布置」添加火点、老人、封路或突发事件。再点一次返回观察。手机上按钮显示为「布置」。'],
     ],
   },
   {
-    name: '地图与改错', title: '拖放设施、连路和撤销', image: 'community', link: 'map',
+    name: '地图与改错', title: '拖放设施、连路和撤销', image: 'drawing', link: 'map',
     steps: [
       ['选择地图', '要改公共底图，从「社区管理」点「编辑地图」。只改某份存档，从「自定义巡检」打开存档，进入「社区地图」。'],
       ['放置对象', '将住宅楼、充电棚、消火栓或消防站拖到图上。拖动可调整位置。修改名称和尺寸后点「保存对象属性」。'],
@@ -77,7 +83,7 @@ const topics: Topic[] = [
     ],
   },
   {
-    name: '巡检与任务', title: '发现隐患并提交证据', image: 'patrol', link: 'home',
+    name: '巡检与任务', title: '发现隐患并提交证据', image: 'responder', link: 'home',
     steps: [
       ['设置盲巡', '从「自定义巡检」入口点「盲巡训练」。在「隐患与巡检」选点，设置巡检路线和探测条件，校验并发布。'],
       ['查看任务', '开演后观察巡检车进度。在「当前任务」查看隐患位置、责任人和剩余时间。漏检起火后按新增任务继续处置。'],
@@ -118,6 +124,7 @@ const topics: Topic[] = [
   },
 ]
 const selected = ref(0)
+useReveal(selected,['.guide-art h2','.guide-actions li'],'right')
 const panel = ref<HTMLElement>()
 const current = computed(() => topics[selected.value] ?? topics[0]!)
 const destination = computed(() => destinations[current.value.link])
@@ -156,8 +163,12 @@ async function turn(index: number) {
       </label>
       <article id="guide-article" ref="panel" class="guide-article" aria-labelledby="guide-topic" tabindex="-1">
         <header class="guide-art">
-          <img :key="current.image" :src="images[current.image]" alt="" />
-          <h2 id="guide-topic" aria-live="polite">{{ current.title }}</h2>
+          <ScenePlate :src="images[current.image]" alt="" effect="chapter" :position=".61"/>
+          <div class="guide-chapter">
+            <span>{{String(selected+1).padStart(2,'0')}} / {{String(topics.length).padStart(2,'0')}}</span>
+            <h2 id="guide-topic" aria-live="polite">{{ current.title }}</h2>
+          </div>
+          <div class="guide-track" aria-hidden="true"><i :style="{width:(selected+1)/topics.length*100+'%'}"/></div>
         </header>
         <ol class="guide-actions" :key="selected">
           <li v-for="[label, text] in current.steps" :key="label"><strong>{{label}}</strong><span>{{text}}</span></li>
@@ -190,8 +201,11 @@ async function turn(index: number) {
 .guide-article { grid-column:span 9; min-width:0; overflow:hidden; background:var(--surface-panel); border:1px solid var(--border-default); border-radius:var(--radius-md); scroll-margin-block:12px; }
 .guide-article:focus { outline:none; }
 .guide-art { display:flex; align-items:flex-end; position:relative; isolation:isolate; padding:clamp(16px,1.7vw,32px); min-height:clamp(138px,20vh,272px); overflow:hidden; background:var(--atlas-green); }
-.guide-art img,.guide-art::after { position:absolute; inset:0; width:100%; height:100%; z-index:-1; }
-.guide-art img { object-fit:cover; object-position:center 61%; }
+.guide-art .scene-plate,.guide-art::after { position:absolute; inset:0; width:100%; height:100%; z-index:-1; }
+.guide-chapter>span { display:block; color:#e3efdc; font-weight:600; font-size:14px; letter-spacing:.12em; margin-bottom:8px; }
+.guide-track { position:absolute; inset:auto 0 0; height:4px; background:#0a2d2670; }
+.guide-track i { display:block; height:100%; background:#afe5c2; }
+@media(prefers-reduced-motion:no-preference){ :root:not([data-reduce-motion=true]) .guide-track i { transition:width .5s var(--atlas-ease); } }
 .guide-art::after { content:''; background:linear-gradient(0deg,rgb(3 24 19 / 84%),transparent 83%),linear-gradient(95deg,rgb(5 22 16 / 30%),transparent 70%); }
 .guide-art h2 { font:700 clamp(22px,1.75vw,32px)/1.45 var(--atlas-display); color:var(--surface-panel); margin:0; text-wrap:balance; }
 .guide-actions { margin:0; list-style:none; padding:0 clamp(16px,1.7vw,32px); }

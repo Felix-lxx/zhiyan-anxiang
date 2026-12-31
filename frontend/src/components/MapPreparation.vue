@@ -99,7 +99,7 @@ async function persist(start=false){
 onMounted(load)
 </script>
 <template>
-  <header class="map-prep-head">
+  <header class="map-prep-head" data-ui-theme="immersive">
     <div class="map-prep-title">
       <button class="text-action" :disabled="saving" @click="emit('workshop')"><AppIcon name="back" :size="17"/>返回编辑</button>
       <h1>{{scene?.name||'自定义巡检'}}</h1>
@@ -110,7 +110,7 @@ onMounted(load)
       <button class="map-start" :disabled="saving||!site||!!missing" @click="persist(true)"><AppIcon name="play" :size="18"/>开始演练</button>
     </div>
   </header>
-  <section class="map-preparation" aria-label="自定义演练地图">
+  <section class="map-preparation" aria-label="自定义演练地图" data-ui-theme="immersive">
     <div v-if="loading" class="map-load" role="status">正在读取社区底图…</div>
     <div v-else-if="!site||missing" class="map-load">
       <span role="alert">{{issue||missing}}</span>

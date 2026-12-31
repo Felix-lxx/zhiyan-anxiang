@@ -66,8 +66,13 @@ def history_page(session, community_id, *, page=1, page_size=20, search='',
         ).where(DrillEvent.drill_session_id.in_({row.id for row in all_rows}),
                 DrillEvent.event_type == 'drill.created').group_by(DrillEvent.drill_session_id).subquery()
         params = DrillEvent.payload['world']['parameters']
+        # In custom layouts resident_count excludes the separately placed elders.
+        # Count the frozen roster in SQL, including an intentionally empty drill.
+        # Old records without a roster still have their configured headcount.
+        length = func.json_array_length if session.get_bind().dialect.name == 'sqlite' else func.json_length
+        population = func.coalesce(length(DrillEvent.payload, '$.world.residents'), params['resident_count'].as_integer())
         evidence = select(
-            first.c.drill_id, params['resident_count'].as_integer(), params['fire_source_type'].as_string(),
+            first.c.drill_id, population, params['fire_source_type'].as_string(),
         ).join(DrillEvent, and_(DrillEvent.drill_session_id == first.c.drill_id,
                                DrillEvent.sequence == first.c.sequence))
         creation = {drill_id: (population, source) for drill_id, population, source in session.execute(evidence)}
@@ -79,7 +84,7 @@ def history_page(session, community_id, *, page=1, page_size=20, search='',
         return dict(id=drill.id, sceneId=drill.scene_id, sceneName=drill.scene_name,
                     name=drill_label(drill.name, {'parameters': {'fire_source_type': source_type}}),
                     status=drill.status, created_at=created.isoformat(), elapsed_seconds=elapsed_at(drill, now),
-                    resident_count=max(1, min(1000, population)) if population is not None else None,
+                    resident_count=max(0, min(1000, population)) if population is not None else None,
                     score=None if drill.total_score is None else dict(total_score=drill.total_score,
                         details=[], recommendations=recommendations.get(drill.id, [])))
 

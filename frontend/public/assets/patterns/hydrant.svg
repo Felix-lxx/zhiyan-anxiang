@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    svg { color:#194c3f; opacity:.13 }
+    @media (prefers-color-scheme:dark) { svg { color:#bae1ce; opacity:.64 } }
+  </style>
+  <defs>
+    <linearGradient id="fade" x1=".22" y1=".08" x2=".8" y2=".82">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".5" stop-color="white" stop-opacity=".38"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="ink"><rect width="760" height="440" fill="url(#fade)" stroke="none"/></mask>
+  </defs>
+  <g mask="url(#ink)">
+    <g transform="translate(536 309) rotate(-11)">
+      <path d="M-63 88V-132h126V88M-78 88H78v19H-78ZM-91 107H91v16H-91Z" stroke-width="2.4"/>
+      <path d="M-79-131H79v-17H-79ZM-68-148a68 55 0 0 1 136 0M-26-199v-11h52v11M-14-210v-15h28v15"/>
+      <path d="M-64-70h-37v53h37m-39-60h-14v67h14zm-15 4h-12v59h12m-12-48h-12v35h12M63-70h38v53H63m40-60h14v67h-14zm15 4h12v59h-12m12-48h12v35h-12"/>
+      <path d="M-78-140h156M-55 65V11M55 65V11M-50 88V74h17v14M33 88V74h17v14"/>
+      <circle cy="-30" r="53"/><circle cy="-30" r="45"/><circle cy="-30" r="39" stroke-dasharray="2 5"/>
+      <path d="m0-49 17 10v19L0-10l-17-10v-19ZM-85-16c-5 102 171 102 171 0" stroke-dasharray="4 5"/>
+      <path d="M-143-56c-123 1-174 215-318 154S-620 24-650 63M-143-31c-119 1-157 235-323 154S-605 64-678 100" stroke-width="2.5"/>
+      <path d="M-143-44c-121 1-165 225-320 154S-595 34-670 85" stroke-dasharray="11 10"/>
+      <path d="M-120 124h253M-151 134h321"/>
+    </g>
+    <path d="M721 402v-84q0-23 23-23h78M708 423v-105q0-36 36-36h72M0 404h342q34 0 34 38"/>
+  </g>
+</svg>

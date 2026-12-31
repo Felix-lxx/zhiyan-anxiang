@@ -102,9 +102,16 @@ def test_engine_checkpoint_is_durable_but_not_exposed_to_clients(exercise):
         assert stored['_frozen_world_ref'] is True
         assert load_snapshot(session, demo['drill_id'])['simulation']['world'] == world
         assert '_engine_checkpoint' not in load_snapshot(session, demo['drill_id'])
+    # A later snapshot must not be used when restoring an earlier replay.
+    later = tick(12)
+    with operations.SessionLocal() as session:
+        assert load_snapshot(session, demo['drill_id'])['state_version'] == later['state_version']
+        earlier = load_snapshot(session, demo['drill_id'], state['state_version'])
+        assert earlier['elapsed_seconds'] == 6
         with cache._lock: cache._states.clear()
         assert cache.recall(world, 6) is None
         restore_engine_checkpoint(session, demo['drill_id'], world, 6)
+        assert cache.recall(world, 6)['now'] == 6
         assert cache.recall(world, 6)['people'] == stored['_engine_checkpoint']['people']
 
 

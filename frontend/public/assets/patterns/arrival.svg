@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    svg { color:#194c3f; opacity:.13 }
+    @media (prefers-color-scheme:dark) { svg { color:#bae1ce; opacity:.64 } }
+  </style>
+  <defs>
+    <linearGradient id="fade" x1=".22" y1=".08" x2=".8" y2=".82">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".5" stop-color="white" stop-opacity=".38"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="ink"><rect width="760" height="440" fill="url(#fade)" stroke="none"/></mask>
+  </defs>
+  <g mask="url(#ink)">
+    <g transform="translate(570 343)">
+      <g stroke-dasharray="1 7">
+        <circle r="106"/><circle r="223"/><circle r="301"/>
+      </g>
+      <path d="M-253 0a253 253 0 0 1 506 0M-199 0a199 199 0 0 1 398 0M-190 0a190 190 0 0 1 380 0M-160 0a160 160 0 0 1 320 0M-143 0a143 143 0 0 1 286 0"/>
+      <path d="M-450 0h212l14-26 18 26h72l19-51 21 51h62l26-85L16 28l17-68 9 40h114l22-29 15 29h112" stroke-width="2.5"/>
+      <path d="M-600 50h999M-368 66h667M-305 75h667"/>
+      <circle cx="-161" cy="-195" r="10"/><circle cx="99" cy="-163" r="7"/>
+    </g>
+    <path d="M70 392V279h70v113m-50-116v-40h25v40m31 116V179h77v213M158 180v-21h23v21m-23-21v-29h19M294 392V255h63v137" stroke-width="1.25"/>
+    <path d="M30 260h600m-24-228v384M312 100v340" stroke-width="1" stroke-dasharray="8 9"/>
+  </g>
+</svg>

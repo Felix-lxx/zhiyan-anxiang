@@ -6,6 +6,9 @@ import { applyAccountProfile } from '../api/account'
 import type { AccountActivity, AccountProfile, AuthSessionInfo } from '../domain/account'
 import type { Community } from '../domain/models'
 import AppIcon from './AppIcon.vue'
+import ActivityPlate from './ActivityPlate.vue'
+import { displayTime } from '../domain/displayTime'
+import { useReveal } from '../composables/workspaceMotion'
 
 const props = defineProps<{ apiBaseUrl: string; accessToken: string }>()
 const emit = defineEmits<{ logout: [] }>()
@@ -15,13 +18,19 @@ type AccountTab = 'profile' | 'preferences' | 'security'
 const accountTabs: { id: AccountTab; label: string }[] = [{ id: 'profile', label: '个人资料' }, { id: 'preferences', label: '阅读与操作偏好' }, { id: 'security', label: '登录与安全' }]
 const accountTab = computed<AccountTab>(() => accountTabs.some(tab => tab.id === route.query.accountTab) ? route.query.accountTab as AccountTab : 'profile')
 function selectTab(tab: AccountTab) { void router.replace({ query: { ...route.query, accountTab: tab } }) }
+useReveal(accountTab,['.account-primary .account-section>header','.account-identity,.account-fields,.account-preference-community,.account-security-grid'])
 const profile = ref<AccountProfile | null>(null), draft = ref<AccountProfile | null>(null)
+const dutySummary = computed(() => {
+  const current = profile.value
+  if (!current) return ''
+  return [current.organization, current.job_title, current.duty_shift].filter(Boolean).join(' · ') || current.display_name
+})
 const communities = ref<Community[]>([]), activity = ref<AccountActivity | null>(null)
 const loading = ref(true), saving = ref(false), error = ref(''), notice = ref(''), activityError = ref(''), conflict = ref(false)
 const sessions = ref<AuthSessionInfo[]>([]), sessionsLoading = ref(false), sessionsError = ref(''), revokingSessionId = ref('')
 const dirty = computed(() => Boolean(profile.value && draft.value && JSON.stringify(profile.value) !== JSON.stringify(draft.value)))
 const statusNames: Record<string, string> = { ready: '待开始', running: '进行中', paused: '已暂停', ended: '已结束', draft: '待准备' }
-function date(value: string | null) { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '尚未保存个人设置' }
+function date(value: string | null) { return displayTime(value) || '尚未保存个人设置' }
 async function loadActivity() {
   activityError.value = ''
   try { activity.value = await api.get<AccountActivity>('/account/activity?include_test=false') }
@@ -80,7 +89,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 <template>
   <section class="account-center" aria-labelledby="account-title" :aria-busy="loading">
-    <header class="account-heading"><div><h1 id="account-title">个人中心</h1></div><button type="button" class="secondary-button" :disabled="loading || saving" @click="load"><AppIcon name="refresh" :size="18" />重新载入</button></header>
+    <header class="account-heading">
+      <div><h1 id="account-title">个人中心</h1><p v-if="dutySummary">{{ dutySummary }}</p></div>
+      <button type="button" class="secondary-button" :disabled="loading || saving" @click="load"><AppIcon name="refresh" :size="18" />重新载入</button>
+    </header>
     <nav class="account-tabs" aria-label="个人中心分区"><button v-for="tab in accountTabs" :key="tab.id" type="button" :aria-current="accountTab === tab.id ? 'page' : undefined" @click="selectTab(tab.id)">{{tab.label}}</button></nav>
     <p v-if="loading" role="status">正在读取个人资料…</p>
     <div v-if="error" class="account-message" role="alert"><p>{{ error }}</p><button v-if="conflict || !profile" type="button" @click="load">重新载入最新资料</button></div>
@@ -111,6 +123,9 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
           <label class="account-preference-community" for="profile-community">默认打开的社区<select id="profile-community" v-model="draft.default_community_id" :disabled="saving"><option :value="null">按最近更新选择</option><option v-for="item in communities" :key="item.id" :value="item.id">{{ item.name }}</option></select><small>下次进入演练首页时生效，不改变正在运行的场次。</small></label>
           <fieldset class="account-preference-reading" :disabled="saving"><legend>文字大小</legend><label><input v-model="draft.text_size" type="radio" value="comfortable" name="reading-size" />舒适 · 正文 16 像素</label><label><input v-model="draft.text_size" type="radio" value="large" name="reading-size" />大字 · 正文 18 像素</label></fieldset>
           <label class="account-toggle"><input v-model="draft.reduced_motion" :disabled="saving" type="checkbox" /><span>减少界面动画<small>减少菜单与面板的过渡动画，不暂停三维仿真。</small></span></label>
+          <div class="account-sample" :data-reading="draft.text_size">
+            <span>阅读预览</span><strong>智演安巷</strong><p>本场演练的任务与进度会在导演台同步更新。</p>
+          </div>
         </section>
         <footer class="account-save"><span>{{ dirty ? '有未保存的修改' : `上次保存：${date(profile.updated_at)}` }}</span><button type="button" class="secondary-button" :disabled="!dirty || saving" @click="draft = { ...profile }; error = ''; notice = ''; conflict = false">撤销修改</button><button class="primary-button" type="submit" :disabled="!dirty || saving || conflict">{{ saving ? '正在保存…' : '保存设置' }}</button></footer>
         </form>
@@ -154,7 +169,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       <div v-show="accountTab === 'profile'" class="account-side">
         <section class="account-section account-activity" aria-labelledby="activity-title"><header><AppIcon name="history" /><h2 id="activity-title">我的演练</h2><button type="button" aria-label="刷新个人演练记录" @click="loadActivity"><AppIcon name="refresh" :size="18" /></button></header>
           <p v-if="activityError" role="alert">{{ activityError }}<button type="button" @click="loadActivity">重试</button></p>
-          <template v-if="activity"><p class="account-summary">{{ activity.community_count }} 个社区 · {{ activity.drill_count }} 场演练<br />已结束 {{ activity.completed_count }} 场，未完成 {{ activity.unfinished_count }} 场</p>
+          <template v-if="activity"><ActivityPlate :activity="activity"/>
             <ol><li v-for="run in activity.recent.slice(0, 4)" :key="run.id"><div><strong>{{ run.name }}</strong><span>{{ run.community_name }} · {{ statusNames[run.status] ?? run.status }}</span><time>{{ date(run.created_at) }}</time></div><button type="button" @click="openRun(run)">{{ run.status === 'ended' ? '查看复盘' : '进入演练' }}<AppIcon name="arrowRight" :size="16" /></button></li></ol>
             <p v-if="!activity.recent.length">还没有演练记录。先在「场景准备」配置社区，再开始第一场训练。</p>
           </template><p v-else-if="!activityError" role="status">正在读取演练记录…</p>
@@ -222,4 +237,58 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 .account-layout[data-tab=preferences] .account-section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"heading heading" "community reading" "motion reading";gap:24px 40px;align-items:start}
 .account-layout[data-tab=preferences] .account-section>header{grid-area:heading;margin:0}.account-preference-community{grid-area:community}.account-preference-reading{grid-area:reading;margin:0!important}.account-layout[data-tab=preferences] .account-toggle{grid-area:motion}.account-preference-reading label{display:flex!important;margin:0!important}.account-layout[data-tab=preferences] .account-save{border-top:0}
 @media(max-width:820px){.account-layout[data-tab=preferences] .account-section{grid-template-columns:1fr;grid-template-areas:"heading" "community" "reading" "motion";gap:24px}}
+</style>
+
+<style scoped>
+.account-center { padding-block:18px 24px; }
+.account-heading { padding-bottom:14px; align-items:center; }
+.account-heading h1 { font-size:clamp(26px,2.6vw,42px); }
+.account-heading button { border-radius:8px; flex:none; }
+.account-heading > div { display:flex; align-items:baseline; min-width:0; flex-wrap:wrap; gap:4px 18px; }
+.account-heading p { margin:0; font-size:var(--ui-body-size); overflow-wrap:anywhere; }
+.account-heading h1 { flex:none; }
+.account-tabs { padding:14px 0; gap:12px; border:0; }
+.account-tabs button { position:relative; font-weight:550; }
+.account-tabs button:hover { background:#e4ede4; }
+.account-tabs button[aria-current=page] { background:#1d5043; color:#fffefa; }
+.account-layout { column-gap:var(--workspace-gap); }
+.account-layout .account-section { padding:0; border:0; background:none; }
+.account-layout :is(.account-form,.account-side,.account-security) {
+  min-width:0; padding:clamp(16px,1.5vw,26px); background:#fffdf8f0;
+  border:1px solid #c8d5ca; box-shadow:0 4px 18px #14372f06; border-radius:13px;
+}
+.account-layout .account-section>header { gap:10px; min-height:38px; margin-bottom:12px; }
+.account-layout .account-section>header>svg { color:var(--action-primary); }
+.account-section .account-identity { padding:12px 14px; background:#e9f0e9; border-radius:8px; font-size:var(--ui-meta-size); margin-bottom:18px; gap:8px 18px; }
+.account-identity>div { gap:8px; }
+.account-form .account-fields { gap:14px 16px; }
+.account-layout[data-tab=profile] .account-form .account-fields :is(input,select) { min-height:46px; font-size:var(--ui-body-size); border-radius:8px; margin-top:6px; }
+.account-form .account-save { margin-top:18px; padding:16px 0 0; gap:10px; }
+.account-form .account-save button,.account-center .account-history-link { border-radius:8px; }
+.account-activity ol li { padding:12px 0; }
+.account-activity ol li button { font-size:var(--ui-meta-size); font-weight:600; }
+.account-activity ol li button:hover { text-decoration:underline; text-underline-offset:4px; }
+.account-layout[data-tab=preferences] .account-section { grid-template-areas:"heading heading" "community reading" "motion sample"; gap:20px 30px; }
+.account-form .account-sample { grid-area:sample; padding:20px 22px; font-size:16px; border-radius:10px; background:#e3eee6 url('/assets/patterns/knowledge.svg') no-repeat right bottom / auto 100%; }
+.account-form .account-sample[data-reading=large] { font-size:18px; }
+.account-sample>span { font-size:14px; color:#39604e; }
+.account-sample>strong { display:block; font:700 1.4em/1.6 var(--atlas-display); margin-top:3px; }
+.account-sample>p { margin:3px 0 0; }
+.account-center .account-role-summary { background:#10382e url('/assets/patterns/account.svg') no-repeat right bottom / 60% auto; border:0; border-radius:10px; color:#fffcf3; }
+.account-role-summary>div { background:none; padding:18px; }
+.account-role-summary span { color:#b5dbcb; }
+.account-role-summary strong { font-size:18px; }
+.account-session-list li[data-current=true] strong { color:var(--action-primary); }
+@media(max-width:820px){
+ .account-center { padding-inline:14px; }
+ .account-layout { row-gap:12px; }
+ .account-layout[data-tab=preferences] .account-section { grid-template-areas:"heading" "community" "reading" "sample" "motion"; }
+}
+@media(max-width:540px) {
+ .account-tabs { gap:3px; }
+ .account-tabs button { padding-inline:8px; font-size:14px; }
+ .account-layout[data-tab=profile] .account-side { grid-row:1; }
+ .account-layout[data-tab=profile] .account-form { grid-row:2; }
+ .account-center .account-heading { gap:14px; }
+}
 </style>

@@ -18,10 +18,12 @@ async function layout() {
   const width = trigger.value.clientWidth
   const rowHeight = width < 500 ? 48 : 54
   const gap = 8, padding = 2 * gap + 2
-  // Leave room for the sticky header, trigger and the card's inner padding.
-  const space = Math.max(rowHeight + padding, (window.visualViewport?.height ?? innerHeight) - 172)
+  // Keep the selected topic and search input in view on landscape phones.
+  const viewport = window.visualViewport?.height ?? innerHeight
+  const space = Math.max(rowHeight + padding, Math.min(viewport - 172, viewport * .55))
   const capacity = Math.max(1, Math.floor((space - padding + gap) / (rowHeight + gap)))
-  const minCell = width < 500 ? 142 : 200
+  const large = document.documentElement.dataset.readingSize === 'large'
+  const minCell = width < 500 ? (large ? 164 : 136) : 200
   const fit = (available:number) => Math.max(1, Math.floor((available - padding + gap) / (minCell + gap)))
   let cols = Math.min(fit(width), labels.value.length)
   if (Math.ceil(labels.value.length / cols) > capacity) cols = Math.min(cols,fit(width - 17))

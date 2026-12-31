@@ -18,9 +18,23 @@ try {
   await page.goto(base + '/communities/' + community + '/operations?scene=' + scene + '&drill=' + id + '&mode=replay')
   const list = page.locator('.atlas-replay__events')
   const timeline = page.getByLabel('复盘时刻', { exact: true })
-  const ready = async () => page.locator('.atlas-replay__timeline>div span').filter({ hasText: '历史快照' }).waitFor()
+  const ready = async () => page.locator('.atlas-replay__timeline[aria-busy="false"]').waitFor()
   await timeline.waitFor()
   await ready()
+  // The desktop inspector and event list are equal, with double width for
+  // the scene. Check both sides of every shared workspace breakpoint.
+  for (const width of [1101,1180,1181,1280,1390,1440,1520,1920,2560]) {
+    await page.setViewportSize({width,height:Math.max(700,Math.round(width*.56))})
+    const panels=await page.locator('.atlas-replay__grid > *').evaluateAll(elements=>elements.map(el=>{
+      const {width,top}=el.getBoundingClientRect()
+      return {width,top,overflow:el.scrollWidth-el.clientWidth}
+    }))
+    const [left,world,right]=panels
+    assert.equal(panels.length,3)
+    assert.ok(panels.every(p=>Math.abs(p.top-left.top)<1&&p.overflow<=1),JSON.stringify({width,panels}))
+    assert.ok(Math.abs(left.width-right.width)<1&&Math.abs(world.width-2*left.width)<1,JSON.stringify({width,panels}))
+  }
+  await page.setViewportSize({width:1366,height:768})
   const last = Number(await timeline.getAttribute('max'))
   assert.ok(last > 2)
   const rows = list.locator('li button')

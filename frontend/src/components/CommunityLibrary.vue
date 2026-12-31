@@ -5,6 +5,8 @@ import AppIcon from './AppIcon.vue'
 import UsageGuide from './UsageGuide.vue'
 import { ApiError, createApiClient } from '../api/client'
 import CommunityReadiness from './CommunityReadiness.vue'
+import CommunityModel from './CommunityModel.vue'
+import { useReveal } from '../composables/workspaceMotion'
 import type { Community } from '../domain/models'
 
 const props = defineProps<{
@@ -27,6 +29,8 @@ const isCreating = ref(false)
 const isCreatingDemo = ref(false)
 const isLaunchingThreeDemo = ref(false)
 const isCreateFormOpen = ref(false)
+useReveal(isCreateFormOpen,['.home-create .home-section-heading','.home-create-form > .entry-field'])
+useReveal(communities,['.home-project-list > .home-project-row'])
 const editing = ref<Community|null>(null), inspectingId = ref(''), savedNotice=ref(''), conflict=ref(false)
 const baseline=ref('')
 const dirty=computed(()=>isCreateFormOpen.value && JSON.stringify(form.value)!==baseline.value)
@@ -233,13 +237,15 @@ onMounted(() => {
         <div v-else-if="filteredCommunities.length === 0" class="home-empty" role="status"><AppIcon name="search" :size="28" /><h3>没有找到符合条件的社区</h3><p>换个关键词，或清除状态筛选试试。</p><button class="entry-button entry-button--outline" type="button" @click="resetFilters">清除筛选</button></div>
         <div v-else class="home-project-list">
           <article v-for="community in filteredCommunities" :key="community.id" class="home-project-row">
-            <div class="home-project-mark" aria-hidden="true"><AppIcon name="building" :size="27" /></div>
-            <div class="home-project-info"><div><h3>{{ community.name }}</h3><span class="home-status" :data-status="community.status">{{ statusNames[community.status] }}</span></div><p>{{ community.address || '尚未填写社区地址' }}</p><span class="home-project-version">{{ latestVersion(community) }}</span></div>
+            <CommunityModel :api="api" :community-id="community.id" :name="community.name" @open="emit('openMap',community)"/>
+            <div class="home-project-info"><div><h3>{{ community.name }}</h3><span class="home-status" :data-status="community.status">{{ statusNames[community.status] }}</span></div>
+              <p><AppIcon name="patrolMap" :size="16"/>{{ community.address || '尚未填写社区地址' }}</p>
+              <span class="home-project-version">{{ latestVersion(community) }}</span></div>
             <div class="home-project-date"><span>最近更新</span><time :datetime="community.updated_at">{{ formatDate(community.updated_at) }}</time></div>
             <div class="home-project-actions"><button class="entry-link" type="button" :disabled="isCreating" @click="editCommunity(community)">编辑资料</button><button class="entry-link" type="button" :aria-expanded="inspectingId===community.id" @click="inspectingId=inspectingId===community.id?'':community.id">准备检查</button><button class="entry-link" type="button" @click="emit('openMap', community)">编辑地图</button><button class="entry-button entry-button--outline" type="button" @click="emit('openOperations', community)">演练中心<AppIcon name="arrowRight" :size="17" /></button></div>
+            <CommunityReadiness v-if="inspectingId===community.id" :key="inspectingId" :community-id="community.id" :community-name="community.name" :api-base-url="apiBaseUrl" :access-token="accessToken"/>
           </article>
           <p v-if="search || statusFilter!=='all'" class="home-list-summary" role="status">显示 {{ filteredCommunities.length }} / {{ projectCountLabel }}</p>
-          <CommunityReadiness v-if="inspectingId" :key="inspectingId" :community-id="inspectingId" :community-name="communities.find(c=>c.id===inspectingId)?.name" :api-base-url="apiBaseUrl" :access-token="accessToken"/>
         </div>
       </section>
       </section>
@@ -299,4 +305,50 @@ onMounted(() => {
 .home-create{scroll-margin-top:20px}.home-create-form input,.home-create-form textarea{font-size:var(--ui-body-size,16px)}.home-create-form__actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px}
 @media(max-width:1100px){.home-project-row{grid-template-columns:auto minmax(0,1fr)}.home-project-actions{grid-column:2;max-width:none;justify-content:flex-start}.home-project-date{grid-column:2}}
 @media(max-width:600px){.home-project-row{grid-template-columns:minmax(0,1fr)}.home-project-mark{display:none}.home-project-info,.home-project-date,.home-project-actions{grid-column:1}.home-view-heading>button{margin-left:0}.home-project-actions{gap:8px 16px}}
+</style>
+
+<style scoped>
+.atlas-library .home-project-list { display:grid; gap:14px; border-top:0; }
+.atlas-library .home-project-row {
+  display:grid; grid-template-columns:clamp(180px,15vw,268px) minmax(0,1fr) auto; grid-template-rows:1fr auto;
+  gap:8px clamp(14px,1.55vw,26px); align-items:center; padding:14px 20px 14px 14px; min-width:0;
+  border:1px solid #cbd6ce; border-radius:13px; background:#fffdf8ed; box-shadow:0 4px 14px #0f2c1b06;
+}
+.atlas-library .home-project-row:focus-within,.atlas-library .home-project-row:hover { border-color:#8bab9d; }
+.home-project-row .community-model { grid-row:1/3; grid-column:1; }
+.home-project-row .home-project-info { grid-column:2; grid-row:1; align-self:end; }
+.home-project-row .home-project-info p { display:flex; align-items:center; gap:7px; margin:7px 0 2px; }
+.home-project-row .home-project-info svg { color:#507763; flex:none; }
+.home-project-row .home-project-info h3 { font-size:clamp(18px,1.34vw,23px); line-height:1.4; font-weight:650; }
+.home-project-row .home-project-date { grid-column:2; grid-row:2; align-self:start; padding-bottom:7px; }
+.home-project-row .home-project-actions { grid-column:3; grid-row:1/3; align-self:center; gap:7px; }
+.home-project-row .home-project-actions button { padding-inline:10px; border:0; text-decoration:none; border-radius:7px; font-size:var(--ui-meta-size); color:#275c4b; }
+.home-project-row .home-project-actions .entry-link:is(:hover,[aria-expanded=true]) { background:#e1ece4; }
+.home-project-row .home-project-actions .entry-button { background:var(--action-primary); color:white; padding-inline:15px; font-size:var(--ui-label-size); }
+.home-project-row .home-project-actions .entry-button:hover { background:var(--action-primary-hover); }
+.home-project-row .community-readiness { grid-column:1/-1; grid-row:auto; margin:8px 0 0; }
+@media(max-width:1320px) {
+ .atlas-library .home-project-row { grid-template-columns:clamp(158px,17vw,207px) minmax(0,1fr); gap:8px 16px; }
+ .home-project-row .community-model { grid-row:1/4; }
+ .home-project-row .home-project-date { padding:0; }
+ .home-project-row .home-project-actions { grid-column:2; grid-row:3; justify-content:flex-start; gap:4px; max-width:none; }
+}
+@media(max-width:820px) {
+ .atlas-library .home-project-row { padding:12px; grid-template-columns:36% minmax(0,1fr); }
+ .home-project-row .community-model { grid-row:1/3; }
+ .home-project-row .home-project-actions { grid-column:1/-1; }
+ .home-project-row .home-project-info h3 { font-size:17px; }
+ .home-project-row .home-project-actions button { padding-inline:8px; }
+}
+@media(max-width:550px) {
+ .atlas-library .home-project-row { padding:10px; gap:8px 10px; }
+ .home-project-row .home-project-info { align-self:center; }
+ .home-project-row .home-project-info p { font-size:14px; }
+ .home-project-row .home-project-version { display:none; }
+ .home-project-row .home-project-date { font-size:13px; }
+ .home-project-row .home-project-date span { display:none; }
+ .home-project-row .home-project-actions { display:grid; grid-template-columns:repeat(3,1fr); align-items:center; }
+ .home-project-row .home-project-actions .entry-button { grid-column:1/-1; }
+ .home-project-row .home-project-actions button { font-size:14px; padding:5px; justify-content:center; }
+}
 </style>

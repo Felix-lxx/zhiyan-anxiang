@@ -147,7 +147,7 @@ KNOWLEDGE_EMBEDDING_KEY=<local-secret>
 
 候选预演只描述注明时域内的模型结果，预估分不等于最终成绩。新压制方案的批次结果来自正式仿真，包含该时域内的队列、护送接近和车辆等待；真实命令受理延迟、未来人工选择和核验仍不预填。旧候选标注为时序估算，与新预演区分。经验检索比较场景、人数、模型和条件差异；单次训练档案不直接当作策略收益证据。
 
-实现边界见 [系统架构](../architecture/README.md)，配置见 [助手接入](assistant.md)，持久化及经验审核见 [训练记录](training-records.md)。最新实跑与验证缺口见 [验收记录](../reports/current-release.md)。
+实现边界见 [系统架构](../architecture/README.md)，配置见 [助手接入](assistant.md)，持久化及经验审核见 [训练记录](training-records.md)。
 
 ## 同一入口复现检索比较
 

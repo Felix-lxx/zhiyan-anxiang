@@ -9,6 +9,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Community } from '../domain/models'
 import AppIcon from './AppIcon.vue'
 import TaskWorkflow from './TaskWorkflow.vue'
+import FieldTimer from './FieldTimer.vue'
+import { useReveal } from '../composables/workspaceMotion'
 import CommunityPlan from './CommunityPlan.vue'
 import type { DrillIndex, Simulation } from '../domain/drill'
 import '../atlas-participant.css'
@@ -58,6 +60,18 @@ async function retryReceipt(entry:ReceiptDraft){
 function discardReceipt(id:string){outbox().remove(id);restoreReceipts()}
 type ParticipantView = 'task' | 'feedback' | 'rollcall' | 'result'
 const participantView = ref<ParticipantView>('task')
+const views = [
+  {id:'task',label:'责任任务',short:'任务',icon:'tasks'},
+  {id:'feedback',label:'现场回执',short:'回执',icon:'pulse'},
+  {id:'rollcall',label:'集合清点',short:'清点',icon:'users'},
+  {id:'result',label:'本场结果',short:'结果',icon:'award'},
+] as const
+const indexOfView=(id:ParticipantView)=>views.findIndex(t=>t.id===id)
+const activeView=computed(()=>indexOfView(participantView.value))
+useReveal(activeView, [
+  '.participant-hero h1',
+  '#participant-tasks,#participant-feedback,#participant-result,.atlas-participant .community-operations',
+], (next,previous)=>next>previous?'right':'left')
 function showParticipantView(view: ParticipantView) {
   participantView.value = view
   window.scrollTo({ top: 0, behavior: 'instant' })
@@ -92,7 +106,7 @@ function applyCurrent(value: Drill) { if (!disposed && value.id === current.valu
 let disposed = false
 const roles = ['应急指挥人员', '物业/网格员', '居民代表']
 if (!roles.includes(role.value)) role.value = '物业/网格员'
-const clock = computed(() => { const value = current.value?.elapsed_seconds ?? 0; return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}` })
+const alarm=computed(()=>current.value?.status==='running'&&current.value.simulation.fire.intensity>35)
 const statusLabel = computed(() => ({ running: '现场演练进行中', ended: '演练已结束 · 当前仅查看复盘', paused: '演练已暂停 · 等待导演继续', ready: '演练准备中 · 等待导演开始' }[current.value?.status ?? ''] ?? '正在连接演练'))
 const latestAlert = computed(() => current.value?.events.find((item) => item.event_type.startsWith('inject.'))?.message ?? '当前无新增险情')
 const headers = (): HeadersInit => props.accessToken ? ({ Authorization: `Bearer ${props.accessToken}` }) : ({})
@@ -202,7 +216,17 @@ onBeforeUnmount(() => { disposed = true; stopLive?.(); if (heartbeatTimer !== nu
     <header class="participant-header"><button type="button" @click="emit('back')"><AppIcon name="back" />退出参演</button><div><strong>{{ current?.name ?? '智演安巷' }}</strong></div><i :data-live="connected && (!member || presence === 'online')">{{ !connected ? '现场断线' : member && presence !== 'online' ? '身份同步中' : '实时在线' }}</i></header>
     <section v-if="!current" class="participant-empty"><h1>{{error?'参演场次暂不可用':'正在加入演练'}}</h1><p :role="error?'alert':undefined">{{ error || '正在读取现场与责任任务…' }}</p><button type="button" @click="load">重新连接</button></section>
     <template v-else>
-      <section id="participant-scene" class="participant-hero" :data-alarm="current.status === 'running' && current.simulation.fire.intensity > 35"><div><span>{{ statusLabel }}</span><h1>{{ current.status === 'ended' ? '本轮演练已结束' : member ? '做好当前这一项处置' : '登记身份，接收责任任务' }}</h1><details v-if="member && current.status !== 'ended'" class="participant-alert"><summary>现场消息</summary><p>{{ latestAlert }}</p></details><p v-else>{{ current.status === 'ended' ? '下方保留你的任务结果，未完成项不再接受提交。' : latestAlert }}</p></div><strong>{{ clock }}</strong></section>
+      <section id="participant-scene" class="participant-hero" :data-alarm="alarm">
+        <div>
+          <span>{{ statusLabel }}</span>
+          <h1>{{ current.status==='ended' ? '本轮演练已结束' : member ? views[activeView].label : '登记身份，接收责任任务' }}</h1>
+          <details v-if="member && current.status!=='ended'" class="participant-alert">
+            <summary>现场消息</summary><p>{{ latestAlert }}</p>
+          </details>
+          <p v-else>{{current.status==='ended'?'下方保留你的任务结果，未完成项不再接受提交。':latestAlert}}</p>
+        </div>
+        <FieldTimer :seconds="current.elapsed_seconds" :alarm="alarm" :running="connected && current.status==='running'"/>
+      </section>
       <section id="participant-role" class="participant-role" :data-joined="Boolean(member)"><h2>我的参演身份</h2><p v-if="member">{{ member.name }} · {{ member.role }}</p><div v-else><button v-for="item in roles" :key="item" type="button" :aria-pressed="role === item" :data-active="role === item" @click="selectRole(item)">{{ item }}</button></div>
         <form v-if="(current.engine_version ?? 1) >= 2 && !member && current.status !== 'ended'" class="participant-join" @submit.prevent="join"><label for="participant-name">演练姓名或代号<input id="participant-name" v-model="displayName" minlength="2" maxlength="40" required autocomplete="nickname" placeholder="例如：物业一组" /></label><button type="submit" :disabled="busy || !invite || displayName.trim().length < 2">登记并接收任务</button><p>登记后身份绑定本场次，不随按钮切换。无需填写真实敏感身份信息。</p></form>
       </section>
@@ -214,7 +238,11 @@ onBeforeUnmount(() => { disposed = true; stopLive?.(); if (heartbeatTimer !== nu
         <ul><li v-for="entry in pendingReceipts" :key="entry.id"><span>{{entry.kind==='task'?'责任任务':'现场反馈'}} · {{String(entry.body.evidence??entry.body.message??entry.body.action)}}</span><div><button type="button" :disabled="busy||!canAct" @click="retryReceipt(entry)">核对后重试</button><button type="button" :disabled="busy" @click="discardReceipt(entry.id)">丢弃本机记录</button></div></li></ul>
       </section>
       <button v-if="nextAction && participantView !== nextAction.view" type="button" class="atlas-next-action" @click="showParticipantView(nextAction.view)"><span><small>{{nextAction.label}}</small><strong>{{nextAction.title}}</strong></span><AppIcon name="arrowRight" /></button>
-      <nav v-if="member || current.status === 'ended'" class="participant-view-nav" aria-label="参演工作区"><button v-for="tab in ([{id:'task',label:'责任任务'},{id:'feedback',label:'现场回执'},{id:'rollcall',label:'集合清点'},{id:'result',label:'结果'}] as const)" :key="tab.id" type="button" :aria-pressed="participantView === tab.id" @click="showParticipantView(tab.id)">{{tab.label}}<b v-if="tab.id==='rollcall' && arrivedUncounted.length">{{arrivedUncounted.length}}</b></button></nav>
+      <nav v-if="member || current.status === 'ended'" class="participant-view-nav" aria-label="参演工作区">
+        <button v-for="tab in views" :key="tab.id" type="button" :aria-pressed="participantView === tab.id" @click="showParticipantView(tab.id)">
+          {{tab.label}}<b v-if="tab.id==='rollcall' && arrivedUncounted.length">{{arrivedUncounted.length}}</b>
+        </button>
+      </nav>
       <section v-show="participantView === 'task'" id="participant-tasks" class="participant-tasks"><header><h2>{{ current.status === 'ended' ? '本场责任任务结果' : '我的当前任务' }}</h2><span>{{ myTasks.filter(t => t.status === 'completed').length }}/{{ myTasks.length }} 已完成</span></header>
         <label v-if="myTasks.length>1" class="atlas-task-select">切换责任任务<select v-model="selectedTaskId"><option value="">优先处理未完成任务</option><option v-for="task in myTasks" :key="task.id" :value="task.id">{{task.title}} · {{task.status==='completed'?'已完成':'待处理'}}</option></select></label>
         <template v-if="activeTask"><div class="atlas-task-title"><h2>{{activeTask.title}}</h2><span v-if="activeTask.overdue">已超时 · 可补救</span><p>{{activeTask.target}}</p></div><TaskWorkflow :key="activeTask.id" :draft-scope="member ? current.id+member.participant_id : undefined" :task="activeTask" :running="canAct" :readonly="(current.engine_version ?? 1) >= 2 && !member" :busy="busy" @action="(actionName, evidence) => completeTask(activeTask!.id, actionName, evidence)" /><details v-if="planSimulation" class="atlas-task-map-disclosure" :open="taskMapOpen" @toggle="taskMapOpen=($event.currentTarget as HTMLDetailsElement).open"><summary><span>任务位置</span><small>{{taskMapOpen?'收起地图':'展开地图'}}</small></summary><div class="atlas-task-map"><CommunityPlan :simulation="planSimulation" :target="activeTask.target_position??undefined"/><span>实时场景平面 · 目标位置，不是手机定位</span></div></details><ol class="atlas-task-steps" aria-label="处置流程"><li v-for="(step,index) in taskSteps" :key="step" :data-active="taskStep===index" :data-done="taskStep>index"><b>{{index+1}}</b><span>{{step}}</span></li></ol>
@@ -227,7 +255,11 @@ onBeforeUnmount(() => { disposed = true; stopLive?.(); if (heartbeatTimer !== nu
         <form v-if="role !== '应急指挥人员'" id="participant-rollcall" class="resident-rollcall" @submit.prevent="action('resident_counted', '已在集合点核验所选居民身份')"><label for="rollcall">选择本次已核验居民（可多选）<select id="rollcall" v-model="countedResidents" multiple size="4"><option v-for="person in current.simulation.residents" :disabled="(current.engine_version ?? 1) >= 3 && (person.status !== 'evacuated' || person.counted)" :key="person.id" :value="person.id">{{ person.label }} · {{ person.status === 'evacuated' ? person.counted ? '已核验' : '已到集合点' : person.status === 'missing' ? '失联待核验' : '尚未到达' }}</option></select></label><button type="submit" :disabled="!canAct || !countedResidents.length">提交 {{ countedResidents.length }} 人核验结果</button><p>只能核验已经到达集合点的居民。未到人员需由导演指派搜索员，实际会合后继续撤离；清点不会解除失联。</p></form>
       </section>
       <section v-show="participantView === 'result'" id="participant-result" class="participant-situation" aria-label="本场结果"><div><span>已疏散</span><strong>{{ current.simulation.summary.evacuated }}/{{ current.simulation.summary.total }}</strong></div><div><span>失联</span><strong>{{ current.simulation.summary.missing }}</strong></div></section>
-      <nav class="participant-bottom-nav" aria-label="参演端快捷导航"><button type="button" :aria-pressed="participantView==='task'" @click="showParticipantView('task')"><AppIcon name="tasks" />任务</button><button type="button" :aria-pressed="participantView==='feedback'" @click="showParticipantView('feedback')"><AppIcon name="pulse" />回执</button><button type="button" :aria-pressed="participantView==='rollcall'" @click="showParticipantView('rollcall')"><AppIcon name="users" />清点</button><button type="button" :aria-pressed="participantView==='result'" @click="showParticipantView('result')"><AppIcon name="award" />结果</button></nav>
+      <nav class="participant-bottom-nav" aria-label="参演端快捷导航" :style="{'--section':activeView}">
+        <button v-for="tab in views" :key="tab.id" type="button" :aria-pressed="participantView===tab.id" @click="showParticipantView(tab.id)">
+          <AppIcon :name="tab.icon"/>{{tab.short}}
+        </button>
+      </nav>
     </template>
   </main>
 </template>

@@ -30,7 +30,7 @@ try {
   await page.getByRole('button',{name:/下一节/}).click()
   assert.equal(await article.evaluate(el => el.contains(document.activeElement)),true)
   assert.equal(await page.locator('.guide-action').getAttribute('href'),'/tour')
-  for (const text of ['左上角「操作说明」','右下角','返回工作台','Esc']) {
+  for (const text of ['右下角「操作说明」','右上角切换','左上角「返回工作台」','Esc']) {
     assert.ok((await article.innerText()).includes(text),text)
   }
   await page.getByRole('button',{name:'上一节'}).click()

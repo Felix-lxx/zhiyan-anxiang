@@ -6,6 +6,8 @@
   "scripts": {
     "test": "node --test tests/speech-stream.test.mjs tests/api-client.test.mjs tests/three-models.test.mjs tests/live-state.test.mjs tests/commands.test.mjs tests/agent-state.test.mjs tests/kitchen-assets.test.mjs tests/map-marker-layout.test.mjs tests/community-site.test.mjs tests/training-status.test.mjs tests/road-sketch.test.mjs",
     "test:e2e:guide": "node tests/usage-guide.e2e.mjs",
+    "test:e2e:canvas": "node tests/workspace-canvas.e2e.mjs",
+    "test:e2e:placement": "node tests/custom-map.e2e.mjs",
     "test:e2e:workshop": "node tests/map-workshop.e2e.mjs",
     "test:e2e:tour": "node tests/immersive-tour.e2e.mjs",
     "test:e2e:entry": "node tests/entry-progress.e2e.mjs",

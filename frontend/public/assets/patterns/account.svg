@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    svg { color:#194c3f; opacity:.13 }
+    @media (prefers-color-scheme:dark) { svg { color:#bae1ce; opacity:.64 } }
+  </style>
+  <defs>
+    <linearGradient id="fade" x1=".22" y1=".08" x2=".8" y2=".82">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".5" stop-color="white" stop-opacity=".38"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="ink"><rect width="760" height="440" fill="url(#fade)" stroke="none"/></mask>
+  </defs>
+  <g mask="url(#ink)">
+    <g transform="translate(475 305) rotate(-12)">
+      <path d="M-198 0h-130v-41h-101m281-77v-69h-150m469 90v-28l89-89h107M-56 132v47h-214v52M198 60h105l77 77" stroke-dasharray="5 6"/>
+      <path d="M-27-119v-45h54v45m-47-45-128-207m151 207 145-207m-146 207L-125-371m149 207 149-207"/>
+      <rect x="-193" y="-118" width="386" height="242" rx="17" stroke-width="2.4"/>
+      <rect x="-182" y="-108" width="364" height="222" rx="10"/>
+      <path d="M-29-95h58a5 5 0 1 1 0 10h-58a5 5 0 1 1 0-10ZM-182 77h304"/>
+      <rect x="-153" y="-67" width="108" height="120" rx="5"/>
+      <circle cx="-99" cy="-23" r="25"/>
+      <path d="M-137 40c0-45 76-45 76 0zm123-77h104M-14-25h142M-14 4h83M-14 20h111M-14 36h107"/>
+      <g stroke-width="4" stroke-dasharray="1 7 4 5 1 8 5 5" stroke-linecap="butt">
+        <path d="M-152 88h132M-152 92h132M-152 96h132M-152 100h132"/>
+      </g>
+      <path d="M110-42a14 14 0 0 0 0-19m8 26a24 24 0 0 0 0-33m8 40a36 36 0 0 0 0-47"/>
+    </g>
+    <g transform="translate(641 308)">
+      <path d="M0-86q48 31 91 33v51q0 75-91 115Q-91 73-91-2v-51Q-48-55 0-86Z" fill="#f5f2ec" stroke-width="2.5"/>
+      <path d="M0-69q34 23 77 29V0Q77 62 0 97-77 62-77 0v-40q43-6 77-29Z"/>
+      <path d="m-40 10 26 26 52-51" stroke-width="6"/>
+    </g>
+  </g>
+</svg>

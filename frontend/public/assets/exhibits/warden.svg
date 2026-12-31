@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none">
+  <defs>
+    <linearGradient id="jade" x1="17" y1="9" x2="71" y2="89" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#387562"/><stop offset=".62" stop-color="#174637"/><stop offset="1" stop-color="#0d312e"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="13" y1="15" x2="79" y2="80" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff3cb"/><stop offset=".5" stop-color="#ddb779"/><stop offset="1" stop-color="#e8d4a7"/>
+    </linearGradient>
+    <linearGradient id="helmet" x1="36" y1="23" x2="58" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fffce6"/><stop offset="1" stop-color="#dfc287"/>
+    </linearGradient>
+  </defs>
+  <circle cx="48" cy="48" r="47" fill="url(#jade)" stroke="#103d36" stroke-width="2"/>
+  <circle cx="48" cy="48" r="41.6" stroke="url(#brass)" stroke-width="1.6"/>
+  <path d="M15 36a35 35 0 0 1 16-18M65 18a35 35 0 0 1 16 18" stroke="#92b7a4" stroke-width="1.5"/>
+  <path fill="#0c2f2a" d="M25 52h46l-4 21-19 10-19-10z"/>
+  <path fill="url(#helmet)" d="M25 45c0-12 7-21 16-24l2 13h2L44 18h8l-1 16h2l2-13c10 3 16 12 16 24l6 3a2 2 0 0 1-1 4H20a2 2 0 0 1-1-4z"/>
+  <path d="M29 43q19-6 38 0" stroke="#225343" stroke-width="4"/>
+  <path d="m48 10 4 3-4 3-4-3z" fill="#fff2d0"/>
+  <path d="M48 29l8 3v7c0 5-5 8-8 10-3-2-8-5-8-10v-7z" fill="#245045" stroke="#ffecba" stroke-width="2.3"/>
+  <path d="M48 33c0 4-4 5-4 8a4 4 0 0 0 8 0q0-4-4-8Z" fill="#f3bb67"/>
+  <path d="M31 56h34v4q0 11-17 17-17-6-17-17Z" fill="#b3d4c4"/>
+  <path d="m34 59 24 1-12 11q-10-4-12-12Z" fill="#f7efd5"/>
+  <path d="M35 54 29 71l-10-8 5-4m37-5 6 17 10-8-5-4M36 76l12 5 12-5" stroke="url(#brass)" stroke-width="3.5" stroke-linejoin="round"/>
+</svg>

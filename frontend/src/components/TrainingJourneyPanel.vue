@@ -54,12 +54,15 @@ function go(kind:TrainingAction['kind'], label:string, target?:string) {
 <template>
   <div class="training-journey">
     <ol class="training-journey__stages" aria-label="本次训练流程">
-      <li v-for="(phase,i) in phases" :key="phase.id" :data-past="i < phaseIndex && !isEnded"
-          :aria-current="journey.phase===phase.id?'step':undefined">{{ phase.label }}</li>
+      <li v-for="(phase,i) in phases" :key="phase.id" :data-past="i < phaseIndex"
+          :aria-current="journey.phase===phase.id?'step':undefined">
+        <span aria-hidden="true"><AppIcon v-if="i < phaseIndex" name="check" :size="13" :stroke-width="2.4"/><template v-else>{{i+1}}</template></span>
+        {{ phase.label }}
+      </li>
     </ol>
     <section class="training-journey__current" aria-label="当前任务">
-      <h3>{{ isReady ? journey.briefing.case_title : journey.title }}
-        <button class="training-journey__ask" aria-label="询问当前任务与依据" title="询问依据" type="button" :disabled="busy" @click="emit('ask')"><AppIcon name="brain" :size="18"/>询问依据</button>
+      <h3><span>{{ isReady ? journey.briefing.case_title : journey.title }}</span>
+        <button class="training-journey__ask" aria-label="询问当前任务与依据" title="询问依据" type="button" :disabled="busy" @click="emit('ask')"><AppIcon name="book" :size="16"/>询问依据</button>
       </h3>
       <p v-if="isReady || journey.summary">{{ isReady ? journey.briefing.objective : journey.summary }}</p>
       <p v-if="isReady && drill.retraining" class="patrol-tip">上轮 {{ drill.retraining.score }} 分<template v-if="drill.retraining.focus"> · 重点复练 {{ drill.retraining.focus.name }} {{ drill.retraining.focus.score }}/{{ drill.retraining.focus.max_score }}</template></p>
@@ -79,9 +82,9 @@ function go(kind:TrainingAction['kind'], label:string, target?:string) {
         <li v-for="(action,i) in suggestions" :key="action.id">
           <button type="button" :disabled="busy || (journey.paused && action.kind==='acknowledge')"
             :data-urgent="action.severity==='urgent'" :data-primary="i===0" @click="emit('action',action)">
-            <AppIcon :name="icons[action.kind]??'tasks'" :size="20"/>
+            <i class="journey-action-symbol"><AppIcon :name="icons[action.kind]??'tasks'" :size="19"/></i>
             <span><strong>{{ action.label }}</strong><small v-if="showDetail(action,i) && action.detail">{{journey.paused && action.kind==='acknowledge'?'继续训练后可确认':action.detail}}</small></span>
-            <AppIcon name="arrowRight" :size="18"/>
+            <AppIcon :name="i===0?'arrowRight':'chevron'" :size="17"/>
           </button>
         </li>
       </ol>
@@ -95,8 +98,8 @@ function go(kind:TrainingAction['kind'], label:string, target?:string) {
     <section v-if="waiting.length" class="training-journey__waiting" aria-label="正在等待">
       <h3>执行进度 <small v-if="journey.paused">已暂停</small></h3>
       <button v-for="row in waiting" :key="row.id" :disabled="busy" :data-urgent="row.severity==='urgent'" @click="emit('action',row)">
-        <AppIcon :name="icons[row.kind]??'clock'" :size="18"/>
-        <span><strong>{{row.label}}</strong><small>{{row.detail}}</small></span><AppIcon name="arrowRight" :size="16"/>
+        <i class="journey-waiting-dot" aria-hidden="true"/>
+        <span><strong>{{row.label}}</strong><small>{{row.detail}}</small></span><AppIcon name="chevron" :size="16"/>
       </button>
     </section>
     <details class="training-journey__brief" :open="briefOpen" @toggle="briefOpen=($event.target as HTMLDetailsElement).open">
@@ -138,46 +141,83 @@ function go(kind:TrainingAction['kind'], label:string, target?:string) {
 </template>
 
 <style scoped>
-.training-journey{display:flex;flex-direction:column;min-height:100%;min-width:0;color:var(--text-primary);font-size:16px;line-height:1.6;overflow-wrap:anywhere}
-.training-journey :is(p,h3,h4,ul,ol,dl,dd){margin:0}
-.training-journey :is(ul,ol){padding:0;list-style:none}
-.training-journey h3{font-size:18px;line-height:1.45;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:10px}
-.training-journey h4{font-size:16px;margin:20px 0 6px}
-.training-journey button{display:flex;gap:9px;align-items:center;min-height:44px;max-width:100%;font:inherit;line-height:1.45;color:inherit;border:0;border-radius:6px;padding:7px 0;text-align:left;cursor:pointer;background:none;overflow-wrap:anywhere}
-.training-journey button>span{min-width:0;flex:1}
-.training-journey svg{flex:none}
-.training-journey button:hover{color:#adf1d6}
-.training-journey button:disabled{opacity:.68;cursor:default}
-.training-journey :is(small,dt,.training-journey__meta){display:block;color:var(--text-secondary);font-size:14px;font-weight:400}
-.training-journey :is(button,summary):focus-visible{outline:2px solid #a3e6cd;outline-offset:-2px}
-.training-journey .training-journey__stages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-bottom:18px}
-.training-journey__stages li{padding:8px 0;border-bottom:2px solid #305148;font-size:14px;color:#acc7bd;text-align:center}
-.training-journey__stages [data-past=true]{border-color:#528878}
-.training-journey__stages [aria-current]{color:#bff7dd;font-weight:700;border-color:#93dabf}
-.training-journey__current>p:not(.journey-warning){color:#c8ded6}
-.training-journey .training-journey__actions{display:grid;gap:8px;margin-top:14px}
-.training-journey__actions button{width:100%;border:1px solid #35564c;background:#102f29;padding:11px 12px;gap:12px}
-.training-journey__actions button[data-primary=true]{border-color:#69a994;background:#16483e}
-.training-journey__actions button[data-urgent=true]{border-left:3px solid #f6b555}
-.training-journey button[data-urgent=true]>svg:first-child{color:#ffd191}
-.training-journey__actions button:hover{background:#1a5045}
-.training-journey button small{line-height:1.55;margin-top:3px}
-.training-journey .journey-warning{display:flex;align-items:center;gap:8px;color:#ffd191;margin-top:10px;font-size:14px}
-.training-journey .patrol-tip{padding-left:12px;border-left:2px solid #75baa3;margin:10px 0;font-size:14px}
-.training-journey__pause{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;color:#c9ded6;padding:6px 0 0}
-.training-journey__pause button{flex-shrink:0;padding:8px;color:#b0eed6;background:#154238}
-.training-journey__links{display:flex;gap:0 16px;flex-wrap:wrap;justify-content:space-between;align-items:center;margin:4px 0}
-.training-journey__links button,.training-journey h3 .training-journey__ask{color:#a6e0cd;font-size:14px;font-weight:500;white-space:nowrap}
-.training-journey h3 .training-journey__ask{margin:-7px 0;flex:none}
-.training-journey__current {padding-bottom:12px}
-.training-journey .journey-figures{display:grid;grid-template-columns:repeat(3,1fr);margin:14px 0;gap:8px}
-.journey-figures>div{padding-left:10px;border-left:1px solid #436b60}
-.journey-figures>div:first-child{padding-left:0;border-left:0}
-.journey-figures dd{font-size:21px;line-height:1.4;font-weight:600;font-variant-numeric:tabular-nums}
-.training-journey .journey-figures dd small{display:inline;white-space:nowrap;margin-left:3px}
-.training-journey__waiting,.training-journey__brief,.training-journey__completion{border-top:1px solid var(--border-default);padding:14px 0 12px}
-.training-journey__waiting button,.training-journey__responsibilities button{width:100%;padding:9px 2px;justify-content:space-between}
-.training-journey__waiting button+button,.training-journey__responsibilities li+li{border-top:1px solid var(--border-default);border-radius:0}
+.training-journey {
+  display:flex; flex-direction:column; min-height:100%; min-width:0; color:var(--field-text);
+  font-size:var(--ui-body-size); line-height:1.55; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+}
+.training-journey :is(p,h3,h4,ul,ol,dl,dd) { margin:0; }
+.training-journey :is(ul,ol) { padding:0; list-style:none; }
+.training-journey h3 { font-size:18px; line-height:1.45; margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.training-journey h3>span,.training-journey strong { text-wrap:pretty; }
+.training-journey h4 { font-size:16px; margin:20px 0 6px; }
+.training-journey button {
+  display:flex; gap:9px; align-items:center; min-height:44px; max-width:100%; font:inherit; line-height:1.45; color:inherit;
+  border:0; border-radius:6px; padding:7px 0; text-align:left; cursor:pointer; background:none; overflow-wrap:anywhere;
+}
+.training-journey button>span { min-width:0; flex:1; }
+.training-journey svg { flex:none; }
+.training-journey button:hover { color:var(--field-accent); }
+.training-journey button:disabled { opacity:.7; cursor:default; }
+.training-journey :is(small,dt,.training-journey__meta) { display:block; color:var(--field-muted); font-size:var(--ui-meta-size); font-weight:400; }
+.training-journey :is(button,summary):focus-visible { outline:2px solid var(--field-accent); outline-offset:-2px; }
+.training-journey .training-journey__stages {
+  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); margin:18px -5px 20px;
+}
+.training-journey__stages li {
+  position:relative; display:grid; justify-items:center; gap:5px; color:var(--field-muted); font-size:var(--ui-meta-size);
+}
+.training-journey__stages li span {
+  display:grid; place-items:center; width:23px; height:23px; border-radius:50%;
+  border:1px solid #55786b; font-size:13px; line-height:1; font-weight:600;
+}
+.training-journey__stages li:not(:last-child)::after {
+  content:""; position:absolute; top:11px; left:calc(50% + 15px); width:calc(100% - 30px); height:1px; background:#416558;
+}
+.training-journey__stages [data-past=true] span { color:var(--field-accent); border-color:#77ab92; }
+.training-journey__stages li[data-past=true]::after { background:#77ab92; }
+.training-journey__stages [aria-current] { color:var(--field-accent); font-weight:650; }
+.training-journey__stages [aria-current] span { border-color:var(--field-accent); background:var(--field-accent); color:#133b2d; }
+.training-journey__current>p:not(.journey-warning) { font-size:var(--ui-meta-size); color:#c1d6cb; text-wrap:pretty; }
+.training-journey .training-journey__actions { margin-top:12px; }
+.training-journey__actions button { width:100%; padding:12px 5px; gap:10px; align-items:flex-start; }
+.training-journey__actions button>span { padding-top:3px; }
+.training-journey__actions strong,.training-journey__waiting strong { font-weight:600; }
+.training-journey__actions li+li+li { border-top:1px solid var(--field-line); }
+.training-journey__actions button[data-primary=true] {
+  border:1px solid #507c69; border-radius:9px; background:var(--field-selected); padding:12px 10px;
+}
+.training-journey__actions button[data-primary=true] small { color:#cbe2d6; }
+.journey-action-symbol {
+  display:grid; place-items:center; flex:none; width:31px; height:31px; color:var(--field-accent);
+  background:#a7e3c615; border-radius:8px;
+}
+.training-journey button[data-urgent=true] .journey-action-symbol { color:var(--field-amber); background:#efba741c; }
+.training-journey__actions button>svg,.training-journey__waiting button>svg { align-self:center; color:var(--field-muted); }
+.training-journey__actions button[data-primary=false]>svg,.training-journey__waiting button>svg { transform:rotate(-90deg); }
+.training-journey__actions button:not(:disabled):hover,.training-journey__waiting button:hover { background:var(--field-control); }
+.training-journey__actions button[data-primary=true]:not(:disabled):hover { background:#2d614f; color:#fff; }
+.training-journey button small { line-height:1.55; margin-top:4px; }
+.training-journey .journey-warning { display:flex; align-items:center; gap:8px; color:var(--field-amber); margin-top:10px; font-size:var(--ui-meta-size); }
+.training-journey .patrol-tip { padding-left:12px; border-left:2px solid #75baa3; margin:10px 0; }
+.training-journey__pause { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:var(--ui-meta-size); color:#c9ded6; }
+.training-journey__pause button { flex-shrink:0; padding:8px; color:var(--field-accent); background:var(--field-control); }
+.training-journey__links { display:flex; gap:0 16px; flex-wrap:wrap; justify-content:space-between; align-items:center; margin:2px 0; }
+.training-journey__links button,.training-journey h3 .training-journey__ask { color:var(--field-accent); font-size:var(--ui-meta-size); font-weight:500; white-space:nowrap; gap:6px; }
+.training-journey__links [aria-expanded=true] svg { transform:rotate(180deg); }
+.training-journey h3 .training-journey__ask { margin:-8px 0; flex:none; }
+.training-journey__current { padding-bottom:8px; }
+.training-journey .journey-figures {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:15px 0;
+  padding:12px 0; border-block:1px solid var(--field-line); text-align:center;
+}
+.journey-figures>div+div { border-left:1px solid var(--field-line); }
+.journey-figures dd { font-size:21px; line-height:1.4; font-weight:650; }
+.training-journey .journey-figures dd small { display:inline; white-space:nowrap; margin-left:3px; }
+.training-journey__waiting,.training-journey__brief,.training-journey__completion { border-top:1px solid var(--field-line); padding:14px 0 12px; }
+.training-journey__waiting button,.training-journey__responsibilities button { width:100%; padding:9px 2px; justify-content:space-between; }
+.training-journey__waiting button+button,.training-journey__responsibilities li+li { border-top:1px solid var(--field-line); border-radius:0; }
+.journey-waiting-dot { align-self:flex-start; width:7px; height:7px; border-radius:50%; background:#87b9a3; margin:9px 5px; flex:none; }
+[data-urgent=true] .journey-waiting-dot { background:var(--field-amber); }
 .training-journey__brief summary{min-height:44px;align-content:center;cursor:pointer;font-weight:600}
 .training-journey__facts>div{display:grid;grid-template-columns:80px 1fr;gap:6px;align-items:baseline;border-bottom:1px solid var(--border-default);padding:11px 0}
 .training-journey .training-journey__meta{margin-top:12px}

@@ -36,14 +36,18 @@
   html .atlas-home :is(.atlas-case__visual,.training-home__current) { grid-column:1 / span 7; }
   html .atlas-home :is(.atlas-case__details,.training-home__next) { grid-column:8 / -1; min-width:0; }
   html .atlas-home :is(.home-case-switch>button,.atlas-history__filters>label) { grid-column:span 4; min-width:0; }
-  html .map-editor .map-workbench>.map-stage { grid-column:1 / span var(--workspace-main); grid-row:1; min-width:0; }
-  html .map-editor .map-workbench>.map-inspector { grid-column:calc(var(--workspace-main) + 1)/-1; grid-row:1; min-width:0; }
+  html .map-editor .map-workbench>.workshop-shelf { grid-column:1 / span 3; grid-row:1; min-width:0; }
+  html .map-editor .map-workbench>.map-stage { grid-column:4 / span 6; grid-row:1; min-width:0; }
+  html .map-editor .map-workbench>.map-inspector { grid-column:10/-1; grid-row:1; min-width:0; }
 }
 @media(min-width:1520px) {
   html main.atlas-login>.atlas-login__scene { grid-column:span 8; }
   html main.atlas-login>.atlas-login__auth { grid-column:span 4; }
 }
 @media(min-width:901px) and (max-width:1100px) {
+  html .map-editor .map-workbench>.workshop-shelf { grid-column:1/-1; }
+  html .map-editor .map-workbench>.map-stage { grid-column:1 / span 8; grid-row:2; }
+  html .map-editor .map-workbench>.map-inspector { grid-column:9/-1; grid-row:2; }
   html .atlas-home :is(.atlas-case__visual,.atlas-case__details) { grid-column:1/-1; }
   html .atlas-home .home-case-switch>button { padding:10px; gap:8px; }
 }
@@ -92,8 +96,7 @@
 /* Preparation, observation, command and replay. A narrow screen keeps
    controls at their original touch sizes and moves the side panels below. */
 @media(min-width:1181px) {
-  html main.atlas-preparation>.atlas-preparation__workspace,
-  html .operations-center:not(.assistant-open) .atlas-replay__grid {
+  html main.atlas-preparation>.atlas-preparation__workspace {
     display:grid;
     grid-template-columns:var(--workspace-grid);
     grid-template-rows:minmax(0,1fr);
@@ -105,11 +108,19 @@
     grid-column:span calc(var(--workspace-main) - var(--workspace-nav));
   }
   html main.atlas-preparation .atlas-preparation__inspector { grid-column:span var(--workspace-side); }
-  html .operations-center:not(.assistant-open) .atlas-replay__events { grid-column:span 3; }
-  html .operations-center:not(.assistant-open) .atlas-replay__world { grid-column:span calc(var(--workspace-main) - 3); }
-  html .operations-center:not(.assistant-open) .atlas-replay__evidence { grid-column:span var(--workspace-side); overflow:auto; }
 }
+
 @media(min-width:1101px) {
+  /* Three actual panels, 3:6:3 after the two gutters. These proportions
+     are independent of the width of the live command drawer. */
+  html .operations-center:not(.assistant-open) .atlas-replay__grid {
+    display:grid;
+    grid-template-columns:minmax(0,3fr) minmax(0,6fr) minmax(0,3fr);
+    grid-template-rows:minmax(0,1fr);
+    gap:var(--workspace-gap);
+  }
+  html .operations-center:not(.assistant-open) .atlas-replay__grid > * { min-width:0; }
+  html .operations-center:not(.assistant-open) .atlas-replay__evidence { overflow:auto; }
   html main.operations-center--immersive:has(>.director-stage) {
     display:grid;
     grid-template-columns:var(--workspace-grid);
@@ -121,6 +132,13 @@
   }
   html main.operations-center--immersive .director-stage>.director-drawer { width:var(--assistant-pane-width); }
   html main.operations-center--immersive { --assistant-pane-width:var(--workspace-side-width); --director-topbar:var(--workspace-bar); }
+}
+@media(min-width:1280px) {
+  /* Reserve exactly three of the twelve tracks for the training inspector. */
+  html main.operations-center--immersive:has(.director-drawer>.director-training-body) {
+    --workspace-main:9;
+    --assistant-pane-width:25%;
+  }
 }
 @media(min-width:901px) {
   html main.atlas-participant {

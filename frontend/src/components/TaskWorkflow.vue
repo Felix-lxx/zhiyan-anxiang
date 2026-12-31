@@ -2,6 +2,7 @@
 import type { ExerciseTask, TaskActionKind } from '../domain/task'
 import { computed, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
+import { elapsedClock } from '../domain/displayTime'
 import type { TrainingAction } from '../domain/training'
 import { navigation } from '../domain/trainingStatus'
 import TaskGuidance from './TaskGuidance.vue'
@@ -37,7 +38,11 @@ const visibleBlockers=computed(()=>(props.task.blockers??[]).filter(reason=>!(pr
       <strong>处置还需 {{task.operation.remaining_seconds}} 秒</strong>
       <progress :value="task.operation.elapsed_seconds" :max="Math.max(1,task.operation.duration_seconds)" aria-label="到位后的处置计时" />
     </div>
-    <p v-if="task.action_reported_at!=null" class="task-workflow__hint">第 {{Math.floor(task.action_reported_at)}} 秒报告 · {{task.action_report_evidence}}</p>
+    <div v-if="task.action_reported_at!=null" class="task-workflow__receipt">
+      <AppIcon name="clock" :size="17"/>
+      <time :datetime="'PT'+Math.floor(task.action_reported_at)+'S'">报告时刻 {{elapsedClock(task.action_reported_at)}}</time>
+      <span>{{task.action_report_evidence}}</span>
+    </div>
     <p v-if="task.completed_on_time===false" class="task-workflow__hint">已留证，按时分不补计</p>
     <p v-if="!running && task.status !== 'completed'">{{ readonly ? '只读' : '演练运行中可提交' }}</p>
     <template v-if="!readonly && running && task.kind && task.status !== 'completed'">
@@ -76,6 +81,13 @@ const visibleBlockers=computed(()=>(props.task.blockers??[]).filter(reason=>!(pr
 <style scoped>
 .task-workflow__minimum{display:block;color:var(--text-secondary);font-size:14px;line-height:1.55;margin-block:8px}
 .task-workflow h3 { font-size:18px; line-height:1.5; }
+.task-workflow__receipt {
+  display:grid; grid-template-columns:17px minmax(0,1fr); gap:4px 8px; align-items:center;
+  padding:10px 12px; margin-block:12px; background:color-mix(in srgb,currentColor 6%,transparent);
+  border-radius:8px; font-size:14px; line-height:1.65; overflow-wrap:anywhere;
+}
+.task-workflow__receipt time { font-weight:600; font-variant-numeric:tabular-nums; color:var(--field-accent,#185749); }
+.task-workflow .task-workflow__receipt span { grid-column:2; color:var(--field-text,var(--text-primary)); }
 .task-workflow>header>span { font-size:14px; }
 .task-workflow__operation { display:grid; gap:8px; margin-block:16px; min-width:0; }
 .task-workflow__operation strong { font-size:16px; overflow-wrap:anywhere; }

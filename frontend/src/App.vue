@@ -5,12 +5,11 @@ import AtlasLogin from './components/AtlasLogin.vue'
 import EntryProgress, { entryTimeoutMs, type EntryPhase } from './components/EntryProgress.vue'
 import './entry.css'
 import { ApiError, createApiClient, setTokenRefreshHandler, setUnauthorizedHandler } from './api/client'
-import type { Community, HealthResponse, LoginResponse } from './domain/models'
+import type { Community, LoginResponse } from './domain/models'
 import type { AccountProfile } from './domain/account'
 import { applyAccountProfile } from './api/account'
 import './styles/readability.css'
 
-type HealthState = 'checking' | 'healthy' | 'degraded' | 'unreachable'
 type AppView = 'login' | 'projects' | 'map' | 'scenes' | 'operations' | 'participant'
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? `${location.protocol}//${location.hostname}:8000/api/v1`
@@ -20,8 +19,7 @@ const username = ref('admin')
 const password = ref('')
 const isSubmitting = ref(false)
 const loginError = ref('')
-const healthState = ref<HealthState>('checking')
-const healthDetail = ref('正在连接服务…')
+
 // Reload restores the HttpOnly session. Never persist an access token in Web Storage.
 localStorage.removeItem('zhiyan_access_token')
 const accessToken = ref<string | null>(null)
@@ -70,33 +68,6 @@ setUnauthorizedHandler(() => {
   if (!route.meta.public) void router.replace({ name: 'login', query: { redirect } })
 })
 
-const statusLabel = computed(() => {
-  const labels: Record<HealthState, string> = {
-    checking: '正在检查服务',
-    healthy: '服务已就绪',
-    degraded: '服务降级运行',
-    unreachable: '服务暂不可达',
-  }
-  return labels[healthState.value]
-})
-
-async function checkHealth(): Promise<void> {
-  healthState.value = 'checking'
-  healthDetail.value = '正在连接服务…'
-
-  try {
-    const payload = await api.get<HealthResponse>('/health', { auth: false, signal: entryTimeout() })
-    healthState.value = payload.status
-    healthDetail.value =
-      payload.database.status === 'healthy'
-        ? '应用与数据库连接正常'
-        : '应用可用，数据库尚未连接；可先检查本地容器'
-  } catch {
-    healthState.value = 'unreachable'
-    healthDetail.value = '未连接到后端，请先启动 FastAPI 服务'
-  }
-}
-
 async function submitLogin(): Promise<void> {
   if (isSubmitting.value) return
   loginError.value = ''
@@ -126,11 +97,27 @@ async function joinByCode(code: string): Promise<void> {
   entryPhase.value = 'invite'
   loginError.value = ''; isSubmitting.value = true
   try {
-    code = code.trim().replace(/[-\s]/g, '').toUpperCase()
+    // Only take the code from a pasted invitation. The local API resolves its
+    // drill and the browser stays on this deployment, even for a LAN link.
+    code = code.trim()
+    if (/^(?:https?:\/\/|\/?#?\/participant\/)/i.test(code)) {
+      try {
+        const invitation = new URL(code, location.origin)
+        const target = invitation.hash.startsWith('#/participant/') ? new URL(invitation.hash.slice(1), location.origin) : invitation
+        if (/^\/participant\/[^/]+\/?$/.test(target.pathname)) code = target.searchParams.get('code') ?? ''
+      } catch {
+        throw new Error('参演链接不完整，请重新复制链接或直接粘贴 32 位加入码。')
+      }
+    }
+    code = code.replace(/[-\s]/g, '').toUpperCase()
     if (!/^[a-f0-9]{32}$/i.test(code)) throw new Error('请粘贴导演提供的完整 32 位演练加入码。')
     const invite = await api.get<{ drill_id: string; code: string }>(`/participant/resolve?code=${encodeURIComponent(code)}`, { auth: false, signal: entryTimeout() })
     await router.push({ name: 'participant-invite', params: { drillId: invite.drill_id }, query: { code: invite.code } })
-  } catch (cause) { loginError.value = isTimeout(cause) ? '验证加入码超时，请重试。' : cause instanceof Error ? cause.message : '加入失败，请重试。' }
+  } catch (cause) {
+    loginError.value = isTimeout(cause) ? '验证加入码超时，请重试。'
+      : cause instanceof TypeError ? '暂时无法连接服务，请稍后重试。'
+      : cause instanceof Error ? cause.message : '加入失败，请重试。'
+  }
   finally { isSubmitting.value = false }
 }
 
@@ -232,12 +219,17 @@ watch(() => [route.fullPath, accessToken.value, sessionReady.value] as const, as
   await syncRouteCommunity()
 }, { immediate: true })
 
-onMounted(() => {
-  if (route.name === 'tour') return
-  void checkHealth()
+function initializeWorkspace() {
   const invite = location.hash.match(/^#\/participant\/([^?]+)\?code=([^&]+)/)
   if (invite) void router.replace({ name: 'participant-invite', params: { drillId: decodeURIComponent(invite[1]) }, query: { code: decodeURIComponent(invite[2]) } })
   else void restoreSession()
+}
+
+onMounted(() => {
+  // A direct visit to the public tour defers sign-in until the visitor leaves.
+  // Scene changes only update the hash and should not restore a session.
+  if (route.name === 'tour') watch(() => route.name, initializeWorkspace, { once: true })
+  else initializeWorkspace()
 })
 </script>
 
@@ -254,7 +246,9 @@ onMounted(() => {
     <component :is="Component" :key="activeView === 'participant' ? route.fullPath : String(route.name) + String(route.params.communityId ?? route.params.drillId ?? '')" :api-base-url="apiBaseUrl" :access-token="accessToken" :community="selectedCommunity" :username="activeUsername" :role="activeRole" v-bind="activeView === 'participant' ? {drillId:participantTargetId || undefined,sceneId:participantSceneId,inviteCode:participantInviteCode || undefined} : {}" @logout="logout" @open-map="openMap" @open-operations="openOperations" @open-drill="openDrill" @open-scenes="openScenes" @participant="openParticipant" @back="routeBack" />
   </RouterView>
 
-  <AtlasLogin v-else v-model:username="username" v-model:password="password" :busy="isSubmitting || !sessionReady" :phase="entryPhase" :error="loginError" :status="statusLabel" :detail="healthDetail" :healthy="healthState === 'healthy'" :checking="healthState === 'checking'" :unavailable="healthState === 'unreachable'" @login="submitLogin" @join="joinByCode" @check="checkHealth" />
+  <AtlasLogin v-else v-model:username="username" v-model:password="password"
+    :busy="isSubmitting || !sessionReady" :phase="entryPhase" :error="loginError"
+    @login="submitLogin" @join="joinByCode" @clear-error="loginError=''" />
 </template>
 
 <style scoped>

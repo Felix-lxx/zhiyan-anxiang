@@ -87,3 +87,45 @@
 @media(max-width:800px) {
  .atlas-preparation__return-preview { display:inline-flex; align-items:center; gap:8px; min-height:44px; margin-bottom:16px; padding:10px 12px; font:inherit; font-size:16px; border:1px solid #9bb5a9; border-radius:6px; color:#174d40; background:#f7f9f4; }
 }
+
+/* A compact hand-drawn chapter plate distinguishes the five inspectors. */
+.atlas-preparation[data-step="0"] { --chapter-x:0%; }
+.atlas-preparation[data-step="1"] { --chapter-x:25%; }
+.atlas-preparation[data-step="2"] { --chapter-x:50%; }
+.atlas-preparation[data-step="3"] { --chapter-x:75%; }
+.atlas-preparation[data-step="4"] { --chapter-x:100%; }
+html .atlas-preparation .atlas-preparation__workspace .atlas-preparation__inspector {
+  padding:clamp(14px,1.3vw,26px); background-color:#fffdf8f2; border:1px solid #c8d6cd;
+  border-radius:12px; scrollbar-color:#afc3b9 transparent;
+}
+.atlas-preparation .atlas-preparation__inspector > h2, .atlas-preparation .atlas-preparation__inspector :is(.atlas-properties>h2,.publish-intro>h2) {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; margin:0;
+  font:700 clamp(21px,1.72vw,30px)/1.32 var(--atlas-display);
+}
+.atlas-preparation .atlas-preparation__inspector > h2::after, .atlas-preparation .atlas-preparation__inspector :is(.atlas-properties>h2,.publish-intro>h2)::after {
+  content:""; width:clamp(74px,7.2vw,128px); aspect-ratio:120/68; flex:none;
+  background:url('/assets/exhibits/preparation.svg') var(--chapter-x) 50% / 500% auto no-repeat;
+}
+.atlas-preparation .atlas-property-group { margin-top:16px; padding-top:16px; border-color:#d8e1d7; }
+.atlas-preparation .atlas-properties :is(input:not([type=range]):not([type=checkbox]),select,textarea) {
+  border-radius:7px; border-color:#bdcec5; background-color:#fffdfa;
+}
+.atlas-preparation .atlas-properties :is(input,select,textarea):focus { outline-offset:2px; }
+.atlas-preparation .atlas-preparation__canvas { border-radius:12px; box-shadow:0 5px 15px #0a332217; }
+.atlas-preparation .atlas-preparation__canvas .atlas-preparation__preview-time {
+  border-top:1px solid #426358; background:#102b25; font-variant-numeric:tabular-nums;
+}
+.atlas-preparation__preview-time input[type=range] {
+  accent-color:#94e1bc; min-height:30px; background:transparent;
+  background-image:repeating-linear-gradient(90deg,#9bc2ad77 0 1px,transparent 1px 10%);
+  background-size:calc(100% - 16px) 4px; background-repeat:no-repeat; background-position:8px 100%;
+}
+.atlas-preparation__preview-time label { white-space:nowrap; }
+.atlas-preparation__preview-time button { border-radius:7px; }
+.atlas-preparation__preview-time button:hover:not(:disabled) { background:#f6fbf117; }
+@media(min-width:1181px) {
+  .atlas-preparation__steps .atlas-preparation__step>span small { white-space:normal; overflow-wrap:anywhere; line-height:1.3; }
+  .atlas-preparation .atlas-preparation__steps .atlas-preparation__step small { font-size:var(--ui-meta-size); }
+  .atlas-preparation__steps .atlas-preparation__step b { border:1px solid #d0d9d1; }
+  .atlas-preparation__steps .atlas-preparation__step[aria-current] b { border-color:var(--atlas-green); }
+}

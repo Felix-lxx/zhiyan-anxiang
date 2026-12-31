@@ -51,6 +51,22 @@ def test_blank_map_persists_incomplete_work_without_changing_another_slot_or_pub
     assert api('GET', base+'/exercise-map') == main
 
 
+@pytest.mark.parametrize(('residents', 'elders'), [(0, 0), (12, 2)])
+def test_history_uses_the_frozen_roster_including_placed_elders(workshop, residents, elders):
+    api, base = workshop
+    slot = api('POST', base+'/workshop-slots', {'name':'清点练习', 'blank':False})
+    scene = '/scenes/'+slot['id']
+    placements = [dict(kind='elder', x=20, y=43, count=elders)] if elders else []
+    api('PATCH', scene+'/parameters', dict(fire_source_type='custom', resident_count=residents, placements=placements))
+    api('POST', scene+'/publish')
+    drill = api('POST', scene+'/drills', {'name':'开场人数核对'})
+    # Editing the template after creation must not change history.
+    api('PATCH', scene+'/parameters', dict(fire_source_type='custom', resident_count=7, placements=[]))
+    history = api('GET', base+'/drill-history')
+    assert history['items'][0]['id'] == drill['id']
+    assert history['items'][0]['resident_count'] == history['latest_unfinished']['resident_count'] == residents + elders
+
+
 def test_legacy_published_layout_migrates_references_once_and_preserves_old_round(workshop):
     api, base = workshop
     template = next(t for t in api('GET','/scene-templates') if t['code']=='outdoor_patrol')

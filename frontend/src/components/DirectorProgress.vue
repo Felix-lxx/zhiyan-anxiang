@@ -32,7 +32,8 @@ const detail=computed(()=>{
 <template>
   <section class="director-progress" aria-label="当前训练进展">
     <button type="button" class="director-progress__overview" aria-label="查看当前任务详情" @click="emit('overview')">
-      <strong><span>{{phaseLabels[journey.phase]}}</span>{{status==='ready' ? journey.briefing.case_title : journey.title}}</strong>
+      <span class="director-progress__phase">{{phaseLabels[journey.phase]}}</span>
+      <strong>{{status==='ready' ? journey.briefing.case_title : journey.title}}</strong>
       <small>{{detail}}</small>
     </button>
     <div class="director-progress__actions">
@@ -43,21 +44,36 @@ const detail=computed(()=>{
 </template>
 <style scoped>
 .director-progress { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:16px; align-items:center; width:100%; min-width:0; }
-.director-progress button { font:inherit; min-height:44px; border:1px solid #4a7162; border-radius:6px; color:#e9f3ed; cursor:pointer; }
-.director-progress button.director-progress__overview { min-width:0; display:grid; gap:3px; padding:0; background:none; border:0; text-align:left; }
-.director-progress__overview span,.director-progress__overview small { font-size:14px; line-height:1.5; color:#b9d6c9; }
-.director-progress__overview strong span {display:inline-block;margin-right:12px;padding-right:12px;border-right:1px solid #54766b;font-weight:500;line-height:1.05}
-.director-progress__overview strong { display:block; font-size:16px; line-height:1.5; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.director-progress__actions { display:flex; gap:8px; align-items:center; }
-.director-progress__actions button { display:flex; align-items:center; justify-content:center; gap:8px; padding:10px 14px; }
-.director-progress__actions .director-progress__primary { background:#c8e9d6; color:#123d2c; border-color:#c8e9d6; max-width:330px; }
+.director-progress button { font:inherit; min-height:44px; border:1px solid #48695e; border-radius:8px; color:var(--field-text); cursor:pointer; }
+.director-progress button.director-progress__overview {
+  min-width:0; display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:16px; align-items:center;
+  padding:0; background:none; border:0; text-align:left;
+}
+.director-progress__overview .director-progress__phase {
+  grid-row:span 2; display:flex; align-items:center; gap:7px; border-right:1px solid var(--field-line);
+  align-self:stretch; padding-right:16px; color:var(--field-accent); font-size:var(--ui-label-size); font-weight:600; white-space:nowrap;
+}
+.director-progress__phase::before { content:""; background:currentColor; width:7px; height:7px; border-radius:50%; }
+.director-progress__overview small { font-size:var(--ui-meta-size); font-variant-numeric:tabular-nums; line-height:1.5; color:var(--field-muted); }
+.director-progress__overview strong { font-size:var(--ui-body-size); line-height:1.5; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.director-progress__overview:hover strong { color:var(--field-accent); }
+.director-progress__actions { display:flex; gap:10px; align-items:center; }
+.director-progress__actions button { display:flex; align-items:center; justify-content:center; gap:8px; padding:9px 14px; }
+.director-progress__actions .director-progress__primary { background:var(--field-accent); color:#10372c; border-color:var(--field-accent); max-width:330px; font-weight:650; }
+.director-progress__actions .director-progress__primary:hover { background:#c5edd9; }
 .director-progress__primary span { overflow-wrap:anywhere; }
-.director-progress__replay { background:#15382c; }
-.director-progress button:focus-visible { outline:2px solid #b8e5cc; outline-offset:3px; }
+.director-progress__replay { background:var(--field-control); }
+.director-progress__replay:hover { background:var(--field-selected); }
+.director-progress button:focus-visible { outline:2px solid var(--field-accent); outline-offset:3px; }
 .director-progress button:disabled { opacity:.55; cursor:default; }
+@media(max-width:1140px) {
+ .director-progress button.director-progress__overview { gap:3px 12px; }
+ .director-progress__overview .director-progress__phase { grid-row:auto; padding-right:12px; font-size:var(--ui-meta-size); }
+ .director-progress__overview small { grid-column:1/-1; }
+ .director-progress__actions button { padding-inline:11px; }
+}
 @media(max-width:760px) {
- .director-progress { grid-template-columns:minmax(0,1fr); gap:8px; }
- .director-progress__overview { gap:1px; }
+ .director-progress { grid-template-columns:minmax(0,1fr); gap:10px; }
  .director-progress__overview strong { font-size:16px; }
  .director-progress__actions { width:100%; }
  .director-progress__actions .director-progress__primary { flex:1; max-width:none; }

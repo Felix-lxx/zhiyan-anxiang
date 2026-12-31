@@ -9,12 +9,12 @@ from app.services.patrol_detection import Detector, Progress, settle
 from app.services.patrol_visibility import Occluder, coverage_cells, observation
 
 
-GUIDES = Path(__file__).resolve().parents[2] / 'docs' / 'guides'
+FIXTURES = Path(__file__).resolve().parent / 'fixtures'
 
 
 def test_guide_cases_match_all_145_recorded_samples():
-    fixture = json.loads((GUIDES / 'patrol-cases.json').read_text(encoding='utf-8'))
-    with (GUIDES / 'patrol-expected.csv').open(encoding='utf-8-sig', newline='') as file:
+    fixture = json.loads((FIXTURES / 'patrol-cases.json').read_text(encoding='utf-8'))
+    with (FIXTURES / 'patrol-expected.csv').open(encoding='utf-8-sig', newline='') as file:
         expected = {(row['case_id'], int(row['elapsed_s'])): row for row in csv.DictReader(file)}
     assert len(expected) == 145
     bounds = tuple(fixture['bounds_m'])

@@ -6,11 +6,11 @@ import { address, areaKind, canEnter, canStand, clock, fireKind, incidents, isRo
   type MapKind, type MapView, type Placement } from '../domain/mapDirector'
 import MapStage, { type MapPin } from './MapStage.vue'
 import AppIcon from './AppIcon.vue'
-import MapSymbol from './MapSymbol.vue'
 import MapToolIcon from './MapToolIcon.vue'
 import type { TrainingAction } from '../domain/training'
 import { navigation } from '../domain/trainingStatus'
 import '../map-board.css'
+import { useReveal } from '../composables/workspaceMotion'
 
 const props=defineProps<{
   verified?:number;taskCount?:number;view?:MapView;site:SurveySite;layout?:Layout;locked?:boolean;flat:boolean;simulation?:DirectorSimulation
@@ -28,6 +28,7 @@ const selectedItem=computed(()=>items.value[selected.value])
 const tool=ref<Placement|null>(props.simulation?null:makePlacement('fire'))
 const confirm=ref<Placement|null>(null)
 const current=computed(()=>confirm.value??selectedItem.value??tool.value)
+useReveal(()=>settings.value?'settings':current.value?.kind,['.map-board .map-edit h3','.map-board .map-edit>label,.map-board .map-presets'])
 const building=computed(()=>props.site.objects.find(o=>o.id===current.value?.object_id&&o.type==='building'))
 const stageAction=computed(()=>moving.value?selectedItem.value??null:tool.value)
 const extraTool=computed(()=>tool.value&&incidents.some(k=>tool.value?.kind===k)?tool.value:null)
@@ -299,32 +300,32 @@ defineExpose({press,fallback})
     </MapStage>
     <aside class="map-inspector" :aria-label="live?'现场布置':'自由布置'">
       <header class="map-inspector-head">
-        <strong>{{live?'现场布置':'自由布置'}}</strong>
+        <strong><AppIcon name="designMap" :size="21"/>{{live?'现场布置':'自由布置'}}</strong>
         <button v-if="!live" class="map-settings" :aria-pressed="settings" @click="toggleSettings"><AppIcon name="settings" :size="16"/>演练设置</button>
-        <span v-else class="map-clock">{{status==='paused'?'已暂停':'推演中'}} · {{clock(elapsed??0)}}</span>
+        <span v-else class="map-clock" :data-paused="status==='paused'">{{status==='paused'?'已暂停':'推演中'}} · {{clock(elapsed??0)}}</span>
         <button class="map-collapse" :aria-expanded="mobileDetails" aria-label="展开或收起详情" @click="mobileDetails=!mobileDetails">
           <AppIcon name="chevron" :size="18"/>
         </button>
       </header>
       <div class="map-summary">
-        <span>参演 <b>{{summary.population}}</b> 人</span>
-        <span>火点 <b>{{summary.fires}}</b> 处</span>
-        <span>封路 <b>{{closures.length}}</b> 段</span>
+        <span>参演 <b>{{summary.population}}</b>人</span>
+        <span :title="live?'仅统计现场仍在燃烧的火点':'含开场及定时触发的火点'">{{live?'在燃':'预设火点'}} <b>{{summary.fires}}</b>处</span>
+        <span>封路 <b>{{closures.length}}</b>段</span>
       </div>
       <div class="map-toolbox" :class="{'has-reopen':live}">
         <button v-for="k in (['fire','elder','block'] as const)" :key="k" :data-tool="k" :aria-pressed="tool?.kind===k&&!menu"
-          class="map-main-tool" :style="{'--tone':palette[k].color}" @click="choose(k)">
+          class="map-main-tool" @click="choose(k)">
           <MapToolIcon :kind="k"/>
           <span>{{palette[k].name}}</span>
         </button>
-        <button v-if="live" class="map-main-tool" data-tool="reopen" :aria-pressed="tool?.kind==='reopen'&&!menu" style="--tone:#007e63" @click="choose('reopen')"><MapToolIcon kind="reopen"/>复通</button>
+        <button v-if="live" class="map-main-tool" data-tool="reopen" :aria-pressed="tool?.kind==='reopen'&&!menu" @click="choose('reopen')"><MapToolIcon kind="reopen"/>复通</button>
         <button class="map-incidents" data-tool="incidents" :aria-expanded="menu" :aria-pressed="!!extraTool||menu"
-          style="--tone:#ad6007" @click="menu=!menu;settings=false">
-          <MapSymbol :kind="extraTool?.kind??'incidents'"/>{{extraTool?palette[extraTool.kind].name:'突发事件'}}<AppIcon name="chevron" :size="15"/>
+          @click="menu=!menu;settings=false">
+          <AppIcon :name="extraTool?palette[extraTool.kind].icon:'alert'" :size="18"/>{{extraTool?palette[extraTool.kind].name:'突发事件'}}<AppIcon name="chevron" :size="15"/>
         </button>
         <div v-if="menu" class="map-event-menu">
-          <button v-for="k in incidents" :key="k" :data-tool="k" :style="{'--tone':palette[k].color}" @click="choose(k)">
-            <MapSymbol :kind="k" :size="19"/>{{palette[k].name}}
+          <button v-for="k in incidents" :key="k" :data-tool="k" :aria-pressed="extraTool?.kind===k" @click="choose(k)">
+            <AppIcon :name="palette[k].icon" :size="19"/>{{palette[k].name}}
           </button>
         </div>
       </div>
@@ -335,7 +336,7 @@ defineExpose({press,fallback})
       <div v-if="serverError" role="alert" class="map-warning">{{serverError}}</div>
       <div ref="wheelArea" class="map-scroll">
         <section v-if="settings" class="map-edit map-config">
-          <h3>演练设置<button @click="toggleSettings"><AppIcon name="close" :size="17"/></button></h3>
+          <h3>演练设置<button aria-label="关闭演练设置" @click="toggleSettings"><AppIcon name="close" :size="17"/></button></h3>
           <label>开始时刻<input type="time" :value="layout.start_time" @change="e=>input(e)?config({start_time:input(e)}):(e.target as HTMLInputElement).value=layout.start_time"/></label>
           <label>风向<select :value="layout.wind_direction" @change="config({wind_direction:input($event)})">
             <option v-for="direction in ['微风','北风','东北风','东风','东南风','南风','西南风','西风','西北风']" :key="direction">{{direction}}</option>
@@ -383,11 +384,11 @@ defineExpose({press,fallback})
           <button v-if="confirm" class="map-confirm" @click="send(confirm)">确认{{title(confirm)}}</button>
         </section>
         <section v-if="!live" class="map-list">
-          <h3>已布置 <span>{{items.length}}</span></h3>
+          <h3>已布置 <b>{{items.length}}</b></h3>
           <p v-if="!items.length">可在开演后继续添加事件</p>
           <button v-for="{p,i} in items.map((p,i)=>({p,i})).reverse()" :key="i" :aria-pressed="selected===i" @click="select(i)">
-            <MapSymbol :kind="p.kind" :style="{color:palette[p.kind].color}"/>
-            <span><b>{{title(p)}}</b><small>{{address(p,site)}}</small></span><time>{{p.at_s?clock(p.at_s):'开场'}}</time>
+            <i class="map-entry-icon" :data-symbol="p.kind"><AppIcon :name="palette[p.kind].icon"/></i>
+            <span><b>{{title(p)}}</b><small>{{address(p,site)}}</small></span><time :class="{'is-timed':p.at_s}">{{p.at_s?clock(p.at_s):'开场'}}</time>
           </button>
         </section>
         <section v-else class="map-list">
@@ -395,20 +396,23 @@ defineExpose({press,fallback})
           <p v-if="!activeIncidents.length&&!elderGroups.length&&!blockedRoads.length">暂无待处置事件</p>
           <div v-for="e in activeIncidents" :key="e.id" class="map-incident-row">
             <button @click="focusAt(e)" :title="'定位至'+e.location">
-              <MapSymbol :kind="e.kind" :style="{color:palette[e.kind].color}"/>
+              <i class="map-entry-icon" :data-symbol="e.kind"><AppIcon :name="palette[e.kind].icon"/></i>
               <span><b>{{e.title}}{{areaKind(e.kind)?' · 影响 '+e.affected_ids.length+' 人':''}}</b><small>{{e.location}}</small></span>
               <time>{{clock(e.at_s)}}</time>
             </button>
             <button class="map-to-task" :aria-label="'查看'+e.title+'处置任务'" title="查看处置任务" @click="emit('tasks',e.task_id)"><AppIcon name="tasks" :size="16"/></button>
           </div>
           <button v-for="g in elderGroups" :key="g.id" @click="emit('person',g.id)">
-            <MapSymbol kind="elder" :style="{color:palette.elder.color}"/><span><b>{{g.pin.label}}{{(g.pin.count??0)>1?' 等 '+g.pin.count+' 人':''}}</b><small>{{g.desc}}</small></span>
+            <i class="map-entry-icon" data-symbol="elder"><AppIcon name="elder"/></i><span><b>{{g.pin.label}}{{(g.pin.count??0)>1?' 等 '+g.pin.count+' 人':''}}</b><small>{{g.desc}}</small></span>
           </button>
           <button v-for="r in blockedRoads" :key="r.id" :disabled="!closures.includes(r.id)" @click="send({...makePlacement('reopen'),edge_ids:[r.id],x:roundM((r.a.x+r.b.x)/2),y:roundM((r.a.y+r.b.y)/2)})">
-            <MapSymbol kind="block" :style="{color:palette.block.color}"/><span><b>{{r.name}}</b></span><time>复通</time>
+            <i class="map-entry-icon" data-symbol="block"><AppIcon name="block"/></i><span><b>{{r.name}}</b></span><time>复通</time>
           </button>
           <template v-if="schedules.length"><h3>即将发生</h3>
-            <div v-for="s in schedules" :key="s.id" class="map-scheduled"><span>{{title(s.placement)}}</span><time>{{clock(s.placement.at_s)}}</time></div>
+            <div v-for="s in schedules" :key="s.id" class="map-scheduled">
+              <i class="map-entry-icon" :data-symbol="s.placement.kind"><AppIcon :name="palette[s.placement.kind].icon"/></i>
+              <span><b>{{title(s.placement)}}</b><small>{{address(s.placement,site)}}</small></span><time class="is-timed">{{clock(s.placement.at_s)}}</time>
+            </div>
           </template>
         </section>
         <footer class="map-readiness" v-if="!settings && !current">

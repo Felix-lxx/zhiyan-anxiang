@@ -6,7 +6,7 @@ html .atlas-director :is(.director-actions button,.director-rail>button,.twin-in
 html .atlas-director :is(.director-brand span,.director-status span,.director-status em,.twin-object-nav,.twin-quality,.twin-quality small,.director-metrics span,.director-metrics button,.atlas-timeline-events button,.exercise-timeline label,.twin-stage__legend,.twin-stage__legend small,.spatial-guidance,.twin-inspector>span,.resident-pov-grid>span,.resident-pov-exposure>span,.resident-pov-hud header span,.spatial-action-preview header span,.spatial-action-metrics span,.spatial-action-metrics small,.spatial-impact>span,.spatial-evidence) {
   font-size: var(--ui-meta-size); line-height: 1.5;
 }
-html .atlas-director :is(.twin-inspector p,.twin-inspector dl,.robot-execution,.resident-pov-hud>p,.resident-pov-grid strong,.spatial-impact p,.spatial-action-note,.spatial-score-impact>small,.director-drawer p,.director-drawer li,.director-drawer button) {
+html .atlas-director :is(.twin-inspector p,.twin-inspector dl,.robot-execution,.resident-pov-hud>p,.resident-pov-grid strong,.spatial-impact p,.spatial-action-note,.spatial-score-impact>small,.director-drawer p,.director-drawer li,.director-drawer button):not(:where(.training-journey *)) {
   font-size: var(--ui-body-size); line-height: 1.65;
 }
 html .atlas-director .twin-views button { font-size: var(--ui-meta-size); }

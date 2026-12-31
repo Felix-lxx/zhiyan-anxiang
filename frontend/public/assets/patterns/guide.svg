@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    svg { color:#194c3f; opacity:.13 }
+    @media (prefers-color-scheme:dark) { svg { color:#bae1ce; opacity:.64 } }
+  </style>
+  <defs>
+    <linearGradient id="fade" x1=".22" y1=".08" x2=".8" y2=".82">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".5" stop-color="white" stop-opacity=".38"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="ink"><rect width="760" height="440" fill="url(#fade)" stroke="none"/></mask>
+    <g id="star">
+      <path d="M-27-27 0-134 27-27M0-134v117m27-10 59-59-46 75M14-14l72-72-75 46"/>
+      <path d="M0-170v16M12-168v7m12-6-1 7m12-6-1 7m12-4-2 7m13-4-2 7m13-9-6 14m17-5-4 7m14 0-4 7m15 0-6 7m13-2-6 7m13 0-6 7"/>
+    </g>
+  </defs>
+  <g mask="url(#ink)">
+    <g transform="translate(505 270) rotate(-18)">
+      <circle r="179"/><circle r="171"/><circle r="149"/><circle r="137" stroke-dasharray="3 5"/>
+      <circle r="205" stroke-width="1" stroke-dasharray="21 8 2 8"/>
+      <use href="#star" transform="rotate(0)"/>
+      <use href="#star" transform="rotate(90)"/>
+      <use href="#star" transform="rotate(180)"/>
+      <use href="#star" transform="rotate(270)"/>
+      <circle r="15"/><circle r="9"/>
+      <path d="M0-229v49M229 0h-49M0 229v-49M-229 0h49" stroke-width="1"/>
+    </g>
+    <path d="M-13 272C129 118 200 264 233 343S443 428 462 337s184-62 242-171S821 55 821 55" stroke-dasharray="7 8" stroke-width="2.5"/>
+    <circle cx="233" cy="343" r="14"/><circle cx="233" cy="343" r="5"/>
+    <g transform="translate(704 166)"><path d="M0 0C-13-19-28-33-28-50a28 28 0 0 1 56 0C28-33 13-19 0 0Z"/><circle cy="-50" r="10"/></g>
+    <g stroke-width="1">
+      <path d="M-45 365q122-67 189 29t111 85M540 486q39-16 52-61t81-64 94-64"/>
+      <path d="M-29 377q122-67 189 29t111 85M557 486q39-16 52-61t81-64 94-64"/>
+      <path d="M-13 389q122-67 189 29t111 85M574 486q39-16 52-61t81-64 94-64"/>
+      <path d="M3 401q122-67 189 29t111 85M591 486q39-16 52-61t81-64 94-64"/>
+      <path d="M19 413q122-67 189 29t111 85M608 486q39-16 52-61t81-64 94-64"/>
+      <path d="M35 425q122-67 189 29t111 85M625 486q39-16 52-61t81-64 94-64"/>
+    </g>
+  </g>
+</svg>

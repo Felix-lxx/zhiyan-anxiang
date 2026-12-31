@@ -2,11 +2,18 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
+import CaseSwitch from './CaseSwitch.vue'
+import ScenePlate from './ScenePlate.vue'
+import { useProjectMotion, useReveal } from '../composables/workspaceMotion'
 import CommunityLibrary from './CommunityLibrary.vue'
 import CommunityPlan from './CommunityPlan.vue'
 import CommunityReadiness from './CommunityReadiness.vue'
 import TrainingHomeActions from './TrainingHomeActions.vue'
+import ReplayDial from './ReplayDial.vue'
+import { displayTime, elapsedClock } from '../domain/displayTime'
+import { scenarioArt } from '../domain/scenarioArt'
 import AccountCenter from './AccountCenter.vue'
+import AccountControl from './AccountControl.vue'
 import KnowledgeCenter from './KnowledgeCenter.vue'
 import { accountProfile } from '../api/account'
 import { createApiClient, type ReportFormat } from '../api/client'
@@ -43,6 +50,8 @@ watch(showTestData,()=>{
 })
 const communityId=ref(''), sceneId=ref(''), busy=ref(false), loading=ref(true), error=ref(''), guidance=ref(true)
 const section=computed(()=>String(route.query.section || 'home'))
+const shell=ref<HTMLElement>()
+useProjectMotion(section,shell)
 const historySearch=ref(''), historyStatus=ref('all')
 const historyScene=ref(''), historyFrom=ref(''), historyTo=ref(''), historySort=ref('newest'), historyPage=ref(1), historyError=ref('')
 const dateError=computed(()=>Boolean(historyFrom.value && historyTo.value && historyFrom.value>historyTo.value))
@@ -50,7 +59,29 @@ interface HistoryPage {items:HistoryRow[]; total:number; matched:number; page:nu
 const latestReview = ref<HistoryRow | null>(null)
 const historyTotal=ref(0), historyMatched=ref(0), historyLoading=ref(false), unfinished=ref<HistoryRow|null>(null)
 const pageCount=computed(()=>Math.max(1,Math.ceil(historyMatched.value/20)))
-const visibleHistory=computed(()=>history.value)
+// Keep each recorded name intact. Split only a matching scene prefix so
+// consecutive rounds have a distinct subtitle instead of repeating a title.
+const visibleHistory=computed(()=>{
+  const art=new Map(allScenes.value.map(s=>[s.id,scenarioArt(s.capabilities?.code)]))
+  return history.value.map(run=>{
+    const [day,clock]=displayTime(run.created_at).split(/\s+/)
+    const prefix=run.sceneName+' · '
+    const split=Boolean(run.sceneName)&&run.name.startsWith(prefix)
+    return {
+      ...run, picture:art.get(run.sceneId), day,clock,
+      title:split?run.sceneName:run.name,
+      detail:split?run.name.slice(prefix.length):run.name.includes(run.sceneName)?'':run.sceneName,
+    }
+  })
+})
+const focusRun=ref('')
+const dialRun=computed(()=>history.value.find(row=>row.id===focusRun.value)??history.value[0])
+function selectTime(run:HistoryRow){
+  focusRun.value=run.id
+  const dial=shell.value?.querySelector<HTMLElement>('.review-dial')
+  if(dial&&dial.getBoundingClientRect().top<0)dial.scrollIntoView({block:'center'})
+  dial?.querySelector('canvas')?.focus({preventScroll:true})
+}
 const filtered=computed(()=>Boolean(historySearch.value||historyStatus.value!=='all'||historyScene.value||historyFrom.value||historyTo.value||historySort.value!=='newest'))
 let historyRequest=0, historyController:AbortController|undefined, historyTimer:ReturnType<typeof setTimeout>|undefined
 async function loadHistory(){
@@ -115,21 +146,24 @@ const scene=computed(()=>scenes.value.find(s=>s.id===sceneId.value))
 const scenePreview=ref<Simulation|null>(null)
 const previewLoading=ref(false)
 const previewMode=ref<'cover'|'spatial'|'plan'>('cover'), previewError=ref('')
+useReveal(()=>sceneId.value,['.atlas-case__select','.atlas-case__details dl>div'])
+useReveal(()=>previewMode.value,['.atlas-case__visual > .scene-plate,.atlas-case__visual > .community-plan,.atlas-case__visual > .twin-stage'])
 const caseReady=computed(()=>!loading.value&&!previewLoading.value&&!previewError.value&&Boolean(scenePreview.value)&&scene.value?.status==='published')
 const caseStateLabel=computed(()=>loading.value||previewLoading.value?'正在核对场景':previewError.value?'需要检查配置':caseReady.value?'可以创建演练':'等待准备')
 const caseStateDetail=computed(()=>loading.value||previewLoading.value?'正在读取配置与通行模型':previewError.value?'预览未通过，请先处理左侧提示':caseReady.value?'':'完成场景配置并发布后开始演练')
 const parameters=computed(()=>scene.value?.versions[scene.value.versions.length-1]?.parameters)
 const isKitchenCase=computed(()=>scene.value?.capabilities?.code==='kitchen_fire'||parameters.value?.fire_source_type==='kitchen')
 const isPatrolCase=computed(()=>scene.value?.capabilities?.code==='outdoor_patrol')
-const caseCover = computed(() => isPatrolCase.value
-  ? { src: '/assets/atlas-patrol.png', alt: '红黑六轮巡检车在老旧小区道路巡查的场景效果图' }
-  : isKitchenCase.value
-  ? { src: '/assets/atlas-kitchen-night.webp', alt: '住宅厨房灶台起火场景效果图' }
-  : { src: '/assets/atlas-community-night.png', alt: '夜间充电棚火灾场景效果图' })
+const caseCover = computed(() => scenarioArt(isPatrolCase.value?'outdoor_patrol'
+  :isKitchenCase.value?'kitchen_fire':'night_charging_shed_fire')!)
 watch(homeArena, arena => {
   if (isKitchenCase.value) arena?.focusKitchen()
 }, { flush: 'post' })
 const isFreePlacement=computed(()=>parameters.value?.fire_source_type==='custom')
+function openPlacement(){
+  if(!isFreePlacement.value||!community.value||!scene.value)return
+  void router.push({name:'scenes',params:{communityId:community.value.id},query:{case:'outdoor_patrol',scene:scene.value.id,view:'3d'}})
+}
 async function chooseCase(code:'kitchen_fire'|'night_charging_shed_fire'|'outdoor_patrol') {
  const matches=scenes.value.filter(item=>item.capabilities?.code===code)
  const existing=matches.find(item=>item.status==='published')??matches[0]
@@ -177,9 +211,9 @@ async function enter(){
  try{const result=await api.post<{community:Community}>('/communities/demo-ready');emit('openOperations',result.community)}
  catch(e){error.value=e instanceof Error?e.message:'准备演练失败。'}finally{busy.value=false}
 }
-function replay(d:HistoryRow){if(community.value)void router.push({name:'operations',params:{communityId:community.value.id},query:{scene:d.sceneId,drill:d.id,mode:'replay'}})}
+function replay(d:HistoryRow,second?:number){if(community.value)void router.push({name:'operations',params:{communityId:community.value.id},query:{scene:d.sceneId,drill:d.id,mode:'replay',history_at:second===undefined?undefined:String(second)}})}
 function continueRun(d:HistoryRow){if(community.value)void router.push({name:'operations',params:{communityId:community.value.id},query:{scene:d.sceneId,drill:d.id}})}
-function date(v?:string){return v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'尚未开始'}
+
 function resultLabel(d:DrillIndex){return d.score?.recommendations[0]||({running:'演练进行中',paused:'演练已暂停',ready:'等待启动'}[d.status]??'等待复盘')}
 watch([sceneId, section], async ([id, current], _, onCleanup) => {
   previewLoading.value = false
@@ -200,7 +234,7 @@ watch([sceneId, section], async ([id, current], _, onCleanup) => {
   }
 })
 watch(section, (current, previous) => {
-  if (current === 'guide' || previous === 'guide') window.scrollTo(0, 0)
+  window.scrollTo({top:0,behavior:'instant'})
   if (previous === 'account' && accountProfile.value?.default_community_id) communityId.value = accountProfile.value.default_community_id
   if (current === 'home' || current === 'history') void load()
 })
@@ -208,8 +242,9 @@ onBeforeUnmount(()=>{generation++;historyRequest++;historyController?.abort();if
 onMounted(load)
 </script>
 <template>
-<main id="main-content" class="atlas-home">
+<main id="main-content" ref="shell" class="atlas-home" :data-section="section" :data-case="isPatrolCase?'patrol':isKitchenCase?'kitchen':'charging'">
  <aside class="atlas-sidebar">
+  <i class="atlas-glider" aria-hidden="true"/>
   <button class="atlas-sidebar__brand" title="智演安巷——面向老旧小区消防治理的数字孪生与智能决策平台" @click="navigate('home')"><img class="atlas-sidebar__mark" src="/assets/atlas-emblem.svg" width="56" height="60" alt=""/><strong>智演安巷</strong></button>
   <nav aria-label="工作空间导航">
     <button :aria-current="section==='home'?'page':undefined" @click="navigate('home')"><AppIcon name="dashboard" :size="22"/>演练首页</button>
@@ -226,7 +261,13 @@ onMounted(load)
   </div>
  </aside>
  <div class="atlas-home__body">
-  <header class="atlas-home__bar"><div><strong>{{community?.name.split(' · ')[0]||'安巷社区'}}</strong><span class="atlas-context">老旧小区消防治理数字孪生与智能决策</span></div><div><span class="atlas-online"><i :data-error="Boolean(error)"></i>{{error?'连接待恢复':loading?'正在连接':'系统在线'}}</span><button aria-label="打开个人中心" @click="navigate('account')"><span class="atlas-avatar"><AppIcon name="person" :size="19"/></span><span class="atlas-account-name">{{accountName}}</span><AppIcon name="chevron" :size="16"/></button></div></header>
+  <header class="atlas-home__bar">
+    <div>
+      <strong>{{community?.name.split(' · ')[0]||'安巷社区'}}</strong>
+      <span class="atlas-context">老旧小区消防治理数字孪生与智能决策</span>
+    </div>
+    <AccountControl :name="accountName" :loading="loading" :error="Boolean(error)" @retry="load"/>
+  </header>
   <section v-if="section==='home'||section==='history'||section==='training'" class="atlas-home__content">
    <header class="atlas-home__title"><h1>{{section==='history'?'复盘记录':'演练工作台'}}</h1><label v-if="communities.length>1" class="atlas-community-switch"><span>社区</span><select v-model="communityId" @change="loadScenes"><option v-for="c in communities" :key="c.id" :value="c.id">{{c.name}}</option></select></label>
    <details class="home-display-options"><summary><AppIcon name="settings" :size="17"/>显示选项</summary><label class="home-test-data"><input v-model="showTestData" type="checkbox"/>显示验收社区、场景与记录</label></details>
@@ -236,9 +277,9 @@ onMounted(load)
    <p v-if="error" class="atlas-home__error" role="alert">{{error}}<button @click="load">重新加载</button></p>
    <TrainingHomeActions v-if="section!=='history'" :api-base-url="apiBaseUrl" :access-token="accessToken" :unfinished="unfinished" :review="latestReview" :loading="loading||historyLoading" :busy="busy" @resume="unfinished&&continueRun(unfinished)" @prepare="prepare" @review="latestReview&&replay(latestReview)" />
    <nav v-if="section!=='history'" class="home-case-switch" aria-label="选择火灾案例">
-     <button type="button" :disabled="loading||busy" :aria-pressed="Boolean(scene)&&!isKitchenCase&&!isPatrolCase" @click="chooseCase('night_charging_shed_fire')"><span class="case-symbol"><AppIcon name="charging" :size="23"/></span><strong>充电棚火灾</strong></button>
-     <button type="button" :disabled="loading||busy" :aria-pressed="Boolean(scene)&&isKitchenCase" @click="chooseCase('kitchen_fire')"><span class="case-symbol"><AppIcon name="kitchenFire" :size="23"/></span><strong>住宅厨房火灾</strong></button>
-     <button type="button" :disabled="loading||busy" :aria-pressed="isPatrolCase" @click="chooseCase('outdoor_patrol')"><span class="case-symbol"><AppIcon name="patrolMap" :size="23"/></span><strong>自定义巡检</strong></button>
+     <CaseSwitch kind="charging" :disabled="loading||busy" :selected="Boolean(scene)&&!isKitchenCase&&!isPatrolCase" @click="chooseCase('night_charging_shed_fire')">充电棚火灾</CaseSwitch>
+     <CaseSwitch kind="kitchen" :disabled="loading||busy" :selected="Boolean(scene)&&isKitchenCase" @click="chooseCase('kitchen_fire')">住宅厨房火灾</CaseSwitch>
+     <CaseSwitch kind="patrol" :disabled="loading||busy" :selected="isPatrolCase" @click="chooseCase('outdoor_patrol')">自定义巡检</CaseSwitch>
    </nav>
    <div v-if="section!=='history'" class="atlas-case">
     <figure class="atlas-case__visual" :class="{ 'atlas-case__visual--kitchen': isKitchenCase && previewMode !== 'cover' }">
@@ -246,7 +287,8 @@ onMounted(load)
       <CommunityPlan v-else-if="previewMode==='plan' && scenePreview" :simulation="scenePreview"/>
       <DigitalTwinArena v-else-if="previewMode==='spatial' && scenePreview" ref="homeArena" :key="sceneId"
         :simulation="scenePreview" :robot="null" status="paused" :elapsed-seconds="0" compact :interactive="false" :camera-enabled="false"/>
-      <img v-else :key="caseCover.src" :class="{ 'kitchen-cover': isKitchenCase, 'patrol-cover': isPatrolCase }" :src="caseCover.src" :alt="caseCover.alt" fetchpriority="high"/>
+      <ScenePlate v-else priority :src="caseCover.src" :alt="caseCover.alt"
+        :align="caseCover.x" :position="caseCover.y"/>
       <span class="atlas-case__location">
         <AppIcon name="target" :size="16"/>
         {{ community?.name.split(' · ')[0] || '安巷社区' }} · {{ previewMode==='cover' ? '场景效果图' : previewMode==='spatial' ? '实际配置 · 拖动旋转、滚轮缩放' : '实际配置 · 平面路网' }}
@@ -267,20 +309,79 @@ onMounted(load)
         </template>
         <button v-else @click="prepare">准备场景<AppIcon name="arrowRight" :size="16"/></button>
       </div>
-     <dl><div><AppIcon name="users"/><dt>涉及人数</dt><dd>{{scenePreview?.summary.total??parameters?.resident_count??'—'}} <small>人</small></dd><span v-if="scenePreview?.summary.vulnerable">含 {{scenePreview.summary.vulnerable}} 名重点人员</span></div><div><AppIcon name="exitDoor"/><dt>疏散出口</dt><dd>{{scenePreview?.road_network?.nodes.filter(n=>n.is_exit).length??'—'}} <small>个</small></dd></div><div><AppIcon name="truck"/><dt>应急车辆</dt><dd>{{scenePreview?.vehicles?.length??'—'}} <small>辆</small></dd><span v-if="scene">巡检广播机器人 {{ (scenePreview?.patrol?.vehicles?.length || 1) }} 台</span></div></dl>
-     <div class="atlas-case__ready" :class="{'is-ready':caseReady}" role="status"><AppIcon :name="caseReady?'check':'clock'" :size="25"/><strong>{{caseStateLabel}}</strong><span v-if="caseStateDetail">{{caseStateDetail}}</span></div><button class="atlas-case__enter" :disabled="busy||loading||previewLoading" @click="enter"><AppIcon name="play"/>{{busy?'正在准备…':previewError?'检查场景配置':scene&&scene.status!=='published'?'继续场景准备':'进入演练'}}<AppIcon name="arrowRight"/></button>
+     <dl>
+       <div><AppIcon name="users"/><dt>涉及人数</dt><dd>{{scenePreview?.summary.total??parameters?.resident_count??'—'}} <small>人</small></dd><span v-if="scenePreview?.summary.vulnerable">含 {{scenePreview.summary.vulnerable}} 名重点人员</span></div>
+       <div><AppIcon name="exitDoor"/><dt>疏散出口</dt><dd>{{scenePreview?.road_network?.nodes.filter(n=>n.is_exit).length??'—'}} <small>个</small></dd></div>
+       <div><AppIcon name="truck"/><dt>应急车辆</dt><dd>{{scenePreview?.vehicles?.length??'—'}} <small>辆</small></dd><span v-if="scenePreview?.patrol?.vehicles?.length">巡检广播机器人 {{ scenePreview.patrol.vehicles.length }} 台</span></div>
+     </dl>
+     <div class="atlas-case__ready" :class="{'is-ready':caseReady}" role="status"><AppIcon :name="caseReady?'check':'clock'" :size="25"/><strong>{{caseStateLabel}}</strong><span v-if="caseStateDetail">{{caseStateDetail}}</span></div>
+     <div class="case-actions">
+       <button v-if="isFreePlacement" class="case-place" :disabled="busy||loading" @click="openPlacement">
+         <AppIcon name="patrolMap"/>自由布置
+       </button>
+       <button class="atlas-case__enter" :disabled="busy||loading||previewLoading" @click="enter"><AppIcon name="play"/>{{busy?'正在准备…':previewError?'检查场景配置':scene&&scene.status!=='published'?'继续场景准备':'进入演练'}}</button>
+     </div>
     </article>
    </div>
    <details v-if="section!=='history'&&community" class="home-readiness-details"><summary><AppIcon name="inspect"/>社区准备检查</summary><CommunityReadiness :community-id="community.id" :api-base-url="apiBaseUrl" :access-token="accessToken"/></details>
    <section class="atlas-history">
     <header v-if="section!=='history'"><h2>最近演练</h2><button @click="navigate('history')">查看全部记录<AppIcon name="arrowRight" :size="18"/></button></header>
-    <div v-if="section==='history'" class="atlas-history__filters"><label>搜索演练<input v-model="historySearch" type="search" placeholder="输入演练名称" /></label><label>演练状态<select v-model="historyStatus" aria-label="演练状态"><option value="all">全部状态</option><option value="ready">待开始</option><option value="running">进行中</option><option value="paused">已暂停</option><option value="ended">已结束</option></select></label><label>所属场景<select v-model="historyScene" aria-label="所属场景"><option value="">全部场景</option><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select></label><label>开始日期<input v-model="historyFrom" type="date"/></label><label>截止日期<input v-model="historyTo" type="date" :min="historyFrom||undefined"/></label><label>排序<select v-model="historySort" aria-label="排序"><option value="newest">最近创建优先</option><option value="oldest">最早创建优先</option><option value="score">得分从高到低</option></select></label><div class="history-filter-actions"><span role="status">{{ historyMatched }} / {{ historyTotal }} 条</span><button v-if="filtered" @click="clearHistoryFilters">清除筛选</button>
+    <div v-if="section==='history'" class="history-tools">
+     <div class="atlas-history__filters">
+      <label>搜索演练<input v-model="historySearch" type="search" placeholder="演练或场景名称" /></label>
+      <label>演练状态<select v-model="historyStatus" aria-label="演练状态"><option value="all">全部状态</option><option value="ready">待开始</option><option value="running">进行中</option><option value="paused">已暂停</option><option value="ended">已结束</option></select></label>
+      <label>所属场景<select v-model="historyScene" aria-label="所属场景"><option value="">全部场景</option><option v-for="s in scenes" :key="s.id" :value="s.id">{{s.name}}</option></select></label>
+      <label>开始日期<input v-model="historyFrom" type="date"/></label>
+      <label>截止日期<input v-model="historyTo" type="date" :min="historyFrom||undefined"/></label>
+      <label>排序<select v-model="historySort" aria-label="排序"><option value="newest">最近创建优先</option><option value="oldest">最早创建优先</option><option value="score">得分从高到低</option></select></label>
+      <div class="history-filter-actions"><span role="status">{{ historyMatched }} / {{ historyTotal }} 条</span><button v-if="filtered" @click="clearHistoryFilters">清除筛选</button>
       <ReportExport label="导出本页报表" :disabled="!history.length||historyLoading||loading||dateError||Boolean(historyError)"
         :exporting="exporting" @export="exportHistory"/>
-    </div></div>
+      </div>
+     </div>
+     <ReplayDial :run="dialRun" @replay="second=>dialRun&&replay(dialRun,second)"/>
+    </div>
     <p v-if="exportError" class="atlas-home__error" role="alert">{{ exportError }}</p>
     <p v-if="historyError" class="atlas-home__error" role="alert">{{historyError}}<button @click="load">重新读取</button></p><p v-if="dateError" role="alert">截止日期不能早于开始日期。</p>
-    <div class="atlas-history__scroll" :aria-busy="historyLoading" role="region" aria-label="演练记录列表，窄屏可横向滚动" tabindex="0"><table><thead><tr><th>序号</th><th>演练场景</th><th>演练时间</th><th>参与人数</th><th>得分</th><th>关键结论</th><th>操作</th></tr></thead><tbody><tr v-for="(d,i) in visibleHistory" :key="d.id"><td>{{String((section==='history'?(historyPage-1)*20:0)+i+1).padStart(2,'0')}}</td><td><strong>{{d.name}}</strong><small class="history-scene-name">{{d.sceneName}}</small></td><td>{{date(d.created_at)}}</td><td>{{d.resident_count??'—'}} 人</td><td class="atlas-history__score">{{d.score?.total_score??'—'}}<small v-if="d.score"> 分</small></td><td>{{resultLabel(d)}}</td><td><div class="atlas-history__actions"><button v-if="d.status!=='ended'" class="atlas-history__action" type="button" @click="continueRun(d)"><span>{{d.status==='ready'?'开始演练':'继续演练'}}</span><AppIcon name="play" :size="16"/></button><button class="atlas-history__action" type="button" @click="replay(d)"><span>查看复盘</span><AppIcon name="arrowRight" :size="16"/></button></div></td></tr><tr v-if="!visibleHistory.length"><td colspan="7">{{loading||historyLoading?'正在读取演练记录…':historyTotal?'没有匹配的记录，请调整搜索词或状态。':'尚无演练记录。完成首次演练后，将在这里保留过程与证据。'}}</td></tr></tbody></table></div>
+    <div class="atlas-history__scroll" :aria-busy="historyLoading" role="region" aria-label="演练记录列表" tabindex="0">
+      <table>
+        <thead><tr><th>序号</th><th>演练场景</th><th>演练时间</th><th>开场人数</th><th>得分</th><th>关键结论</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr v-for="(d,i) in visibleHistory" :key="d.id" class="history-row" :data-status="d.status" :data-cued="section==='history'&&dialRun?.id===d.id">
+            <td>{{String((section==='history'?(historyPage-1)*20:0)+i+1).padStart(2,'0')}}</td>
+            <td>
+              <div class="history-identity" :title="d.name">
+                <img v-if="d.picture" :src="d.picture.thumb" :style="{objectPosition:d.picture.x*100+'% 50%'}" loading="lazy" alt=""/>
+                <div>
+                  <strong>{{d.title}}</strong>
+                  <small><span v-if="d.detail">{{d.detail}}</span><time v-if="d.status!=='ready'" :datetime="'PT'+Math.floor(d.elapsed_seconds)+'S'"><AppIcon name="clock" :size="14"/>{{elapsedClock(d.elapsed_seconds)}}</time></small>
+                </div>
+              </div>
+            </td>
+            <td>
+              <button v-if="section==='history'" class="history-pick" :aria-pressed="dialRun?.id===d.id"
+                :title="'在上方表盘中定位 '+d.name" @click="selectTime(d)">
+                <time class="history-stamp" :datetime="d.created_at">{{d.day}} <span>{{d.clock}}</span></time>
+                <AppIcon name="target" :size="16"/>
+              </button>
+              <time v-else class="history-stamp" :datetime="d.created_at">{{d.day}} <span>{{d.clock}}</span></time>
+            </td>
+            <td>{{d.resident_count??'—'}} 人</td>
+            <td class="atlas-history__score"><template v-if="d.score">{{d.score.total_score}}<small> 分</small></template><span v-else aria-label="尚未评分">—</span></td>
+            <td><span :class="{'history-state':d.status!=='ended'}">{{resultLabel(d)}}</span></td>
+            <td><div class="atlas-history__actions">
+              <button v-if="d.status!=='ended'" class="atlas-history__action resume" type="button" @click="continueRun(d)">
+                <AppIcon name="play" :size="16"/><span>{{d.status==='ready'?'开始演练':'继续演练'}}</span>
+              </button>
+              <button class="atlas-history__action review" type="button" @click="replay(d)">
+                <AppIcon name="history" :size="17"/><span>查看复盘</span>
+              </button>
+            </div></td>
+          </tr>
+          <tr v-if="!visibleHistory.length"><td colspan="7" class="history-empty">{{loading||historyLoading?'正在读取演练记录…':historyTotal?'没有匹配的记录，请调整搜索词或状态。':'尚无演练记录。完成首次演练后，将在这里保留过程与证据。'}}</td></tr>
+        </tbody>
+      </table>
+    </div>
     <nav v-if="section==='history'&&historyMatched" class="history-pagination" aria-label="演练记录分页"><span>每页 20 条 · 第 {{historyPage}} / {{pageCount}} 页</span><button type="button" :disabled="historyLoading||historyPage<=1" @click="historyPage--">上一页</button><button type="button" :disabled="historyLoading||historyPage>=pageCount" @click="historyPage++">下一页</button></nav>
    </section>
    <div v-if="guidance&&section!=='history'" class="atlas-home__guide"><AppIcon name="help"/><p>首次演练可先核对地图、人员和设备。</p><button @click="prepare">前往场景准备<AppIcon name="arrowRight" :size="16"/></button><button aria-label="关闭首次使用提示" @click="guidance=false"><AppIcon name="close" :size="16"/></button></div>
@@ -289,6 +390,7 @@ onMounted(load)
   <AccountCenter v-else-if="section==='account'" :api-base-url="apiBaseUrl" :access-token="accessToken" @logout="emit('logout')"/>
   <CommunityLibrary v-else :key="section" class="atlas-library" v-bind="props" @logout="emit('logout')" @open-map="c=>emit('openMap',c)" @open-operations="c=>emit('openOperations',c)"/>
  </div>
+ <canvas class="atlas-trail" aria-hidden="true" width="0" height="0"/>
 </main>
 </template>
 
@@ -301,14 +403,7 @@ onMounted(load)
 .history-refresh{display:flex;gap:7px;align-items:center;min-height:44px;background:none;border:none;color:var(--text-secondary);font-size:14px}
 .history-refresh:focus-visible,.history-refresh:hover,.home-display-options>summary:hover{color:var(--action-primary)}
 .atlas-history .atlas-history__filters{padding:16px 0 0;margin-bottom:16px}
-.atlas-history :is(td strong,.history-scene-name){text-wrap:balance}
-@media(min-width:1120px) {
- .atlas-home .atlas-history th:nth-child(2){width:23%}
- .atlas-home .atlas-history th:nth-child(4){width:9%}
- .atlas-home .atlas-history th:nth-child(5){width:7%}
- .atlas-home .atlas-history th:last-child{width:max(19%,201px)}
- .atlas-history td:last-child .atlas-history__actions{gap:4px 12px}
-}
+.atlas-history td strong { text-wrap:pretty; }
 @media(max-width:520px) {
  .atlas-home__title .history-refresh{margin-left:auto}
 }
@@ -346,10 +441,15 @@ onMounted(load)
  .atlas-home .atlas-home__content .atlas-case__details dl>div{padding-block:7px}
  .atlas-home .atlas-home__content .atlas-case__ready{padding-block:7px}
 }
-.kitchen-cover { object-position:72% 50%; }
-.patrol-cover { object-position:64% 56%; }
-@media (min-width:901px) and (max-width:1100px) {
- .kitchen-cover { object-position:79% 50%; }
+.atlas-case__visual>.scene-plate { position:absolute; inset:0; }
+.case-actions { display:flex; gap:10px; align-items:stretch; margin-top:12px; }
+.case-actions .case-place { display:inline-flex; align-items:center; justify-content:center; gap:7px; flex:1 0 auto; min-width:36%; padding:0 10px; border:1px solid #9db9ae; background:#f8fbf4; color:var(--action-primary); font-size:16px; font-weight:600; border-radius:7px; }
+.case-actions .case-place:hover { background:var(--color-brand-100); border-color:var(--action-primary); }
+.case-actions .atlas-case__enter { flex:1 1 100%; width:auto; }
+@media (max-width:430px){
+ .case-actions { gap:7px; }
+ .case-actions .case-place { padding-inline:7px; gap:4px; }
+ .case-actions .atlas-case__enter { padding-inline:6px; gap:5px; font-size:16px; }
 }
 .atlas-history__filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:end;margin-bottom:20px}.atlas-history__filters label{display:grid;gap:6px;min-width:0;font-size:var(--ui-meta-size,14px)}.atlas-history__filters input,.atlas-history__filters select{min-width:0;width:100%;min-height:44px;font-size:var(--ui-body-size,16px);padding:8px 12px;border:1px solid var(--border-default);border-radius:var(--radius-sm);background:var(--surface-panel);color:var(--text-primary)}
 .history-filter-actions{grid-column:1/-1;display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap}.history-filter-actions span{margin-right:auto}.history-filter-actions button,.history-pagination button{min-height:44px;border:1px solid var(--border-default);border-radius:var(--radius-sm);padding:8px 14px;font-size:var(--ui-body-size,16px)}.history-pagination{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-top:18px}.history-pagination span{margin-right:auto;font-size:var(--ui-meta-size,14px)}.history-scene-name{display:block;margin-top:4px;font-size:var(--ui-meta-size,14px);color:var(--text-secondary)}.atlas-history button:disabled{opacity:.5;cursor:not-allowed}
@@ -357,7 +457,7 @@ onMounted(load)
 @media(max-width:540px){
  .atlas-home{grid-template-columns:minmax(0,1fr)}
  .atlas-case__views button{padding-inline:clamp(5px,2.5vw,13px);white-space:nowrap}
- .atlas-home__bar>div{min-width:0;flex-wrap:wrap}
+ .atlas-home__bar>div:first-child{min-width:0;flex-wrap:wrap}
  .atlas-home__bar{height:auto;min-height:55px;flex-wrap:wrap;padding-block:10px}
 }
 @media(max-width:420px){.atlas-history__filters{grid-template-columns:minmax(0,1fr)}}

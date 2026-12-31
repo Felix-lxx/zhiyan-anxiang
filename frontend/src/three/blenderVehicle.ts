@@ -53,6 +53,11 @@ export class BlenderVehicle {
     this.radius = (truck ? .516 : .392) * this.body.scale.x
   }
 
+  sensorOrigin() {
+    return this.head?.getWorldPosition(new THREE.Vector3()) ??
+      this.body.localToWorld(new THREE.Vector3(0, 1.6, 0))
+  }
+
   /** Scale the authored slew curve once, keeping its easing and the studio clip intact. */
   limitSlewForBay() {
     const degrees = 42

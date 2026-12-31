@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    svg { color:#194c3f; opacity:.13 }
+    @media (prefers-color-scheme:dark) { svg { color:#bae1ce; opacity:.64 } }
+  </style>
+  <defs>
+    <linearGradient id="fade" x1=".22" y1=".08" x2=".8" y2=".82">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".5" stop-color="white" stop-opacity=".38"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="ink"><rect width="760" height="440" fill="url(#fade)" stroke="none"/></mask>
+    <g id="window">
+      <path d="M0 0h32v21H0zm-2 24h36M10 0v21M22 0v21M0 7h32"/>
+      <path d="M-1 24v6h34v-6m-26 0v6m8-6v6m9-6v6" stroke-width=".8"/>
+    </g>
+    <g id="floor">
+      <use href="#window" x="12"/><use href="#window" x="57"/><use href="#window" x="120"/><use href="#window" x="165"/>
+      <path d="M100 5h10v18h-10zm0 9h10M0 36h210"/>
+    </g>
+    <g id="tower">
+      <path d="M0 318V24h210v294M-5 24v-9h220v9ZM31 15V-2h38v17m55 0v-24h44v24M33-2v-34h23m-31 4h26m-22 5h24M142-9v-40m-14 9h28m-23-5h18M93 25v294m24-294v294"/>
+      <use href="#floor" y="35"/>
+      <use href="#floor" y="77"/>
+      <use href="#floor" y="119"/>
+      <use href="#floor" y="161"/>
+      <use href="#floor" y="203"/>
+      <use href="#floor" y="245"/>
+      <path d="M4 318h198M86 318v-36h38v36m-19-36v36m-26-36v-6h52v6zM9 317v-28h61v28m-46-28v28m31-28v28m85 0v-28h61v28m-31-28v28"/>
+    </g>
+    <path id="lamp" d="M-4 0v-133q0-24 30-24h6v6H16q-13 1-13 18V0ZM-14-125h28m-25-6h22m-22 34h22M0-157v-16"/>
+    <path id="tree" d="M-3 0v-55l-23-21m29 76v-42l20-20M-3-19c-22-5-31-18-27-30-18-12-7-37 1-41-3-26 25-38 39-28 20-8 34 16 30 31 17 14 12 33-1 40 3 16-16 28-36 28M0-41v-54m-1 21 16-16"/>
+  </defs>
+  <g mask="url(#ink)">
+    <g stroke-width="1" stroke-dasharray="6 8">
+      <path d="M86 366h687M124 323h680M169 280h605M99 237h682M132 194h671M159 151h625M192 108h560M233 65h543"/>
+    </g>
+    <use href="#tower" transform="translate(150 172) scale(.74)"/>
+    <use href="#tower" transform="translate(365 83)"/>
+    <use href="#tower" transform="translate(641 145) scale(.9)"/>
+    <path d="M78 402h695m-719 8h729m-683 16h690" stroke-width="1.2"/>
+    <path d="M190 215q74 51 125 0t129-29M223 191q31 43 82 34t101-54M536 198q79 63 147 0M574 203q66 50 109 4" stroke-width="1"/>
+    <use href="#lamp" x="313" y="402"/><use href="#lamp" x="682" y="402"/>
+    <use href="#tree" transform="translate(258 400) scale(.84)"/>
+    <use href="#tree" transform="translate(598 402) scale(1.16)"/>
+    <use href="#tree" transform="translate(738 401) scale(.8)"/>
+  </g>
+</svg>

@@ -16,6 +16,20 @@ SNAPSHOT_INTERVAL_SECONDS = 5
 MAX_SNAPSHOTS_PER_DRILL = 120
 
 
+def _latest_snapshot(
+    session: Session, drill_id: str, *, through: int | None = None,
+) -> DrillStateSnapshot | None:
+    # MySQL can exhaust its sort buffer if it sorts the entire JSON payload.
+    # Rank only IDs, then read the winning row in the same statement.
+    ids = select(DrillStateSnapshot.id).where(DrillStateSnapshot.drill_session_id == drill_id)
+    if through is not None:
+        ids = ids.where(DrillStateSnapshot.elapsed_seconds <= through)
+    latest_id = ids.order_by(
+        DrillStateSnapshot.elapsed_seconds.desc(), DrillStateSnapshot.created_at.desc(),
+    ).limit(1).scalar_subquery()
+    return session.scalar(select(DrillStateSnapshot).where(DrillStateSnapshot.id == latest_id))
+
+
 def persist_snapshot(
     session: Session,
     drill: DrillSession,
@@ -26,12 +40,7 @@ def persist_snapshot(
     version = payload.get("state_version")
     if not version:
         return None
-    latest = session.scalar(
-        select(DrillStateSnapshot)
-        .where(DrillStateSnapshot.drill_session_id == drill.id)
-        .order_by(DrillStateSnapshot.elapsed_seconds.desc(), DrillStateSnapshot.created_at.desc())
-        .limit(1)
-    )
+    latest = _latest_snapshot(session, drill.id)
     if latest and latest.state_version == version:
         return latest
     elapsed = int(payload.get("elapsed_seconds", 0))
@@ -79,10 +88,13 @@ def persist_snapshot(
 
 
 def load_snapshot(session: Session, drill_id: str, version: str | None = None) -> dict | None:
-    query = select(DrillStateSnapshot).where(DrillStateSnapshot.drill_session_id == drill_id)
     if version:
-        query = query.where(DrillStateSnapshot.state_version == version)
-    record = session.scalar(query.order_by(DrillStateSnapshot.elapsed_seconds.desc(), DrillStateSnapshot.created_at.desc()).limit(1))
+        record = session.scalar(select(DrillStateSnapshot).where(
+            DrillStateSnapshot.drill_session_id == drill_id,
+            DrillStateSnapshot.state_version == version,
+        ))
+    else:
+        record = _latest_snapshot(session, drill_id)
     if not record:
         return None
     payload = decode_snapshot(record.payload)
@@ -118,10 +130,7 @@ def restore_engine_checkpoint(session: Session, drill_id: str, world: dict, elap
     from app.services.simulation_checkpoints import recall, remember
     if recall(world, elapsed) is not None:
         return
-    record = session.scalar(select(DrillStateSnapshot).where(
-        DrillStateSnapshot.drill_session_id == drill_id,
-        DrillStateSnapshot.elapsed_seconds <= elapsed,
-    ).order_by(DrillStateSnapshot.elapsed_seconds.desc(), DrillStateSnapshot.created_at.desc()).limit(1))
+    record = _latest_snapshot(session, drill_id, through=elapsed)
     if record:
         payload = decode_snapshot(record.payload)
         if payload:

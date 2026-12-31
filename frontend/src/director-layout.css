@@ -72,11 +72,15 @@ html .operations-center--immersive>.director-stage .twin-stage--indoor .spatial-
 html .operations-center--immersive>.director-stage .twin-stage--indoor .spatial-tool-rack :is(.resident-command-inline,.spatial-event-group) { grid-column:1/-1; }
 html .operations-center--immersive>.director-stage .twin-stage--indoor .scene-spatial-footer { flex:0 1 auto; margin-left:auto; }
 html .operations-center--immersive>.director-stage .scene-spatial-footer { display:flex; align-items:flex-start; gap:12px; flex:0 0 auto; margin-top:auto; }
-html .operations-center--immersive>.director-stage .twin-stage__legend :is(span,small){font-size:16px;line-height:1.5}
-html .operations-center--immersive>.director-stage .twin-stage__legend { position:relative; inset:auto; flex:1; min-width:0; width:auto; max-width:none; max-height:112px; overflow:auto; padding:8px; pointer-events:auto; }
+html .operations-center--immersive>.director-stage .twin-stage__legend :is(span,small) { font-size:var(--ui-meta-size); line-height:1.45; }
+html .operations-center--immersive>.director-stage .twin-stage__legend {
+  position:relative; inset:auto; flex:0 1 auto; min-width:0; width:fit-content; max-width:min(100%,424px); max-height:116px;
+  overflow:auto; padding:9px 14px; gap:6px 16px; pointer-events:auto; border:1px solid var(--field-line);
+  border-radius:10px; background:#0c241eed; color:#d8e7df;
+}
 html .operations-center--immersive>.director-stage .indoor-toggle { position:relative; inset:auto; flex:0 0 auto; min-height:44px; pointer-events:auto; }
-html .operations-center--immersive>.director-stage .director-rail { position:absolute; inset:auto 20px var(--scene-bottom) auto; display:flex; width:auto; height:56px; max-height:none; }
-html .operations-center--immersive>.director-stage .director-rail>button { height:48px; min-height:44px; }
+html .operations-center--immersive>.director-stage .director-rail { position:absolute; inset:auto 16px var(--scene-bottom) auto; display:flex; width:auto; height:56px; max-height:none; }
+html .operations-center--immersive>.director-stage .director-rail>button { height:46px; min-height:44px; }
 html .operations-center--immersive>.director-stage :is(.twin-inspector,.resident-pov-hud) {
   display:block;
   inset:calc(var(--scene-panel-top,84px) + 82px) 20px auto auto; width:var(--scene-inspector-width); max-width:calc(100% - var(--scene-left) - 24px);
@@ -86,7 +90,7 @@ html .operations-center--immersive>.director-stage :is(.training-panel,.experien
 html .operations-center--immersive>.director-stage .training-panel { display:flex; flex-direction:column; padding:0; overflow:hidden; }
 html .operations-center--immersive>.director-stage .director-drawer { inset:var(--scene-panel-top,84px) 20px calc(var(--director-timeline) + 82px) auto; width:min(440px,calc(100% - var(--scene-left) - 20px)); max-height:none; }
 html .operations-center--immersive>.director-stage .director-drawer>header { flex:0 0 auto; position:sticky; top:0; z-index:3; background:var(--surface-panel,#102d26); }
-.director-training-body { flex:1 1 auto; min-height:0; overflow:auto; padding:0 20px 20px; overscroll-behavior:contain; scrollbar-gutter:stable; }
+.director-training-body { flex:1 1 auto; min-height:0; overflow:auto; padding:0 var(--field-pad) 20px; overscroll-behavior:contain; scrollbar-color:#597e6f transparent; }
 .director-training-body>.community-operations { margin-top:0; border-top:0; }
 .director-training-body>.training-journey { padding-inline:0; }
 html .operations-center--immersive>.scene-assistant { position:fixed; z-index:120; inset:calc(var(--director-topbar) + var(--scene-panel-top,84px)) 20px calc(var(--director-timeline) + 82px) auto; width:min(480px,calc(100vw - var(--scene-left) - 40px)); max-height:none; }
@@ -167,7 +171,6 @@ html .operations-center--immersive.coach-open>.director-stage :is(.director-metr
   html .operations-center--immersive.drawer-open>.director-stage>:not(.director-drawer):not(.ui-toast) { visibility:hidden; }
 }
 html .operations-center--immersive.drawer-open>.director-stage .director-drawer>.drawer-list { flex:1; min-height:0; overscroll-behavior:contain; }
-html .operations-center--immersive .director-drawer>.training-journey { flex:1; min-height:0; overflow:auto; padding:20px; overscroll-behavior:contain; scrollbar-gutter:stable; }
 .director-workspace-back { display:flex; align-items:center; justify-content:flex-start; flex:0 0 auto; gap:8px; min-height:44px; padding:10px 18px; font:inherit; font-size:14px; color:var(--text-primary); background:var(--surface-panel); border:0; border-bottom:1px solid var(--border-default); cursor:pointer; }
 .director-workspace-back:focus-visible { outline:2px solid var(--text-primary); outline-offset:-3px; }
 @media(min-width:761px) and (max-width:1100px) {
@@ -270,8 +273,3 @@ html .operations-center--immersive .exercise-timeline.exercise-timeline--progres
 }
 html .operations-center--immersive .atlas-director-modes button { font-size:14px; }
 html .operations-center--immersive .atlas-director-modes svg { width:20px; height:20px; min-width:20px; flex:none; }
-html .atlas-director .director-rail>button[data-director-action=missions]>b,
-html .atlas-director .director-rail>button[data-director-action=report]>em {
-  display:inline-flex; align-items:center; justify-content:center; min-width:20px;
-  padding:1px 4px; font-size:14px; line-height:1.4; font-style:normal; color:#d9efdf;
-}

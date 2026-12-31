@@ -75,6 +75,18 @@
 
 [data-ui-theme="immersive"] {
   color-scheme: dark;
+  --field-surface: #102b25;
+  --field-toolbar: #13362e;
+  --field-control: #193b33;
+  --field-inset: #0b231e;
+  --field-line: #33544a;
+  --field-text: #eff5ed;
+  --field-muted: #b1c8bd;
+  --field-accent: #a7e3c6;
+  --field-selected: #235344;
+  --field-amber: #f0c18b;
+  --field-coral: #f5b29a;
+  --field-pad: clamp(14px,1.22vw,26px);
   --surface-page: var(--color-brand-950);
   --surface-panel: #0a2722;
   --surface-raised: #10342e;

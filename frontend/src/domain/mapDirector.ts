@@ -102,7 +102,10 @@ export function title(p:Placement) {
   return palette[p.kind].name
 }
 export function address(p:Placement,site:SurveySite) {
-  if(p.edge_ids.length) return site.edges.find(e=>p.edge_ids.includes(e.id))?.name+(p.edge_ids.length>1?' 等':'')
+  if(p.edge_ids.length) {
+    const edge=site.edges.find(e=>p.edge_ids.includes(e.id))
+    return edge ? edge.name+(p.edge_ids.length>1?' 等':'') : '未匹配路段'
+  }
   const obj=site.objects.find(o=>o.id===p.object_id)
   if(!obj)return '室外 ('+roundM(p.x)+', '+roundM(p.y)+')'
   if(!canEnter(p)||obj.type!=='building')return obj.name

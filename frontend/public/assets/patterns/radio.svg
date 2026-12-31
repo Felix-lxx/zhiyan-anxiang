@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    svg { color:#194c3f; opacity:.13 }
+    @media (prefers-color-scheme:dark) { svg { color:#bae1ce; opacity:.64 } }
+  </style>
+  <defs>
+    <linearGradient id="fade" x1=".22" y1=".08" x2=".8" y2=".82">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".5" stop-color="white" stop-opacity=".38"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="ink"><rect width="760" height="440" fill="url(#fade)" stroke="none"/></mask>
+  </defs>
+  <g mask="url(#ink)">
+    <g transform="translate(554 298) rotate(13)">
+      <path d="M-78-102q0-12 12-12H66q12 0 12 12v224q0 20-17 20H-61q-17 0-17-20ZM-66-96H66V116H-66Z" stroke-width="2.3"/>
+      <path d="M-61-114v-15h30v15m-26-15v-32h22v32m-18-32v-119q7-12 14 0v119M13-114v-16h38v16m-33-16v-15h28v15M-78-38h-11v53h11m156 8h7v22h-7"/>
+      <rect x="-47" y="-76" width="94" height="46" rx="4"/>
+      <path d="M-35-47v-3m6 3v-10m6 10v-15m6 15v-21m24 7h28v13H7zM35-57h4v6h-4"/>
+      <path d="M-28-8h56M-44 3h88M-44 14h88M-44 25h88M-28 36h56" stroke-width="3"/>
+      <path d="M-45 55h24v11h-24zm33 0h24v11h-24zm33 0h24v11H21z"/>
+      <path d="M-45 74h24v11h-24zm33 0h24v11h-24zm33 0h24v11H21z"/>
+      <path d="M-45 93h24v11h-24zm33 0h24v11h-24zm33 0h24v11H21z"/>
+      <path d="M-111-135a92 92 0 0 1 0-130M-134-112a125 125 0 0 1 0-176M-158-88a158 158 0 0 1 0-224M19-135a92 92 0 0 0 0-130M42-112a125 125 0 0 0 0-176M66-88a158 158 0 0 0 0-224"/>
+    </g>
+    <path d="M0 342h118l23-26 14 37 16-56 24 88 25-71 21 27h53l16-14 13 16 8-5 14 38 40-102 22 69h51m178 0h42l12-30 8 51 24-60 12 42 35-8" stroke-width="2.5"/>
+  </g>
+</svg>

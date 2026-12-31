@@ -4,6 +4,8 @@ import { computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmo
 import { sendCommand } from '../api/commands'
 import type { Scene } from '../domain/models'
 import type { SurveySite } from '../domain/patrol'
+import { address } from '../domain/mapDirector'
+import { useReveal } from '../composables/workspaceMotion'
 import { steps, shelves, tools, nearbyNode, buildingOnRoad, placementName, walkingPreview, type Tool } from '../domain/map-workshop'
 import { copyGraph, distance, projectPoint, simplifyStroke, snapRoadPoint, type RoadVersion } from '../domain/road-sketch'
 import { useMapExercise } from './useMapExercise'
@@ -572,30 +574,21 @@ watch(()=>route.query,()=>void locatePreparationIssue())
 const inspector=ref<InstanceType<typeof ExerciseInspector>|null>(null)
 const taskDirty=ref(false)
 const unsaved=computed(()=>design.dirty||taskDirty.value)
-// Keep the map fixed while the controls move. Interrupt a previous transition
-// immediately if the operator jumps through several steps in quick succession.
-watch(()=>design.step, async (step,previous,onCleanup)=>{
-  const animations:Animation[]=[]
-  let cancelled=false
-  onCleanup(()=>{cancelled=true;animations.forEach(animation=>animation.cancel())})
-  if(document.documentElement.dataset.reduceMotion==='true'||window.matchMedia('(prefers-reduced-motion: reduce)').matches)return
-  await nextTick()
-  const board=canvasRef.value?.closest('.map-workbench')
-  if(cancelled||!board)return
-  const direction=step>previous?1:-1
-  const ease='cubic-bezier(.19,.84,.28,1)'
-  const inspector=board.querySelector('.map-inspector')
-  if(inspector)animations.push(inspector.animate([
-    {transform:'translateX('+direction*15+'px)',opacity:.48},
-    {transform:'translateX(0)',opacity:1},
-  ],{duration:300,easing:ease}))
-  board.querySelectorAll('.workshop-shelf > section,.workshop-shelf > .workshop-index').forEach((section,i)=>{
-    animations.push(section.animate([
-      {transform:'translateY('+direction*10+'px)',opacity:.28},
-      {transform:'translateY(0)',opacity:1},
-    ],{duration:240,delay:i*32,easing:ease,fill:'backwards'}))
-  })
-})
+// Keep the canvas stationary. Only the controls follow the step indicator.
+useReveal(()=>design.step,[
+  '.map-workbench .workshop-shelf > section,.map-workbench .workshop-index',
+  '.map-workbench .map-inspector',
+],(step,previous)=>step>previous?'right':'left')
+
+const highlight = ref<{x:number;y:number}>()
+function locateRow(event:Event) {
+  const row=(event.target as Element).closest<HTMLElement>('[data-map-x]')
+  highlight.value=row ? {x:Number(row.dataset.mapX),y:Number(row.dataset.mapY)} : undefined
+}
+watch([()=>design.step,activeLayer],()=>{
+  highlight.value=undefined
+  canvasRef.value?.closest('.map-workbench')?.querySelector('.workshop-shelf')?.scrollTo(0,0)
+},{flush:'post'})
 const running=ref(false)
 function commitTask(){
   return design.step!==3||!taskDirty.value||!!inspector.value?.submitTask()
@@ -903,7 +896,7 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',keyboard))
 </script>
 
 <template>
-  <component :is="embedded?'section':'main'" :id="embedded?undefined:'main-content'" class="workspace-shell map-editor map-workshop" :class="{'map-workshop--embedded':embedded}">
+  <component :is="embedded?'section':'main'" :id="embedded?undefined:'main-content'" class="workspace-shell map-editor map-workshop" :data-step="design.step" :class="{'map-workshop--embedded':embedded}">
     <header v-if="!embedded" class="workspace-header">
       <button class="workspace-brand workspace-brand--button" type="button" @click="emit('back')"><AppIcon name="back" />智演安巷</button>
       <div class="workspace-header__tools"><button class="text-action" type="button" @click="emit('openScenes')"><AppIcon name="tasks" />场景草稿</button><button class="text-action" type="button" @click="emit('back')">返回项目登记</button></div>
@@ -927,9 +920,46 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',keyboard))
       </nav>
 
       <div class="map-workbench">
+        <aside class="map-index workshop-shelf" aria-label="地图工具箱"
+          @pointerover="locateRow" @focusin="locateRow" @pointerleave="highlight=undefined" @focusout="highlight=undefined"
+          @click="highlight=undefined">
+          <div v-if="!design.step" class="map-layer-tabs" role="tablist" aria-label="地图图层"><button :aria-selected="activeLayer === 'objects'" role="tab" type="button" @click="setLayer('objects')">空间对象</button><button :aria-selected="activeLayer === 'network'" role="tab" type="button" @click="setLayer('network')">道路网络</button></div>
+          <section v-for="group in shelves[design.step]" :key="group.title">
+            <h3>{{group.title}}</h3>
+            <div class="workshop-tiles">
+              <button v-for="kind in group.items" :key="kind" type="button" :data-kind="kind" :aria-pressed="design.tool===kind" :style="{'--tool':tools[kind][2]}" :disabled="busy||isNetworkLoading||isLoading"
+                @pointerdown="beginToolDrag(kind,$event)" @pointermove="hoverTool" @pointerup="endToolDrag" @pointercancel="cancelPointer"
+                @click="!skipLayerChange&&chooseTool(kind)">
+                <AppIcon :name="tools[kind][1]" :size="24"/><span>{{tools[kind][0]}}</span>
+              </button>
+            </div>
+          </section>
+          <div class="workshop-index" v-if="!design.step">
+            <h3>{{activeLayer==='objects'?'已放置':'路口'}} <span>{{activeLayer==='objects'?objects.length:nodes.length}}</span></h3>
+            <button v-for="item in activeLayer==='objects'?objects:[]" :key="item.id" :data-map-x="item.geometry.x" :data-map-y="item.geometry.y" type="button" :style="{'--tool':color(item.object_type)}" :aria-pressed="selectedObjectId===item.id" @click="setTool('select');selectObject(item)">
+              <AppIcon :name="symbol(item.object_type)" :size="22"/><span>{{item.name}}</span>
+              <small v-if="item.object_type==='building'&&item.properties.floors">{{item.properties.floors}} 层</small>
+            </button>
+            <button v-for="n in activeLayer==='network'?nodes:[]" :key="n.id" :data-map-x="n.x" :data-map-y="n.y" type="button" :aria-pressed="selectedNodeId===n.id" @click="design.tool==='connect'?handleNodeClick(n):(setTool('select'),selectNode(n))">
+              <AppIcon :name="n.is_exit?'door':'junction'" :size="22"/><span>{{n.name}}</span><small v-if="n.is_exit">出口</small>
+            </button>
+          </div>
+          <div v-else-if="design.step===1" class="workshop-index">
+            <h3>住宅楼 <span>{{design.buildings.length}}</span></h3>
+            <button v-for="b in design.buildings" :key="b.id" :data-map-x="b.x" :data-map-y="b.y" type="button" :aria-pressed="design.routeHome===b.id" @click="design.routeHome=b.id;chooseTool('escape')"><AppIcon name="building" :size="22"/><span>{{b.name}}</span><small v-if="b.floors">{{b.floors}} 层</small></button>
+          </div>
+          <div v-else class="workshop-index">
+            <h3>布置清单 <span>{{sceneMarkers.length}}</span></h3>
+            <button v-for="m in sceneMarkers" :key="m.index" type="button" :data-map-x="m.x" :data-map-y="m.y"
+              :style="{'--tool':color(m.p.kind)}" :aria-pressed="design.selected===m.index" @click="pickMarker(m.index)">
+              <AppIcon :name="symbol(m.p.kind)" :size="22"/>
+              <span>{{placementName(m.p)}}<small>{{address(m.p,projection??site)}}</small></span>
+              <small v-if="m.p.at_s">{{m.p.at_s}} 秒</small>
+            </button>
+          </div>
+        </aside>
         <section class="map-stage" aria-label="社区地图编辑画布">
           <div class="map-toolrail" role="toolbar" aria-label="地图编辑工具">
-            <div v-if="!design.step" class="map-layer-tabs" role="tablist" aria-label="地图图层"><button :aria-selected="activeLayer === 'objects'" role="tab" type="button" @click="setLayer('objects')">空间对象</button><button :aria-selected="activeLayer === 'network'" role="tab" type="button" @click="setLayer('network')">道路网络</button></div>
             <template v-if="design.step">
               <button v-if="design.step!==4" type="button" :aria-pressed="!design.tool&&!erasing" @click="setTool('select')"><AppIcon name="move"/>选择与拖动</button>
               <span class="rail-hint">{{mapHint}}</span>
@@ -943,10 +973,10 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',keyboard))
             </template>
             </template>
             <div class="workshop-history" role="group" aria-label="编辑操作">
-              <button type="button" :title="(history.previous?'撤销'+history.previous.label:'撤销')+' (Ctrl+Z)'" aria-label="撤销" :disabled="busy||!history.previous" @click="undoEdit(true)"><AppIcon name="undo" :size="17"/>撤销</button>
-              <button type="button" :title="(history.next?'重做'+history.next.label:'重做')+' (Ctrl+Y)'" aria-label="重做" :disabled="busy||!history.next" @click="undoEdit(false)"><AppIcon name="redo" :size="17"/>重做</button>
-              <button v-if="design.step!==4" type="button" title="点选地图内容擦除，Esc 退出" :aria-pressed="erasing" :disabled="busy" @click="toggleErase"><AppIcon name="eraser" :size="18"/>{{erasing?'退出擦除':'擦除'}}</button>
-              <button v-if="selectedLabel" type="button" class="workshop-remove" :title="'删除'+selectedLabel+' (Delete)'" aria-label="删除选中项" :disabled="busy" @click="deleteSelection"><AppIcon name="bin" :size="17"/>删除</button>
+              <button type="button" :title="(history.previous?'撤销'+history.previous.label:'撤销')+' (Ctrl+Z)'" aria-label="撤销" :disabled="busy||!history.previous" @click="undoEdit(true)"><AppIcon name="undo" :size="17"/><span>撤销</span></button>
+              <button type="button" :title="(history.next?'重做'+history.next.label:'重做')+' (Ctrl+Y)'" aria-label="重做" :disabled="busy||!history.next" @click="undoEdit(false)"><AppIcon name="redo" :size="17"/><span>重做</span></button>
+              <button v-if="design.step!==4" type="button" :aria-label="erasing?'退出擦除':'擦除'" title="点选地图内容擦除，Esc 退出" :aria-pressed="erasing" :disabled="busy" @click="toggleErase"><AppIcon name="eraser" :size="18"/><span>{{erasing?'退出擦除':'擦除'}}</span></button>
+              <button v-if="selectedLabel" type="button" class="workshop-remove" :title="'删除'+selectedLabel+' (Delete)'" aria-label="删除选中项" :disabled="busy" @click="deleteSelection"><AppIcon name="bin" :size="17"/><span>删除</span></button>
             </div>
             <button v-if="!design.step" class="map-check-button" type="button" :data-has-issues="planningIssues.length > 0" :aria-expanded="diagnosticsOpen" @click="diagnosticsOpen = !diagnosticsOpen"><AppIcon name="pulse" />规划检查 {{ planningIssues.length }}</button>
             <span class="map-coordinate-readout">X {{ +pointerPoint.x.toFixed(1) }} · Y {{ +pointerPoint.y.toFixed(1) }}</span>
@@ -957,36 +987,7 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',keyboard))
             <span>选择具体对象后可拖动或用方向键移动，坐标保持真实位置。</span>
           </label>
 
-          <div class="map-sheet">
-            <aside class="map-index workshop-shelf" aria-label="地图工具箱">
-              <section v-for="group in shelves[design.step]" :key="group.title">
-                <h3>{{group.title}}</h3>
-                <div class="workshop-tiles">
-                  <button v-for="kind in group.items" :key="kind" type="button" :data-kind="kind" :aria-pressed="design.tool===kind" :style="{'--tool':tools[kind][2]}" :disabled="busy||isNetworkLoading||isLoading"
-                    @pointerdown="beginToolDrag(kind,$event)" @pointermove="hoverTool" @pointerup="endToolDrag" @pointercancel="cancelPointer"
-                    @click="!skipLayerChange&&chooseTool(kind)">
-                    <AppIcon :name="tools[kind][1]" :size="24"/><span>{{tools[kind][0]}}</span>
-                  </button>
-                </div>
-              </section>
-              <div class="workshop-index" v-if="!design.step">
-                <h3>{{activeLayer==='objects'?'已放置':'路口'}} · {{activeLayer==='objects'?objects.length:nodes.length}}</h3>
-                <button v-for="item in activeLayer==='objects'?objects:[]" :key="item.id" type="button" :aria-pressed="selectedObjectId===item.id" @click="setTool('select');selectObject(item)">
-                  <AppIcon :name="symbol(item.object_type)" :size="17"/>{{item.name}}
-                </button>
-                <button v-for="n in activeLayer==='network'?nodes:[]" :key="n.id" type="button" :aria-pressed="selectedNodeId===n.id" @click="design.tool==='connect'?handleNodeClick(n):(setTool('select'),selectNode(n))">
-                  <AppIcon :name="n.is_exit?'door':'junction'" :size="17"/>{{n.name}}
-                </button>
-              </div>
-              <div v-else-if="design.step===1" class="workshop-index">
-                <h3>住宅楼 · {{design.buildings.length}}</h3>
-                <button v-for="b in design.buildings" :key="b.id" type="button" :aria-pressed="design.routeHome===b.id" @click="design.routeHome=b.id;chooseTool('escape')"><AppIcon name="building" :size="17"/>{{b.name}}</button>
-              </div>
-              <div v-else class="workshop-index">
-                <h3>布置清单 · {{sceneMarkers.length}}</h3>
-                <button v-for="m in sceneMarkers" :key="m.index" type="button" :aria-pressed="design.selected===m.index" @click="pickMarker(m.index)"><AppIcon :name="symbol(m.p.kind)" :size="17"/>{{placementName(m.p)}}</button>
-              </div>
-            </aside>
+          <div class="map-sheet" :data-step="design.step">
           <div v-if="(activeLayer === 'objects' && isLoading) || (activeLayer === 'network' && isNetworkLoading)" class="map-canvas map-canvas--state">正在读取社区空间数据…</div>
           <div v-else-if="(activeLayer === 'objects' && loadError) || (activeLayer === 'network' && networkError && !nodes.length && !design.tool)" class="map-canvas map-canvas--state map-canvas--error" role="alert"><p>{{ activeLayer === 'objects' ? loadError : networkError }}</p><button class="secondary-button" type="button" @click="activeLayer === 'objects' ? loadObjects() : loadNetwork()">重新加载</button></div>
           <div v-else ref="canvasRef" class="map-canvas map-canvas--interactive" :data-tool="canvasTool" :data-placing="design.tool" :data-stage="design.step" @click="handleCanvasClick" @pointerdown="beginDrawing" @pointermove="movePointer" @pointerup="endPointer" @pointercancel="cancelPointer">
@@ -1026,9 +1027,10 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',keyboard))
             </template>
             <button v-for="m in sceneMarkers" :key="'placement-'+m.index" type="button" class="workshop-placement" :data-selected="design.selected===m.index" :data-kind="m.p.kind"
               :style="{left:(dragPlacement?.index===m.index&&dragPlacement.moved?dragPlacement.point.x:m.x)+'%',top:(dragPlacement?.index===m.index&&dragPlacement.moved?dragPlacement.point.y:m.y)+'%',background:color(m.p.kind),'--shift':m.offset*16+'px'}"
-              :title="placementName(m.p)" :aria-label="placementName(m.p)" @pointerdown.stop="beginMarker(m.index,$event)" @click.stop="!skipLayerChange&&pickMarker(m.index)">
+              :title="address(m.p,projection??site)" :aria-label="placementName(m.p)+' · '+address(m.p,projection??site)" @pointerdown.stop="beginMarker(m.index,$event)" @click.stop="!skipLayerChange&&pickMarker(m.index)">
               <AppIcon :name="symbol(m.p.kind)" :size="20"/><small v-if="m.p.at_s">+{{m.p.at_s}}s</small><small v-else-if="m.p.count>1">×{{m.p.count}}</small>
             </button>
+            <i v-if="highlight" class="workshop-locator" aria-hidden="true" :style="{left:highlight.x+'%',top:highlight.y+'%'}"/>
             <div v-if="draftPoint || placementPreview" class="map-draft-marker" :style="{ left: `${placementPreview?.x??draftPoint?.x}%`, top: `${placementPreview?.y??draftPoint?.y}%` }"><span>待保存</span></div>
             <button v-for="issue in planningIssues.filter((item) => !design.step && !design.tool && item.layer === activeLayer && item.point)" :key="issue.id" class="map-diagnostic-pin" :data-tone="issue.tone" :style="{ left: `${issue.point?.x}%`, top: `${issue.point?.y}%` }" type="button" :aria-label="issue.title" @click.stop="focusIssue(issue)">!</button>
             <aside v-if="diagnosticsOpen" class="map-diagnostics" aria-label="规划检查结果"><div><strong>规划检查</strong><button type="button" aria-label="关闭规划检查" @click="diagnosticsOpen = false"><AppIcon name="close" /></button></div><p v-if="!planningIssues.length">当前未发现基础空间配置问题。</p><button v-for="issue in planningIssues" v-else :key="issue.id" type="button" :data-tone="issue.tone" @click="focusIssue(issue)"><strong>{{ issue.title }}</strong><span>{{ issue.detail }}</span></button></aside>

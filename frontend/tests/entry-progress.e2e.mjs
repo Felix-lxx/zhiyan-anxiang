@@ -16,7 +16,7 @@ try {
   await holder.evaluate(() => new Promise(resolve => {
     void navigator.locks.request('zhiyan-refresh-session', () => new Promise(() => resolve(true)))
   }))
-  await page.route('**/api/v1/health', route => route.fulfill({ json: { status: 'healthy', database: { status: 'healthy' } } }))
+
   await page.route('**/api/v1/auth/refresh*', route => route.fulfill({ status: 204 }))
   await page.goto(base + '/projects')
   const progress = page.getByRole('progressbar')
@@ -31,15 +31,13 @@ try {
   await holder.close()
   await page.getByRole('button', { name: '重新加载' }).click()
   await page.waitForURL('**/login')
-  await page.locator('.atlas-health [data-healthy=true]').waitFor()
+  await page.locator('#password:enabled').waitFor()
   for (const [width, height] of [[1366, 768], [1920, 1080], [390, 844]]) {
     await page.setViewportSize({ width, height })
-    const chip = await page.locator('.atlas-health').boundingBox()
     const brand = await page.locator('.atlas-login__brand').boundingBox()
     const panel = await page.locator('.atlas-login__scene').boundingBox()
-    assert(chip.width < 150 && chip.y >= brand.y + brand.height)
-    assert(Math.abs(panel.x + panel.width - chip.x - chip.width) <= 26)
-    assert(Math.abs(panel.y + panel.height - chip.y - chip.height) <= 26)
+    assert(brand.y >= panel.y && brand.y + brand.height <= panel.y + panel.height + 1)
+    assert.equal(await page.locator('.atlas-login__scene :is(a,button)').count(), 0)
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
   }
   await page.setViewportSize({ width: 1366, height: 768 })
@@ -53,7 +51,7 @@ try {
   assert(await page.getByRole('button', { name: '进入工作台' }).isEnabled())
   assert(await page.locator('#password').isEnabled())
   assert.deepEqual(errors, [])
-  console.log('Entry progress, blocked session, retry, login timeout and status placement passed')
+  console.log('Entry progress, blocked session, retry, login timeout and control-free scene passed')
 } finally {
   await browser.close()
 }

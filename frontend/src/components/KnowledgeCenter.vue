@@ -10,6 +10,8 @@ import KnowledgeReader from './KnowledgeReader.vue'
 import KnowledgeObservation from './KnowledgeObservation.vue'
 import SpeechInput from './SpeechInput.vue'
 import AppIcon from './AppIcon.vue'
+import ExhibitCanvas, { type ExhibitPoint } from './ExhibitCanvas.vue'
+import { useReveal } from '../composables/workspaceMotion'
 import '../knowledge.css'
 
 const props = defineProps<{ apiBaseUrl:string; accessToken:string }>()
@@ -31,6 +33,18 @@ const editor = ref<HTMLTextAreaElement>()
 const icons:Record<string,string> = {'官方资料':'book','社区与场景':'building','楼内与厨房':'door','夜班与住户':'users',
   '充电棚与调度':'route','参演与回执':'tasks','助手与方案':'brain','评分与复盘':'award','知识维护':'inspect','我的资料':'person'}
 const topicNames = computed(() => Array.from(new Set([...Object.keys(icons), ...Object.keys(topics.value)])).filter(key => topics.value[key] || key === topic.value))
+const featured:ExhibitPoint[] = [
+  {id:'community',name:'社区与场景',side:'left',top:35},
+  {id:'official',name:'官方资料',side:'left',top:74},
+  {id:'kitchen',name:'楼内与厨房',side:'right',top:24},
+  {id:'dispatch',name:'充电棚与调度',side:'right',top:68},
+]
+const exhibitTopics=computed(()=>featured.filter(p=>topics.value[p.name]>0)
+  .map(p=>({...p,count:topics.value[p.name]})))
+const browsing=computed(()=>mode.value==='detail'&&!selected.value)
+const catalogList=ref<HTMLElement>()
+useReveal(()=>documents.value,['.knowledge-center__list > button'],'left')
+useReveal(()=>mode.value,['.knowledge-center__detail>h2,.knowledge-center__document-heading','.knowledge-center__detail>form,.wiki-home'],'right')
 let filterTimer: ReturnType<typeof setTimeout>
 function filterCatalog() {
   clearTimeout(filterTimer)
@@ -43,7 +57,9 @@ function browseTopic(name:string) {
   }
 }
 function setTopic(name:string) {
+  clearTimeout(filterTimer)
   topic.value = name
+  catalogList.value?.scrollTo({top:0})
   if(page.value!==1) page.value=1
   else void load()
 }
@@ -255,7 +271,7 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(filterTimer);generation++;detail
 </script>
 
 <template>
-  <section ref="workspace" class="knowledge-center" aria-label="知识与预案">
+  <section ref="workspace" class="knowledge-center" :class="{'is-browsing':browsing}" aria-label="知识与预案">
     <header class="knowledge-center__heading"><div><h1>知识与预案</h1></div><div class="knowledge-center__actions"><button v-if="selected||mode!=='detail'" type="button" :disabled="busy" @click="home"><AppIcon name="book"/>Wiki 首页</button><button type="button" @click="mode='search';error='';notice=''" :disabled="busy"><AppIcon name="search"/>检索资料</button><button type="button" @click="create" :disabled="busy"><AppIcon name="plus"/>添加资料</button></div></header>
     <div class="knowledge-center__filters">
       <label>使用范围<select v-model="community" :disabled="busy||(mode==='new'&&!!revisionOf)"><option value="">通用与我的未关联资料</option><option v-for="item in communities" :key="item.id" :value="item.id">{{item.name}}</option></select></label>
@@ -263,12 +279,20 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(filterTimer);generation++;detail
     </div>
     <p v-if="error" class="knowledge-center__error" role="alert">{{error}} <button type="button" @click="load">重新读取</button></p><p v-if="notice" class="knowledge-center__notice" role="status">{{notice}}</p>
     <div class="knowledge-center__grid">
-      <aside class="knowledge-center__catalog" aria-label="资料目录"><h2>资料目录</h2>
+      <aside class="knowledge-center__catalog" aria-label="资料目录">
+        <h2>资料目录 <small class="catalog-total">{{total}} 篇</small></h2>
         <div class="wiki-filters">
-          <input v-model="titleFilter" aria-label="按标题筛选" type="search" placeholder="按标题筛选资料" maxlength="200" @input="filterCatalog"/>
+          <div class="catalog-filter"><AppIcon name="search" :size="17"/><input v-model="titleFilter" aria-label="按标题筛选" type="search" placeholder="按标题筛选资料" maxlength="200" @input="filterCatalog"/></div>
+          <button v-if="topic&&browsing" type="button" class="catalog-reset" @click="setTopic('')">{{topic}}<AppIcon name="close" :size="16"/></button>
           <select v-if="selected||mode!=='detail'" v-model="topic" aria-label="主题目录" @change="setTopic(topic)"><option value="">全部主题</option><option v-for="key in topicNames" :key="key" :value="key">{{key}} · {{topics[key]??0}}</option></select>
         </div><p v-if="loading" role="status">正在读取资料…</p><p v-else-if="!documents.length">当前范围没有资料，可添加社区预案或切换范围。</p>
-        <div class="knowledge-center__list"><button v-for="item in documents" :key="item.id" :aria-pressed="selected?.id===item.id&&mode==='detail'" :disabled="busy||(mode==='new'&&(!!form.file_base64||!item.versions.some(v=>v.effective_status==='published')))" @click="choose(item)"><span>{{item.builtin?item.topic:categories[item.category]}} · {{scenarios[item.scenario]}}</span><strong>{{item.title}}</strong><small>{{item.builtin?'内置只读':versionLabel(item.versions[0])}} · V{{item.versions[0]?.number}}</small></button></div>
+        <div ref="catalogList" class="knowledge-center__list">
+          <button v-for="item in documents" :key="item.id" :aria-pressed="selected?.id===item.id&&mode==='detail'" :disabled="busy||(mode==='new'&&(!!form.file_base64||!item.versions.some(v=>v.effective_status==='published')))" @click="choose(item)">
+            <span><AppIcon :name="icons[item.topic??'']||'book'" :size="16"/>{{item.builtin?item.topic:categories[item.category]}} · {{scenarios[item.scenario]}}</span>
+            <strong>{{item.title}}</strong>
+            <small>{{item.builtin?'内置只读':versionLabel(item.versions[0])}} · V{{item.versions[0]?.number}}</small>
+          </button>
+        </div>
         <nav v-if="total>30" aria-label="资料分页"><button :disabled="page<=1||busy" @click="page--">上一页</button><span>{{page}} / {{Math.ceil(total/30)}}</span><button :disabled="page*30>=total||busy" @click="page++">下一页</button></nav>
       </aside>
       <div class="knowledge-center__detail">
@@ -301,12 +325,16 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(filterTimer);generation++;detail
           <KnowledgeWiki :key="version.id" :wiki="wiki" :versions="selected.versions" :current="version" @navigate="navigate"/>
         </template>
         <div v-else class="wiki-home">
-          <h2>按主题浏览</h2>
+          <ExhibitCanvas kind="handbook" class="knowledge-showcase" label="消防预案立体书，选择场景筛选资料"
+            :points="exhibitTopics" :selected="featured.find(p=>p.name===topic)?.id"
+            @pick="p=>browseTopic(topic===p.name?'':p.name)">
+            <div class="knowledge-caption"><h2>按主题浏览</h2><span v-if="topicNames.length">{{topicNames.length}} 个主题</span></div>
+          </ExhibitCanvas>
           <KnowledgeTopicMenu :topics="topics" :names="topicNames" :icons="icons" :selected="topic" @select="browseTopic"/>
-          <p v-if="topic">已筛选「{{topic}}」 · {{total}} 篇资料</p>
+          <p v-if="topic" class="wiki-selection" role="status">已筛选「{{topic}}」 · {{total}} 篇资料</p>
           <form class="wiki-quick-search" @submit.prevent="search">
-            <label>问题或关键词
-              <input v-model="query" type="search" minlength="2" maxlength="2000" placeholder="例如，如何核对接应进度？" required/>
+            <label><span class="ui-visually-hidden">问题或关键词</span>
+              <input v-model="query" type="search" minlength="2" maxlength="2000" placeholder="输入问题或关键词，例如如何核对接应进度" required/>
             </label>
             <button type="submit" :disabled="busy || voiceBusy || query.trim().length<2"><AppIcon name="search"/>开始检索</button>
             <label v-if="embeddingAvailable" class="knowledge-center__check">

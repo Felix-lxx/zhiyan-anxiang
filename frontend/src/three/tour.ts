@@ -9,6 +9,7 @@ import { KitchenVolume } from './kitchenVolume'
 import { EntryProjection } from './entryProjection'
 import { ContactShading } from './contactShading'
 import { BlenderVehicle } from './blenderVehicle'
+import { LadderControl, RadarPulse } from './tourActions'
 
 export type View = 'overview' | 'west' | 'truck' | 'patrol' | 'gate' | 'shed' | 'entry' | 'kitchen' | 'stove' | 'table' | 'studioTruck' | 'studioPatrol'
 export const kitchenView = (view: View) => ['kitchen', 'stove', 'table'].includes(view)
@@ -92,6 +93,26 @@ export class Tour {
   private patrol = new T.Group()
   private west = new T.Group()
   private driving = false
+  private readonly ladder = new LadderControl()
+  private readonly radar = new RadarPulse()
+  private readonly previousArm = new V()
+  private automaticLadder = false
+  get ladderStatus() { return this.ladder.status }
+  get scanning() { return this.radar.group.visible }
+  private get vehicleView() { return this.view==='truck'||this.view==='patrol' }
+
+  toggleLadder(reduced:boolean) {
+    if(!this.ready||this.view!=='truck'||this.free||this.automaticLadder)return
+    this.ladder.toggle(reduced)
+    this.seek(this.seconds)
+  }
+
+  emitRadar(reduced:boolean) {
+    if(!this.ready||this.view!=='patrol'||this.free)return
+    this.radar.start(this.patrolRig.sensorOrigin(),reduced)
+    this.dirty=true
+    this.progress(this.seconds)
+  }
   private westRig!: BlenderVehicle
   private truckRig!: BlenderVehicle
   private patrolRig!: BlenderVehicle
@@ -140,7 +161,7 @@ export class Tour {
     this.inside.environmentIntensity = .048
     this.studio.environmentIntensity = .49
     this.outside.background = this.sky
-    this.outside.add(this.site)
+    this.outside.add(this.site,this.radar.group)
     this.inside.background = new T.Color(0xe9edf0)
     this.studio.background = new T.Color(0xe9ebe9)
     this.outside.add(new T.HemisphereLight(0xe0ebff, 0xc9bba4, .53), this.truck, this.patrol, this.west)
@@ -215,9 +236,12 @@ export class Tour {
     void this.upgrade({kitchen: asset.scene})
   }
 
-  async select(view: View, driving = false) {
+  async select(view: View, driving = false, automaticLadder = false) {
     this.setInteractive(false)
     this.driving = driving
+    this.automaticLadder = automaticLadder
+    this.radar.group.visible=false
+    this.previousArm.set(0,0,0)
     if (kitchenView(view) && !this.kitchen) {
       this.kitchenRequest ??= this.openKitchen().catch(error => {this.kitchenRequest=undefined; throw error})
       await this.kitchenRequest
@@ -242,13 +266,15 @@ export class Tour {
     this.free = false
     this.onFree(false)
     this.navigation.indoor = indoor
-    this.navigation.aerial = view==='overview'
+    // Orbit around the vehicle without detaching when the user drags or zooms.
+    this.navigation.aerial = view==='overview' || this.vehicleView
     this.camera = view === 'overview' ? new T.OrthographicCamera(-1,1,1,-1,.1,500) : new T.PerspectiveCamera(42,1,.025,300)
     const c = this.controls
     c.object = this.camera
-    c.minDistance = indoor ? .08 : .35
-    c.maxDistance = indoor ? 8 : 180
-    c.maxPolarAngle = indoor || view in cameras ? Math.PI : Math.PI*.495
+    c.enablePan = !this.vehicleView
+    c.minDistance = this.vehicleView ? (view==='truck'?8:3.25) : indoor ? .08 : .35
+    c.maxDistance = indoor ? 8 : view==='patrol' ? 15 : 180
+    c.maxPolarAngle = indoor || view in cameras ? Math.PI : Math.PI*(this.vehicleView ? .462 : .495)
     c.minZoom = .55
     c.maxZoom = 28
     if (view === 'overview') {
@@ -329,6 +355,7 @@ export class Tour {
         camera.fov = 360/Math.PI*Math.atan(Math.tan(preset[6]*Math.PI/360)*h/width)
         if (this.view==='kitchen') camera.setViewOffset(w,h,0,.023*width,w,h)
       } else if (preset) camera.fov = 360/Math.PI*Math.atan(Math.tan(preset[6]*Math.PI/360)/Math.min(1.78,aspect))
+      else if (this.view==='patrol' && !this.free) camera.fov=clamp(58/aspect,50,78)
       else camera.fov = Math.max(42,Math.min(85,54/aspect))
       if (this.view==='truck' || this.view==='west' || this.view==='studioTruck') {
         camera.setViewOffset(w,h,0,Math.min(32,h*.04),w,h)
@@ -340,10 +367,22 @@ export class Tour {
   }
 
   private track(target: T.Vector3, offset: T.Vector3) {
-    if (this.follow) {
-      this.controls.target.copy(target)
-      this.camera.position.copy(target).add(offset)
+    if (!this.follow) return
+    // The automatic boom is expressed in vehicle space. Carry the operator's
+    // orbit and dolly relative to it through turns and changes in ladder height.
+    const next=offset.clone()
+    if(this.vehicleView && this.previousArm.lengthSq()>0) {
+      const prior=new T.Spherical().setFromVector3(this.previousArm)
+      const actual=new T.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target))
+      const auto=new T.Spherical().setFromVector3(offset)
+      auto.theta+=actual.theta-prior.theta
+      auto.phi=clamp(auto.phi+actual.phi-prior.phi,.12,this.controls.maxPolarAngle)
+      auto.radius*=clamp(actual.radius/prior.radius,.55,2.6)
+      next.setFromSpherical(auto)
     }
+    this.previousArm.copy(offset)
+    this.controls.target.copy(target)
+    this.camera.position.copy(target).add(next)
   }
 
   private frameLadder(center: T.Vector3, rig: BlenderVehicle, offset: T.Vector3) {
@@ -417,7 +456,7 @@ export class Tour {
     this.truck.position.set(23.4-11.5*travel,.014,42.4-4.25*lateral)
     const heading = travel === 0 ? 0 : Math.atan2(4.25 * (smoothstep(travel+.01,0,.93)-smoothstep(travel-.01,0,.93)),.23)
     this.truck.rotation.y = -Math.PI/2-heading
-    this.truckRig.seek(this.view==='truck' ? Math.max(19,t) : 0)
+    this.truckRig.seek(this.view==='truck'&&this.automaticLadder ? Math.max(19,t) : this.ladder.time)
     this.westRig.seek(this.view==='west' ? Math.max(19,t) : 0)
     this.truckRig.drive(-12.45*travel, .4*Math.sin(2*Math.PI*travel),t,false,this.view==='truck'||this.view==='west')
     const u = t/40
@@ -430,12 +469,20 @@ export class Tour {
     if (this.view === 'truck' || this.view === 'west') {
       const west = this.view === 'west'
       const target = (west ? this.west : this.truck).position
-      this.homeOffset.set(10,3.4,11)
+      if (!west&&!this.automaticLadder) this.homeOffset.set(-12.4,5.8,7.6)
+      else this.homeOffset.set(10,3.4,11)
       if (west) this.homeOffset.applyAxisAngle(new V(0,1,0),-Math.PI/2)
       this.frameLadder(target,west ? this.westRig : this.truckRig,this.homeOffset)
     } else if (this.view === 'patrol') {
-      const target = this.patrol.position.clone().add(new V(0,.8,0))
-      this.track(target,this.homeOffset.set(3.5,2.6,-5.55).applyAxisAngle(new V(0,1,0),this.patrol.rotation.y))
+      // Follow the wheel track, rather than cutting across a shelter at bends.
+      const trailing=circuit.getPointAt((u+1-7.3/lap)%1)
+      const target=circuit.getPointAt((u+.96/lap)%1)
+      const arm=trailing.sub(target)
+      if(arm.length()<7.3)arm.setLength(7.3)
+      trailing.add(target)
+      target.y=.94
+      trailing.y=4.35
+      this.track(target,this.homeOffset.copy(trailing).sub(target))
     }
   }
 
@@ -459,7 +506,10 @@ export class Tour {
     const delta = Math.min(.3,(time-this.last)/1000)
     this.last = time
     if (!this.ready || document.hidden) return
+    const lifting=this.ladder.step(delta)
+    const scanning=this.radar.step(delta)
     if (this.playing) this.seek((this.seconds + delta) % duration(this.view))
+    else if(lifting||scanning)this.seek(this.seconds)
     this.navigation.step(delta)
     if (!this.free) this.controls.update()
     if (this.dirty) this.render()
@@ -478,6 +528,7 @@ export class Tour {
     this.studioRig?.dispose()
     this.kitchen?.dispose()
     this.studioRig?.body.removeFromParent()
+    this.radar.dispose()
     this.projection?.dispose()
     for (const scene of [this.outside,this.inside,this.studio]) {
       scene.traverse(o => { if (o instanceof T.Light) o.dispose() })

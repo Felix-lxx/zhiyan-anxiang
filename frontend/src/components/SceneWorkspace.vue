@@ -15,6 +15,8 @@ import SceneLivePreview from './SceneLivePreview.vue'
 import TrainingComparison from './TrainingComparison.vue'
 import UiConfirmDialog from './ui/UiConfirmDialog.vue'
 import ScenarioCasePicker from './ScenarioCasePicker.vue'
+import ScenePlate from './ScenePlate.vue'
+import { scenarioArt } from '../domain/scenarioArt'
 import PatrolGuide from './PatrolGuide.vue'
 import MapPreparation from './MapPreparation.vue'
 import MapEditor from './MapEditor.vue'
@@ -351,6 +353,7 @@ watch(sourceRooms, rooms => {
   }
 })
 const selectedTemplate = computed(() => templates.value.find(template=>template.id===selectedTemplateId.value))
+const templateArt = computed(()=>scenarioArt(selectedTemplate.value?.code))
 const canCreateOnMap = computed(() => ['kitchen_fire','outdoor_patrol'].includes(selectedTemplate.value?.code??'') ? hasHousing.value : chargingSheds.value.length > 0)
 const activeVersion = computed(() => activeScene.value ? latestVersion(activeScene.value) : null)
 const publishedVersion = computed(() => activeScene.value?.status==='published' && !parametersDirty.value)
@@ -761,9 +764,11 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
 </script>
 
 <template>
-  <main id="main-content" class="atlas-preparation" :class="{'has-map-preparation':isComposer&&inSlot&&showAdvancedMap,'has-workshop':isComposer&&(!inSlot||!showAdvancedMap)}">
+  <main id="main-content" class="atlas-preparation" :data-step="isComposer?undefined:preparationStep"
+    :data-scene-kind="isComposer?'custom':isPatrol?'patrol':isKitchen?'kitchen':'charging'"
+    :class="{'has-map-preparation':isComposer&&inSlot&&showAdvancedMap,'has-workshop':isComposer&&(!inSlot||!showAdvancedMap)}">
     <header class="atlas-preparation__bar"><button title="智演安巷——面向老旧小区消防治理的数字孪生与智能决策平台" @click="router.push('/projects')"><AppIcon name="building" :size="28"/><strong>智演安巷</strong><span>消防治理智能决策平台</span></button><nav><button aria-current="page" @click="isComposer&&inSlot&&openComposer()">{{isComposer&&inSlot?'返回存档':'场景准备'}}</button><button :disabled="!activeCanRun || activeScene?.status !== 'published'" @click="router.push({name:'operations',params:{communityId:community.id},query:{scene:activeScene?.id,autostart:'1'}})">演练推演</button><button @click="router.push({name:'projects',query:{section:'history'}})">过程复盘</button><button @click="openMapEditor">资源管理</button></nav><span>{{community.name.split(' · ')[0]}}</span></header>
-    <WorkshopSlots v-if="isComposer&&patrolTemplate&&!inSlot" :scenes="customScenes" :community-name="community.name"
+    <WorkshopSlots v-if="isComposer&&patrolTemplate&&!inSlot" :api="api" :scenes="customScenes" :community-name="community.name"
       :busy="slotBusy" :issue="slotError" :has-map="hasHousing" @classic="openClassic"
       @create="(name,blank)=>enterSlot({name,blank},true)" @open="scene=>enterSlot(scene,true)"/>
     <template v-else-if="isComposer&&patrolTemplate&&activeScene&&inSlot">
@@ -802,7 +807,30 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
       </div>
     </header>
     <p v-if="error" class="message message--error" role="alert">{{error}}</p><p v-if="notice" class="atlas-preparation__notice" role="status">{{notice}}</p>
-    <section v-if="!activeScene" class="atlas-scene-empty"><h2>{{isLoading?'正在读取场景…':'创建演练场景'}}</h2><form v-if="!isLoading" @submit.prevent="createScene"><ScenarioCasePicker v-model="selectedTemplateId" :templates="templates"/><p v-if="selectedTemplate?.code==='outdoor_patrol'">先给巡检场景起名。创建后点「试用入门示例」，就能看到巡检车如何发现隐患。</p><label for="scenario-name">场景名称<input id="scenario-name" v-model="name" required minlength="2" maxlength="120" placeholder="例如：安巷社区消防演练"/></label><button class="primary-button" :disabled="isSaving || !selectedTemplate?.capabilities.can_create || !canCreateOnMap">{{isSaving?'正在创建…':'创建场景草稿'}}</button><button type="button" class="secondary-button" @click="openMapEditor">编辑社区底图</button><button v-if="scenes.length" type="button" class="secondary-button" @click="selectScene(scenes[0]!)">返回已有场景</button><p v-if="!canCreateOnMap">请先在社区底图添加{{selectedTemplate?.code!=='night_charging_shed_fire'?'住宅楼':'充电棚'}}。</p></form></section>
+    <section v-if="!activeScene" class="atlas-scene-empty">
+      <h2>{{isLoading?'正在读取场景…':'创建演练场景'}}</h2>
+      <form v-if="!isLoading" class="case-composer" @submit.prevent="createScene">
+        <ScenarioCasePicker v-model="selectedTemplateId" :templates="templates"/>
+        <div class="case-composer__preview">
+          <ScenePlate v-if="templateArt" class="template-photo" :src="templateArt.src" :alt="templateArt.alt"
+            :align="templateArt.x" :position="templateArt.y"/>
+          <div class="case-composer__form">
+            <label for="scenario-name">场景名称
+              <input id="scenario-name" v-model="name" required minlength="2" maxlength="120" placeholder="例如：安巷社区消防演练"/>
+            </label>
+            <p v-if="selectedTemplate?.code==='outdoor_patrol'">创建后点「试用入门示例」，查看巡检车发现隐患的过程。</p>
+            <p v-if="!canCreateOnMap">请先在社区底图添加{{selectedTemplate?.code!=='night_charging_shed_fire'?'住宅楼':'充电棚'}}。</p>
+            <button class="primary-button" :disabled="isSaving || !selectedTemplate?.capabilities.can_create || !canCreateOnMap">
+              <AppIcon name="plus" :size="18"/>{{isSaving?'正在创建…':'创建场景草稿'}}
+            </button>
+            <div class="case-composer__links">
+              <button type="button" class="secondary-button" @click="openMapEditor"><AppIcon name="designMap" :size="17"/>编辑社区底图</button>
+              <button v-if="scenes.length" type="button" class="secondary-button" @click="selectScene(scenes[0]!)">返回已有场景</button>
+            </div>
+          </div>
+        </div>
+      </form>
+    </section>
     <section v-else class="atlas-preparation__workspace">
       <nav ref="stepsPanel" class="atlas-preparation__steps" aria-label="场景配置步骤">
         <button v-for="(step,i) in preparationSteps" :key="step[0]" type="button" class="atlas-preparation__step"
@@ -1129,7 +1157,25 @@ onBeforeUnmount(() => { fireSourcesRequest++; previewRequest++; window.removeEve
 
 .atlas-preparation__new-scene{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;font-size:16px;border:1px solid var(--border-default);border-radius:var(--radius-sm)}
 .atlas-preparation__steps>.atlas-preparation__new-scene::after{display:none}.scenario-unavailable{min-width:0}.scenario-unavailable p{font-size:16px}.scenario-unavailable button{width:100%;min-height:44px;margin-block:8px;white-space:normal}
-.atlas-scene-empty{overflow:auto;min-height:0}.atlas-scene-empty h2{font-size:28px;margin:0 0 20px}.atlas-scene-empty form>label{font-size:16px}.atlas-scene-empty form>label input{font-size:16px}
+.atlas-preparation .atlas-scene-empty {
+  overflow:auto; min-height:0; max-width:1320px; margin:0 auto 18px; padding:clamp(8px,2vw,28px) var(--workspace-edge);
+}
+.atlas-scene-empty h2 { font:700 clamp(24px,2.2vw,34px)/1.3 var(--atlas-display); margin:0 0 18px; }
+.atlas-scene-empty .case-composer { display:grid; align-items:start; grid-template-columns:minmax(0,1.02fr) minmax(0,1fr); gap:clamp(18px,2.3vw,36px); }
+.case-composer__preview { overflow:hidden; border-radius:14px; border:1px solid #c8d4cb; background:#fffdf8; }
+.template-photo { height:clamp(185px,32dvh,336px); background:#122f23; }
+.case-composer__form { display:grid; gap:14px; padding:clamp(16px,1.7vw,28px); }
+.case-composer__form label { font-weight:600; font-size:var(--ui-label-size); }
+.case-composer__form label input { min-width:0; font-weight:400; width:100%; background:#fff; font-size:var(--ui-body-size); border-radius:8px; min-height:46px; }
+.case-composer__form p { margin:0; font-size:var(--ui-meta-size); color:var(--text-secondary); line-height:1.65; }
+.case-composer__form button { display:flex; align-items:center; justify-content:center; gap:8px; min-height:46px; padding:9px; border-radius:8px; font-size:var(--ui-label-size); }
+.case-composer__links { display:flex; flex-wrap:wrap; gap:10px; }
+.case-composer__links button { flex:1 0 auto; }
+@media(max-width:820px) {
+  .atlas-scene-empty .case-composer { grid-template-columns:1fr; }
+  .case-composer__links button { font-size:14px; }
+  .template-photo { height:clamp(145px,34vw,255px); }
+}
 .configuration-location{padding:12px;border:1px solid var(--border-default);color:var(--text-secondary);font-size:16px;line-height:1.6}.configuration-issues{padding:16px 28px;list-style:none;margin:0}.configuration-issues li{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--border-default);font-size:16px}.configuration-issues button{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;font:inherit;color:var(--text-primary);background:var(--surface-panel);border:1px solid var(--border-default);border-radius:var(--radius-sm)}
 .patrol-coach{margin:16px 0;padding:16px;background:#e1eee6;border-radius:10px;color:#163e33}
 .patrol-coach strong{display:block;font-size:17px}

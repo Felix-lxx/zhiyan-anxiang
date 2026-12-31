@@ -47,5 +47,16 @@ const nextRound = computed(() => nextStepForTraining(props.drill))
 .training-outcome__warning{display:flex;align-items:center;gap:8px}
 .training-outcome__warning svg{flex:none}
 .training-outcome summary{min-height:44px;align-content:center;cursor:pointer;font-size:16px}
+.training-outcome:not(.closing) { container-type:inline-size; }
+.training-outcome dd { text-wrap:balance; }
+@container (max-width:296px) {
+  .training-outcome dl { grid-template-columns:minmax(0,1fr); }
+  .training-outcome dl>div {
+    grid-template-columns:auto minmax(0,1fr); align-items:center;
+    justify-content:space-between; gap:7px; padding:8px;
+  }
+  .training-outcome dt { white-space:nowrap; }
+  .training-outcome dd { font-size:14px; text-align:right; }
+}
 @media(max-width:420px){.training-outcome dl>div{padding:8px}}
 </style>
